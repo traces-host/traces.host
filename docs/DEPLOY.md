@@ -164,9 +164,11 @@ The same steps with `--environment production`, plus:
 - **`web` build fails with `TypeError: Invalid URL` (`input: 'https:/'`) while collecting page
   data for `/_not-found`:** `web` has no generated domain, so `APP_URL` resolves to `https://`.
   Run step 3 (`railway domain --service web`) for that environment and redeploy. A custom domain
-  alone does not set `RAILWAY_PUBLIC_DOMAIN`. The worker fails at start for the same reason.
-- **`web` healthcheck never passes:** check that the hand-managed Clerk variables (step 4) are set
-  in that environment. The Clerk middleware runs on `/api/health` too.
+  fills `RAILWAY_PUBLIC_DOMAIN` only once its DNS is verified. The worker fails at start for the
+  same reason.
+- **`web` healthcheck fails with HTTP 500 and the logs say `Clerk keys are missing`:** set the
+  hand-managed Clerk variables (step 4) in that environment. The Clerk middleware runs on
+  `/api/health` too, so no request succeeds without them.
 - **`railway config plan` wants to create `Bucket` in an environment that already has the
   `${{Bucket.*}}` variables:** the bucket exists in the project but is not deployed to that
   environment. Apply the plan to add it.
