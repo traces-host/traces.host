@@ -159,6 +159,18 @@ The same steps with `--environment production`, plus:
   callback receives `ctx`, so use `ctx.isEnvironment("production")`), apply, and add the DNS
   records Railway returns. Then point `APP_URL` at `https://traces.host` for production.
 
+## Troubleshooting
+
+- **`web` build fails with `TypeError: Invalid URL` (`input: 'https:/'`) while collecting page
+  data for `/_not-found`:** `web` has no generated domain, so `APP_URL` resolves to `https://`.
+  Run step 3 (`railway domain --service web`) for that environment and redeploy. A custom domain
+  alone does not set `RAILWAY_PUBLIC_DOMAIN`. The worker fails at start for the same reason.
+- **`web` healthcheck never passes:** check that the hand-managed Clerk variables (step 4) are set
+  in that environment. The Clerk middleware runs on `/api/health` too.
+- **`railway config plan` wants to create `Bucket` in an environment that already has the
+  `${{Bucket.*}}` variables:** the bucket exists in the project but is not deployed to that
+  environment. Apply the plan to add it.
+
 ## Clerk
 
 In the Clerk dashboard, for each environment's Clerk instance:
