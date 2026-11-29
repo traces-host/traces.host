@@ -27,13 +27,13 @@ runtime-loaded) and are listed as worker dependencies so they resolve from `apps
 
 ## Railway service
 
-Same repo as `web`, separate service, configured by [`railway.json`](railway.json) (set the
-service's config-as-code path to `/apps/worker/railway.json`). Setup steps, variables and the
-volume are in [docs/DEPLOY.md](../../docs/DEPLOY.md).
+Same repo as `web`, separate service. Both are declared, with their variables and the volume, in
+[`.railway/railway.ts`](../../.railway/railway.ts); setup steps are in
+[docs/DEPLOY.md](../../docs/DEPLOY.md).
 
 - **Build:** Railpack installs with pnpm, then `pnpm --filter @traces-host/worker build`.
-- **Start:** `node apps/worker/dist/index.js`, restart on failure. SIGTERM triggers a graceful
-  stop (active jobs get 60 s; `drainingSeconds` is 75).
+- **Start:** `node apps/worker/dist/index.js`, restart on failure (Railway's default). SIGTERM
+  triggers a graceful stop (active jobs get 60 s; `drainingSeconds` is 75).
 - **Memory:** ~4 GB when the privacy-filter NER model is enabled.
 - **Volume:** mount at `/data` so the NER model in `NER_CACHE_DIR` survives deploys.
 - Migrations run in the `web` service's pre-deploy command, not in the worker.

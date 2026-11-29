@@ -1,22 +1,28 @@
 # Deploying to Railway
 
-traces.host runs as one Railway project with four services. The two app services build from the
-same repository (a shared pnpm monorepo), each with its own config file.
+traces.host runs as one Railway project. Everything in it is declared in
+[`.railway/railway.ts`](../.railway/railway.ts) (Railway Infrastructure as Code), and the Railway
+CLI creates or updates an environment to match that file.
 
-| Service    | Source                              | Config file                 | What it runs                                                   |
-| ---------- | ----------------------------------- | --------------------------- | -------------------------------------------------------------- |
-| `web`      | this repo, root directory `/`       | `/apps/web/railway.json`    | Next.js standalone server, runs migrations before each deploy  |
-| `worker`   | this repo, root directory `/`       | `/apps/worker/railway.json` | pg-boss job consumers and schedules                            |
-| `Postgres` | Railway Postgres                    | –                           | app tables, search indexes, pg-boss queue (`pgboss` schema)    |
-| `Bucket`   | Railway Bucket (S3-compatible)      | –                           | uploaded traces, revisions, export zips                        |
+| Resource        | Kind                           | What it runs                                                   |
+| --------------- | ------------------------------ | -------------------------------------------------------------- |
+| `web`           | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy  |
+| `worker`        | this repo, `main` branch       | pg-boss job consumers and schedules                            |
+| `Postgres`      | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)    |
+| `Bucket`        | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                        |
+| `worker-models` | volume on `worker` at `/data`  | privacy-filter model cache (~900 MB)                           |
 
-Use two environments, **staging** and **production**, with the same layout.
+Use two environments, **staging** and **production**. The same file describes both.
 
-## What the config files do
+The file owns the whole environment: a resource that is not in it is **deleted** by
+`railway config apply`, and variables are managed (a literal value changed in the dashboard is
+reverted on the next apply). Always run `plan` before `apply`.
 
-- **Builder: Railpack.** It installs with pnpm (version from `packageManager`) and Node 24 (pinned
-  in the root [`railpack.json`](../railpack.json), because `engines.node` is a range and would
-  otherwise win).
+## What the file sets
+
+- **Builder: Railpack** (Railway's default). It installs with pnpm (version from
+  `packageManager`) and Node 24 (pinned in the root [`railpack.json`](../railpack.json), because
+  `engines.node` is a range and would otherwise win).
 - **`web`**
   - Build: `pnpm --filter @traces-host/web build`. This runs `next build --webpack` and then
     [`scripts/prepare-standalone.mjs`](../apps/web/scripts/prepare-standalone.mjs), which copies
@@ -25,88 +31,133 @@ Use two environments, **staging** and **production**, with the same layout.
     If it fails, the deploy stops and the previous version keeps serving.
   - Start: [`scripts/start-standalone.mjs`](../apps/web/scripts/start-standalone.mjs) starts the
     standalone server on `$PORT`, listening on `::` (IPv4 and IPv6).
-  - Healthcheck: `GET /api/health` returns 200 once the server is up and its environment parses.
+  - Healthcheck: `GET /api/health` (120 s timeout) returns 200 once the server is up and its
+    environment parses.
 - **`worker`**
   - Build: `pnpm --filter @traces-host/worker build` (tsdown → `apps/worker/dist/index.js`).
   - Start: `node apps/worker/dist/index.js`. On SIGTERM it stops taking jobs and gives active
     ones 60 s; `drainingSeconds: 75` leaves room for that before SIGKILL.
   - It runs no migrations. It owns the pg-boss schema and creates it on first start.
+  - The `worker-models` volume is mounted at `/data`, so the model is downloaded once, not on
+    every deploy.
+- Both restart on failure, up to 10 times (Railway's default).
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
   changes do not redeploy the worker; CLI-only changes do not redeploy `web`.
 
-## First-time setup
-
-These are manual steps in the Railway dashboard.
-
-1. Create the project and the **staging** environment.
-2. Add **Postgres** and a **Bucket**.
-3. Check that the search extensions are available. Run this in the Postgres service's query tab:
-   `SELECT name FROM pg_available_extensions WHERE name IN ('pg_trgm', 'unaccent');`
-   Both rows must be present. The first migration creates them.
-4. Add the **`web`** service from the GitHub repo:
-   - Settings → Source: leave the root directory empty (repo root).
-   - Settings → Config-as-code: set the file path to `/apps/web/railway.json`.
-   - Settings → Networking: generate a domain (later add `traces.host`).
-   - Variables: see below.
-5. Add the **`worker`** service from the same repo:
-   - Config-as-code file path: `/apps/worker/railway.json`.
-   - No public domain.
-   - Add a volume mounted at `/data`, so the privacy-filter model (~900 MB) is downloaded once,
-     not on every deploy.
-   - Give it about 4 GB of memory when `NER_ENABLED=true`.
-6. Deploy `web` first so the migrations run, then `worker`. Uploads can be created as soon as
-   `web` is up, but `POST /uploads/:id/complete` can only enqueue processing after the worker
-   has started once and created the `pgboss` schema.
-
 ## Variables
 
-Reference the database and bucket instead of copying values, so rotated credentials propagate.
+**Set by the file.** Database and bucket values are references, so rotated credentials propagate:
 
-**Both services**
+| Variable                                                          | Services | Value                                         |
+| ----------------------------------------------------------------- | -------- | --------------------------------------------- |
+| `DATABASE_URL`                                                    | both     | `${{Postgres.DATABASE_URL}}`                  |
+| `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | both     | `${{Bucket.*}}`                               |
+| `APP_URL`                                                         | both     | `https://${{web.RAILWAY_PUBLIC_DOMAIN}}`      |
+| `LOG_LEVEL`                                                       | both     | `info`                                        |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`  | web      | `/sign-in`, `/sign-up`                        |
+| `CLERK_DEVICE_GRANT`                                              | web      | `false`                                       |
+| `MIN_CLI_VERSION`, `MIN_REDACTOR_VERSION`                         | web      | `0.1.0`                                       |
+| `TRUSTED_PROXY_HOPS`                                              | web      | `1`                                           |
+| `NER_ENABLED`, `NER_CACHE_DIR`, `WORKER_CONCURRENCY`              | worker   | `true`, `/data/models`, `2`                   |
 
-```
-DATABASE_URL=${{Postgres.DATABASE_URL}}
-BUCKET=${{Bucket.BUCKET}}
-ACCESS_KEY_ID=${{Bucket.ACCESS_KEY_ID}}
-SECRET_ACCESS_KEY=${{Bucket.SECRET_ACCESS_KEY}}
-REGION=${{Bucket.REGION}}
-ENDPOINT=${{Bucket.ENDPOINT}}
-APP_URL=https://<web domain>
-LOG_LEVEL=info
-```
+To change one of these, edit the file and apply it. Full lists with comments:
+[`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example).
 
-**`web` only** (full list with comments: [`apps/web/.env.example`](../apps/web/.env.example))
+**Set by hand, per environment.** These are `preserve()` in the file: the value lives only on
+Railway, and apply leaves it alone.
 
-```
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_live_…
-CLERK_SECRET_KEY=sk_live_…
-CLERK_WEBHOOK_SIGNING_SECRET=whsec_…
-NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
-NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
-CLERK_FRONTEND_API=https://clerk.<domain>
-CLERK_OAUTH_CLIENT_ID=
-CLERK_DEVICE_GRANT=false
-MIN_CLI_VERSION=0.1.0
-MIN_REDACTOR_VERSION=0.1.0
-ADMIN_GITHUB_IDS=
-TRUSTED_PROXY_HOPS=1
-```
+| Variable                            | Service | Required                                   |
+| ----------------------------------- | ------- | ------------------------------------------ |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | web     | yes (inlined into the client at build time) |
+| `CLERK_SECRET_KEY`                  | web     | yes                                        |
+| `CLERK_WEBHOOK_SIGNING_SECRET`      | web     | yes                                        |
+| `CLERK_FRONTEND_API`                | web     | yes, e.g. `https://clerk.traces.host`      |
+| `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk)     |
+| `ADMIN_GITHUB_IDS`                  | web     | no                                         |
+| `GITHUB_TOKEN`                      | both    | no; raises the GitHub API rate limit       |
 
-`NEXT_PUBLIC_*` values are inlined into the client bundle at build time, so changing them needs a
-rebuild, not only a restart.
+Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
-**`worker` only** (full list: [`apps/worker/.env.example`](../apps/worker/.env.example))
-
-```
-NER_ENABLED=true
-NER_CACHE_DIR=/data/models
-WORKER_CONCURRENCY=2
+```sh
+railway variable set CLERK_SECRET_KEY --stdin --service web --environment staging
 ```
 
-Buckets created before Railway switched to virtual-hosted URLs need `S3_FORCE_PATH_STYLE=true`
-on both services; the bucket's Credentials tab says which style to use.
+Setting a variable redeploys the service. `NEXT_PUBLIC_*` values are inlined at build time, so
+that redeploy is what picks them up.
 
-`GITHUB_TOKEN` is optional on both and raises the GitHub API rate limit for account-age lookups.
+To add a new variable to the app: add it to the file (a literal, a reference or `preserve()`),
+then plan and apply. A variable that exists on Railway but not in the file is removed on apply.
+
+## First-time setup
+
+Needs the Railway CLI (5.42.1 or newer) and `pnpm install` (the file imports the `railway`
+package, a root dev dependency). Railway's GitHub app must have access to the repo. Run from the
+repo root:
+
+1. Link the project and create the environment if it does not exist:
+
+   ```sh
+   railway link --project traces.host
+   railway environment new staging
+   ```
+
+2. Preview, then create everything:
+
+   ```sh
+   railway config plan  --environment staging
+   railway config apply --environment staging
+   ```
+
+   Expect `5 to add` (Postgres, Bucket, the volume, `web`, `worker`) and nothing to destroy.
+   Both services start building as soon as they exist.
+
+3. Generate the public domain for `web` straight away. `APP_URL` is built from it, and both
+   services refuse to start while it is empty. Generated domains are not part of the file.
+
+   ```sh
+   railway domain --service web --environment staging
+   ```
+
+4. Set the hand-managed `web` variables from the table above. The first `web` build runs without
+   the Clerk keys, so let the redeploy these trigger replace it.
+
+5. Check that the search extensions are available (the first migration creates them):
+
+   ```sh
+   railway connect Postgres --environment staging
+   ```
+
+   ```sql
+   SELECT name FROM pg_available_extensions WHERE name IN ('pg_trgm', 'unaccent');
+   ```
+
+   Both rows must be present.
+
+6. Wait for both deployments to reach `SUCCESS`, then check the healthcheck:
+
+   ```sh
+   railway deployment list --service web --environment staging
+   railway deployment list --service worker --environment staging
+   curl https://<web domain>/api/health
+   ```
+
+   Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
+   enqueue processing after the worker has started once and created the `pgboss` schema.
+
+Give the worker about 4 GB of memory when `NER_ENABLED=true`. Railway limits are caps, so the
+plan's default limit is usually enough.
+
+After setup, a push to `main` redeploys the services whose watch paths match. Changes to the
+file itself take effect only when you run `railway config apply` again.
+
+## Production
+
+The same steps with `--environment production`, plus:
+
+- Use the production Clerk instance's keys.
+- Add the custom domain: put `domains: ["traces.host"]` on `web` for production only (the
+  callback receives `ctx`, so use `ctx.isEnvironment("production")`), apply, and add the DNS
+  records Railway returns. Then point `APP_URL` at `https://traces.host` for production.
 
 ## Clerk
 
@@ -119,15 +170,21 @@ In the Clerk dashboard, for each environment's Clerk instance:
    `user.updated`, `user.deleted`. Its signing secret goes in `CLERK_WEBHOOK_SIGNING_SECRET`.
 5. **Optional, CLI device grant:** create a public OAuth application ("traces CLI") with the
    device authorization grant enabled. Put its client id in `CLERK_OAUTH_CLIENT_ID` and set
-   `CLERK_DEVICE_GRANT=true`. Until then the CLI uses the fallback page at `/cli/device`.
+   `CLERK_DEVICE_GRANT` to `true` in the file. Until then the CLI uses the fallback page at
+   `/cli/device`.
 
 ## Not verified yet
 
-The config files have not been run on Railway. Things to watch on the first staging deploy:
+`railway config plan` against an empty staging environment produced the expected 5 creates. The
+apply and the deploys themselves have not run yet. Things to watch on the first staging deploy:
 
+- The generated `web` domain is left alone by later applies (Railway's docs say generated
+  domains are outside the file).
 - Railpack picks Node 24 from `railpack.json` (check the build log).
 - `onnxruntime-node`'s install script can download its native binaries during the build.
 - The standalone bundle includes `pg-boss`, `postgres`, `pino` and `@aws-sdk/client-s3` (they
   are traced from `serverExternalPackages`; a local build includes them).
-- Presigned uploads with the checksum header. If the bucket rejects them, set
-  `S3_PRESIGN_CHECKSUM=false` on both services.
+- Presigned uploads with the checksum header. If the bucket rejects them, add
+  `S3_PRESIGN_CHECKSUM: "false"` to both services in the file.
+- New buckets use virtual-hosted URLs. If the bucket's Credentials tab says path-style, add
+  `S3_FORCE_PATH_STYLE: "true"` to both services.
