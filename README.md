@@ -26,6 +26,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 ```sh
 pnpm install
 pnpm lint && pnpm typecheck && pnpm test   # everything runs in memory (PGlite, in-memory S3/queue)
+pnpm test:perf                              # redaction benchmark, run on its own (timing-sensitive)
 pnpm --filter @traces-host/cli build && node packages/cli/dist/index.js preview <session-id>   # offline, no login needed
 pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.example
 ```
