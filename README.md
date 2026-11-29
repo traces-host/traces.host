@@ -19,7 +19,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/core-server` | DB schema (Drizzle/Postgres), services, search, ranking, exports, storage, queue |
 | `packages/api-contract` | Shared REST request/response schemas |
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
-| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md) |
+| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md), [DEPLOY](docs/DEPLOY.md) |
 
 ## Development
 

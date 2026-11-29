@@ -27,32 +27,20 @@ runtime-loaded) and are listed as worker dependencies so they resolve from `apps
 
 ## Railway service
 
-Same repo as `web`, separate service:
+Same repo as `web`, separate service, configured by [`railway.json`](railway.json) (set the
+service's config-as-code path to `/apps/worker/railway.json`). Setup steps, variables and the
+volume are in [docs/DEPLOY.md](../../docs/DEPLOY.md).
 
-- **Build command:** `pnpm install --frozen-lockfile && pnpm --filter @traces-host/worker build`
-- **Start command:** `node apps/worker/dist/index.js` (Procfile equivalent: `worker: node apps/worker/dist/index.js`)
-- **Restart policy:** on failure. SIGTERM triggers a graceful stop (active jobs get 60 s).
+- **Build:** Railpack installs with pnpm, then `pnpm --filter @traces-host/worker build`.
+- **Start:** `node apps/worker/dist/index.js`, restart on failure. SIGTERM triggers a graceful
+  stop (active jobs get 60 s; `drainingSeconds` is 75).
 - **Memory:** ~4 GB when the privacy-filter NER model is enabled.
-- **Volume (optional):** mount at `/data` so the NER model in `NER_CACHE_DIR` survives deploys.
-- Migrations are run by the `web` service's pre-deploy command (`node packages/core-server/scripts/migrate.ts`), not by the worker.
-
-Example `railway.json` for the worker service:
-
-```json
-{
-  "$schema": "https://railway.com/railway.schema.json",
-  "build": {
-    "buildCommand": "pnpm install --frozen-lockfile && pnpm --filter @traces-host/worker build"
-  },
-  "deploy": {
-    "startCommand": "node apps/worker/dist/index.js",
-    "restartPolicyType": "ON_FAILURE",
-    "restartPolicyMaxRetries": 10
-  }
-}
-```
+- **Volume:** mount at `/data` so the NER model in `NER_CACHE_DIR` survives deploys.
+- Migrations run in the `web` service's pre-deploy command, not in the worker.
 
 ## Environment
+
+Every variable, with comments: [`.env.example`](.env.example).
 
 | Variable                                       | Required | Notes                                                                                        |
 | ---------------------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
