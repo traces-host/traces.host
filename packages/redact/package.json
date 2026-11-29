@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run --passWithNoTests --exclude test/perf.test.ts",
+    "test:perf": "vitest run test/perf.test.ts",
     "port-rules": "tsx scripts/port-rules.ts"
   },
   "devDependencies": {

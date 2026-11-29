@@ -14,3 +14,5 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # Timing-sensitive; runs alone so the parallel suite does not skew it.
+      - run: pnpm test:perf
