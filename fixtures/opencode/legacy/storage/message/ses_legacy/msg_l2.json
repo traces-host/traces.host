@@ -1,0 +1,21 @@
+{
+  "id": "msg_l2",
+  "sessionID": "ses_legacy",
+  "role": "assistant",
+  "modelID": "gpt-5",
+  "providerID": "openai",
+  "time": {
+    "created": 1794976010000
+  },
+  "tokens": {
+    "input": 40,
+    "output": 10,
+    "reasoning": 5,
+    "cache": {
+      "read": 0,
+      "write": 0
+    },
+    "total": 55
+  },
+  "cost": 0
+}

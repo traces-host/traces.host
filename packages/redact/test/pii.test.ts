@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { ibanValid, luhn } from "../src/detect/pii.js";
+import { scanText } from "../src/index.js";
+
+const cats = (text: string) => scanText(text).map((f) => f.category);
+
+describe("structured PII", () => {
+  it.each([
+    ["email", "mail me: maria.k+test@fastmail.com"],
+    ["phone", "Call (415) 555-2671 tomorrow"],
+    ["phone", "Kontakt: +49 30 901820"],
+    ["phone", "phone: 650.253.0000"],
+    ["ip", "ssh root@203.1.113.9"],
+    ["ip", "client 81.2.69.160 connected"],
+    ["ip", "inet6 2a03:2880:f12f:83:face:b00c:0:25de"],
+    ["mac", "ether 3c:22:fb:1a:9e:04"],
+    ["credit_card", "card 4532 0151 1283 0366"],
+    ["ssn", "ssn: 219-09-9999"],
+    ["iban", "IBAN DE89 3704 0044 0532 0130 00"],
+    ["iban", "GB82WEST12345698765432"],
+    ["geo", "my location: 37.774929, -122.419416"],
+    ["geo", '{"lat": 48.85837, "lng": 2.29448}'],
+    ["address", "Send it to 1600 Amphitheatre Parkway, Mountain View, CA 94043"],
+    ["address", "Hauptstraße 12, 10115 Berlin"],
+  ])("detects %s in %s", (category, text) => {
+    expect(cats(text)).toContain(category);
+  });
+
+  it.each([
+    "version 1.2.3.4 of the agent",
+    "Chrome/120.0.6099.129 Safari/537.36",
+    "listening on 0.0.0.0:3000 and 127.0.0.1",
+    "LAN 192.168.1.20, 10.0.0.7, 172.16.4.2, 169.254.1.1, 100.64.0.1",
+    "dns 8.8.8.8 and 1.1.1.1",
+    "docs use 192.0.2.10 and 2001:db8::1 and fe80::1",
+    "released 2026-11-20 at 10:30:45",
+    "src/http.ts:123:45 error",
+    "test card 4242 4242 4242 4242",
+    "order 1234567890123 shipped",
+    "weights [0.123456, -0.654321]",
+    "std::vector<int> and a::b::c",
+    "time 12:30:45:10:20:30",
+    "user@example.com and noreply@anthropic.com",
+    "icon@2x.png",
+    "pid 48213 port 5432",
+    "commit 3 Way merge strategy",
+  ])("ignores %s", (text) => {
+    expect(scanText(text)).toEqual([]);
+  });
+
+  it("validates checksums", () => {
+    expect(luhn("4532015112830366")).toBe(true);
+    expect(luhn("4532015112830367")).toBe(false);
+    expect(ibanValid("DE89370400440532013000")).toBe(true);
+    expect(ibanValid("DE89370400440532013001")).toBe(false);
+  });
+});

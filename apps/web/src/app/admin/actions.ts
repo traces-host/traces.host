@@ -1,0 +1,127 @@
+"use server";
+
+import { badRequest, notFound, type RemovalReason } from "@traces-host/core-server";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { type ActionState, limitByUser, runAction } from "@/server/actions";
+import { requireAdminUser } from "@/server/auth";
+import { getServices } from "@/server/context";
+
+const REMOVAL_REASONS = [
+  "spam",
+  "malicious",
+  "pii",
+  "copyright",
+  "other",
+] as const satisfies readonly RemovalReason[];
+
+const AdminForm = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("restore"),
+    traceId: z.string().min(1),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("remove"),
+    traceId: z.string().min(1),
+    reason: z.enum(REMOVAL_REASONS),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("quarantine"),
+    traceId: z.string().min(1),
+    note: z.string().min(1).max(500),
+  }),
+  z.object({
+    op: z.literal("resolve"),
+    reportId: z.string().min(1),
+    resolution: z.enum(["actioned", "dismissed"]),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("ban"),
+    username: z.string().min(1).max(100),
+    note: z.string().min(1).max(500),
+  }),
+  z.object({ op: z.literal("unban"), username: z.string().min(1).max(100) }),
+  z.object({
+    op: z.literal("voidUserVotes"),
+    username: z.string().min(1).max(100),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("voidTraceVotes"),
+    traceId: z.string().min(1),
+    note: z.string().max(500).optional(),
+  }),
+]);
+
+function formObject(form: FormData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of form.entries()) {
+    if (typeof v === "string" && v.trim() !== "" && !k.startsWith("$")) out[k] = v.trim();
+  }
+  return out;
+}
+
+/** Moderation actions for /admin (every one is audited by core-server). */
+export async function adminAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  return runAction(async () => {
+    const { user, viewer } = await requireAdminUser();
+    const parsed = AdminForm.safeParse(formObject(form));
+    if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid input");
+    await limitByUser(user.id, "moderation");
+    const services = await getServices();
+    const m = services.moderation;
+    const input = parsed.data;
+    const userByName = async (username: string) => {
+      const u = await services.users.getByUsername(username.replace(/^@/, ""));
+      if (!u) throw notFound("User");
+      return u;
+    };
+    let message: string;
+    switch (input.op) {
+      case "restore":
+        await m.restore(input.traceId, viewer, input.note);
+        message = "Trace restored.";
+        break;
+      case "remove":
+        await m.remove(input.traceId, viewer, input.reason, input.note);
+        message = "Trace removed.";
+        break;
+      case "quarantine":
+        await m.quarantine(input.traceId, viewer, input.note);
+        message = "Trace quarantined.";
+        break;
+      case "resolve":
+        await m.resolveReport(input.reportId, viewer, input.resolution, input.note);
+        message = `Report ${input.resolution}.`;
+        break;
+      case "ban": {
+        const u = await userByName(input.username);
+        await m.ban(u.id, viewer, input.note);
+        message = `Banned @${u.username}.`;
+        break;
+      }
+      case "unban": {
+        const u = await userByName(input.username);
+        await m.unban(u.id, viewer);
+        message = `Unbanned @${u.username}.`;
+        break;
+      }
+      case "voidUserVotes": {
+        const u = await userByName(input.username);
+        const r = await m.voidVotes(viewer, { voterId: u.id }, input.note);
+        message = `Voided @${u.username}'s votes (${r.traces} traces re-scored).`;
+        break;
+      }
+      case "voidTraceVotes": {
+        const r = await m.voidVotes(viewer, { traceId: input.traceId }, input.note);
+        message = `Voided votes on the trace (${r.traces} re-scored).`;
+        break;
+      }
+    }
+    revalidatePath("/admin");
+    return { message };
+  });
+}

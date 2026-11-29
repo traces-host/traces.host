@@ -1,0 +1,248 @@
+import type { AgentId } from "@traces-host/format";
+import type { SessionRef } from "@traces-host/parsers";
+import { CliError, NotLoggedInError } from "../api/errors.js";
+import type { CliContext } from "../core/context.js";
+import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
+import { type PreparedTrace, prepareTrace } from "../core/redaction.js";
+import { discover, resolveSession } from "../core/sessions.js";
+import {
+  describeResult,
+  UPLOAD_CONCURRENCY,
+  type UploadResult,
+  uploadPrepared,
+} from "../core/upload.js";
+import { renderBar, truncate } from "../util/format.js";
+import { mapPool } from "../util/pool.js";
+import { confirm, isInteractive, StatusLine } from "../util/prompt.js";
+import { err, out } from "../util/style.js";
+import { runLogin } from "./auth.js";
+import { blockedLines, reportLines, setupRedaction, warn } from "./common.js";
+
+export interface UploadOptions {
+  publish?: boolean;
+  yes?: boolean;
+  title?: string;
+  agent?: AgentId;
+  ner: boolean;
+  json?: boolean;
+  force?: boolean;
+}
+
+interface Outcome {
+  session: string;
+  status: "uploaded" | "blocked" | "unchanged" | "failed";
+  traceId?: string;
+  traceStatus?: string;
+  url?: string;
+  message?: string;
+}
+
+/** Ensures the one-time disclaimer was accepted (interactively or via --yes). */
+export async function ensureDisclaimer(
+  ctx: CliContext,
+  yes: boolean | undefined,
+  quiet = false,
+): Promise<void> {
+  const st = await ctx.state.read();
+  if (st.disclaimerAcceptedAt) return;
+  if (!yes) {
+    if (!isInteractive()) {
+      throw new CliError(
+        "First upload: re-run with --yes to accept the disclaimer (use at your own risk; CC0 on publish).",
+      );
+    }
+    process.stderr.write(`\n${DISCLAIMER_TEXT}\n\n`);
+    if (!(await confirm("Accept and continue?", false)))
+      throw new CliError("Disclaimer not accepted; nothing was uploaded.");
+  } else if (!quiet) {
+    process.stderr.write(
+      err.dim(
+        "Disclaimer accepted via --yes (use at your own risk; published traces are CC0-1.0).\n",
+      ),
+    );
+  }
+  await ctx.state.update((s) => {
+    s.disclaimerAcceptedAt = new Date().toISOString();
+  });
+}
+
+async function ensureLoggedIn(ctx: CliContext, jsonMode: boolean): Promise<void> {
+  if (await ctx.auth.getToken()) return;
+  if (!jsonMode && isInteractive() && (await confirm("You're not logged in. Log in now?", true))) {
+    await runLogin(ctx, { browser: true });
+    if (await ctx.auth.getToken()) return;
+  }
+  throw new NotLoggedInError();
+}
+
+/** Multi-line progress block for concurrent uploads (TTY only). */
+class ProgressBlock {
+  #rows: { label: string; fraction: number; note: string }[] = [];
+  #drawn = 0;
+  readonly enabled = Boolean(process.stderr.isTTY);
+
+  add(label: string): number {
+    this.#rows.push({ label, fraction: 0, note: "" });
+    return this.#rows.length - 1;
+  }
+
+  set(i: number, fraction: number, note: string): void {
+    const r = this.#rows[i];
+    if (!r) return;
+    r.fraction = fraction;
+    r.note = note;
+    this.draw();
+  }
+
+  draw(): void {
+    if (!this.enabled) return;
+    const cols = process.stderr.columns || 100;
+    let s = this.#drawn > 0 ? `\u001b[${this.#drawn}A` : "";
+    for (const r of this.#rows) {
+      const line = `${renderBar(r.fraction, 20)} ${truncate(r.label, 40)} ${r.note}`;
+      s += `\r\u001b[2K${truncate(line, cols - 1)}\n`;
+    }
+    this.#drawn = this.#rows.length;
+    process.stderr.write(s);
+  }
+}
+
+export async function runUpload(
+  ctx: CliContext,
+  sessions: string[],
+  opts: UploadOptions,
+): Promise<number> {
+  if (opts.title && sessions.length > 1)
+    throw new CliError("--title can only be used with a single session.");
+  await ensureLoggedIn(ctx, Boolean(opts.json));
+  await ensureDisclaimer(ctx, opts.yes, opts.json);
+
+  const rctx = await setupRedaction(ctx, {
+    ner: opts.ner,
+    allowDownloadPrompt: !opts.yes && !opts.json,
+    fetchGithub: true,
+  });
+  const refs = await discover({ agent: opts.agent });
+  const targets: SessionRef[] = [];
+  for (const s of sessions) {
+    const ref = await resolveSession(s, refs);
+    if (!targets.includes(ref)) targets.push(ref);
+  }
+
+  const state = await ctx.state.read();
+  const outcomes: Outcome[] = [];
+  const ready: PreparedTrace[] = [];
+  const status = new StatusLine();
+  for (const [i, ref] of targets.entries()) {
+    const key = `${ref.agent}:${ref.sessionId}`;
+    status.start(`Redacting ${i + 1}/${targets.length}: ${key}`);
+    let p: PreparedTrace;
+    try {
+      p = await prepareTrace(ref, rctx, { title: opts.title });
+    } catch (e) {
+      status.stop();
+      outcomes.push({
+        session: key,
+        status: "failed",
+        message: `could not read session: ${(e as Error).message}`,
+      });
+      continue;
+    }
+    status.stop();
+    if (!opts.json) {
+      process.stderr.write(
+        `${err.bold(key)} ${truncate(p.trace.title, 60)}\n${reportLines(p.report).join("\n")}\n`,
+      );
+    }
+    if (p.blocked) {
+      if (!opts.json) process.stderr.write(`${blockedLines(p).join("\n")}\n`);
+      outcomes.push({
+        session: key,
+        status: "blocked",
+        message: p.report.verification.findings.map((f) => `${f.category}:${f.preview}`).join("; "),
+      });
+      continue;
+    }
+    const prev = state.uploads[p.keyHash];
+    if (
+      prev &&
+      prev.sourceSha256 === p.sourceSha256 &&
+      !opts.force &&
+      (!opts.publish || prev.published)
+    ) {
+      outcomes.push({
+        session: key,
+        status: "unchanged",
+        traceId: prev.traceId,
+        message: "unchanged since the last upload (use --force to upload again)",
+      });
+      continue;
+    }
+    ready.push(p);
+  }
+
+  if (ready.length > 0 && opts.publish && !opts.yes) {
+    if (!isInteractive())
+      throw new CliError(
+        "--publish needs --yes when not running interactively (publishing releases traces under CC0-1.0).",
+      );
+    if (!(await confirm(`Publish ${ready.length} trace(s) publicly under CC0-1.0?`, false))) {
+      throw new CliError("Not published. Run without --publish to upload private drafts.");
+    }
+  }
+
+  const block = new ProgressBlock();
+  const rows = ready.map((p) => block.add(`${p.sessionKey.slice(0, 22)} ${p.trace.title}`));
+  block.draw();
+  const results = await mapPool(ready, UPLOAD_CONCURRENCY, async (p, i) => {
+    try {
+      const r: UploadResult = await uploadPrepared(p, {
+        client: ctx.client,
+        state: ctx.state,
+        publish: Boolean(opts.publish),
+        onProgress: (pr) => block.set(rows[i]!, pr.fraction, pr.phase === "done" ? "" : pr.phase),
+      });
+      block.set(rows[i]!, 1, r.status);
+      return { p, r, error: null as Error | null };
+    } catch (e) {
+      block.set(rows[i]!, 0, "failed");
+      return { p, r: null, error: e as Error };
+    }
+  });
+  for (const { p, r, error } of results) {
+    if (r) {
+      outcomes.push({
+        session: p.sessionKey,
+        status: r.status === "failed" ? "failed" : "uploaded",
+        traceId: r.traceId,
+        traceStatus: r.status,
+        url: r.url,
+        message: describeResult(r),
+      });
+    } else {
+      // Version/auth problems apply to every upload: surface them as the command error.
+      if (error && ["UpgradeRequiredError", "UnauthorizedError"].includes(error.name)) throw error;
+      outcomes.push({
+        session: p.sessionKey,
+        status: "failed",
+        message: error?.message ?? "upload failed",
+      });
+    }
+  }
+
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify(outcomes, null, 2)}\n`);
+  } else {
+    for (const o of outcomes) {
+      const icon =
+        o.status === "uploaded"
+          ? out.green("✓")
+          : o.status === "unchanged"
+            ? out.dim("=")
+            : out.red("✗");
+      process.stdout.write(`${icon} ${o.session}  ${o.message ?? o.status}\n`);
+    }
+  }
+  if (outcomes.length === 0) warn("Nothing to upload.");
+  return outcomes.some((o) => o.status === "failed" || o.status === "blocked") ? 1 : 0;
+}

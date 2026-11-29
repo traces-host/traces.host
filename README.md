@@ -2,4 +2,32 @@
 
 # traces.host
 
-Created in [T3 Code](https://t3.codes).
+A public library of high-quality coding-agent traces. The `traces` CLI finds local sessions from **Claude Code, Codex, Pi, OpenCode and Gemini CLI**, converts them to one standard format (`traces.host/v1`), redacts them on your machine, and uploads them as drafts. You review each draft on the site, publish it under **CC0**, and others can search, vote on, collect and export the traces as datasets.
+
+> Redaction is thorough, but **use at your own risk**: review every draft before publishing.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
+| `apps/worker` | pg-boss jobs: trace processing (server redaction), exports, reputation, cleanup |
+| `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
+| `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli |
+| `packages/redact` | Redaction engine: identity hints, secret rules (betterleaks port), entropy, PII, paths, NER hook, verification |
+| `packages/redact-ner` | Local NER backends (bert-base-NER for the CLI, openai/privacy-filter on the server) via onnxruntime-node |
+| `packages/core-server` | DB schema (Drizzle/Postgres), services, search, ranking, exports, storage, queue |
+| `packages/api-contract` | Shared REST request/response schemas |
+| `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
+| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md) |
+
+## Development
+
+```sh
+pnpm install
+pnpm lint && pnpm typecheck && pnpm test   # everything runs in memory (PGlite, in-memory S3/queue)
+pnpm --filter @traces-host/cli build && node packages/cli/dist/index.js preview <session-id>   # offline, no login needed
+pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.example
+```
+
+Requires Node ≥ 22 (servers use Node 24) and pnpm 10.

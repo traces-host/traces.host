@@ -1,0 +1,49 @@
+import "server-only";
+import { z } from "zod";
+
+const bool = z
+  .enum(["true", "false", "1", "0", "yes", "no"])
+  .transform((v) => v === "true" || v === "1" || v === "yes");
+
+/**
+ * Web-only settings. Database/bucket variables are validated by core-server's `loadConfig()`
+ * when the service context is first built (so pages that never touch the DB don't need them).
+ */
+const WebEnv = z.object({
+  APP_URL: z.url().default("http://localhost:3000"),
+  /** Clerk Frontend API origin, e.g. https://clerk.traces.host (public; served to the CLI). */
+  CLERK_FRONTEND_API: z.string().default(""),
+  /** Public client id of the `traces-cli` Clerk OAuth application. */
+  CLERK_OAUTH_CLIENT_ID: z.string().default(""),
+  /** true → CLI uses Clerk's RFC 8628 device grant; false → the traces.host fallback flow. */
+  CLERK_DEVICE_GRANT: bool.default(false),
+  MIN_CLI_VERSION: z.string().default("0.0.0"),
+  MIN_REDACTOR_VERSION: z.string().default("0.0.0"),
+  /** Comma-separated numeric GitHub user ids that get the admin role. */
+  ADMIN_GITHUB_IDS: z.string().default(""),
+  /**
+   * Number of trusted reverse proxies that append to X-Forwarded-For (Railway's edge = 1).
+   * The client IP is taken that many entries from the right, so clients cannot spoof it.
+   */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+});
+
+export type WebEnv = z.infer<typeof WebEnv>;
+
+/** Parsed on every call (cheap) so tests can change process.env between cases. */
+export function webEnv(env: Record<string, string | undefined> = process.env): WebEnv {
+  const r = WebEnv.safeParse(env);
+  if (!r.success) {
+    const lines = r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`);
+    throw new Error(`Invalid web environment configuration:\n${lines.join("\n")}`);
+  }
+  return { ...r.data, APP_URL: r.data.APP_URL.replace(/\/$/, "") };
+}
+
+export function adminGithubIds(env: WebEnv = webEnv()): Set<string> {
+  return new Set(
+    env.ADMIN_GITHUB_IDS.split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s)),
+  );
+}

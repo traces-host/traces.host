@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import {
+  addUsage,
+  buildTrace,
+  collectSearchText,
+  emptyUsage,
+  type Message,
+  mapTraceStrings,
+  parseTrace,
+  toOpenAIChat,
+  traceJsonSchema,
+  truncateToolResults,
+} from "../src/index.js";
+
+const usage = (i: number, o: number) => ({ ...emptyUsage(), input_tokens: i, output_tokens: o });
+
+const messages: Message[] = [
+  { role: "user", content: [{ type: "text", text: "\n  Fix the flaky retry test\nmore detail" }] },
+  {
+    role: "assistant",
+    model: "claude-opus-4-5",
+    usage: usage(100, 20),
+    content: [
+      { type: "reasoning", form: "summary", text: "Probably a timer race." },
+      { type: "text", text: "Looking." },
+      {
+        type: "tool_call",
+        id: "c1",
+        name: "Read",
+        kind: "read",
+        arguments: { file_path: "/workspace/project/src/http.ts" },
+      },
+      {
+        type: "tool_call",
+        id: "c2",
+        name: "apply_patch",
+        kind: "edit",
+        arguments: { input: "*** Begin Patch\n*** Update File: lib/a.py\n" },
+      },
+    ],
+  },
+  {
+    role: "tool",
+    tool_call_id: "c1",
+    name: "Read",
+    is_error: false,
+    content: [{ type: "text", text: "x".repeat(70_000) }],
+  },
+  {
+    role: "tool",
+    tool_call_id: "c2",
+    name: "apply_patch",
+    is_error: false,
+    content: [{ type: "text", text: "ok" }],
+  },
+  {
+    role: "assistant",
+    model: "claude-opus-4-5",
+    usage: usage(50, 10),
+    content: [{ type: "text", text: "Done." }],
+  },
+  { role: "event", event: "compaction", content: [{ type: "compaction", text: "summary" }] },
+];
+
+const trace = buildTrace({
+  agent: "claude-code",
+  agentVersion: "2.1.0",
+  parserVersion: "parsers@test",
+  messages,
+  subagents: [
+    {
+      id: "s1",
+      parent_tool_call_id: "c1",
+      agent_type: "explore",
+      models: ["claude-haiku-4-5"],
+      usage: null,
+      messages: [
+        {
+          role: "assistant",
+          model: "claude-haiku-4-5",
+          usage: usage(5, 5),
+          content: [{ type: "text", text: "sub" }],
+        },
+      ],
+      subagents: [],
+    },
+  ],
+  startedAt: "2026-11-20T15:02:11Z",
+});
+
+describe("buildTrace", () => {
+  it("derives title, usage, models, stats and day-precision start", () => {
+    expect(trace.title).toBe("Fix the flaky retry test");
+    expect(trace.started_at).toBe("2026-11-20");
+    expect(trace.usage.input_tokens).toBe(155);
+    expect(trace.usage.output_tokens).toBe(35);
+    expect(trace.usage.cache_read_tokens).toBeNull();
+    expect(trace.models).toEqual(["claude-opus-4-5", "claude-haiku-4-5"]);
+    expect(trace.stats.tool_calls).toBe(2);
+    expect(trace.stats.turns).toBe(1);
+    expect(trace.stats.tool_kinds).toEqual({ read: 1, edit: 1 });
+    expect(trace.stats.languages.sort()).toEqual(["python", "typescript"]);
+    expect(trace.tools.map((t) => t.name)).toEqual(["Read", "apply_patch"]);
+  });
+
+  it("validates against the schema", () => {
+    const r = parseTrace(JSON.parse(JSON.stringify(trace)));
+    expect(r.ok).toBe(true);
+    expect(parseTrace({ ...trace, schema: "nope" }).ok).toBe(false);
+  });
+});
+
+describe("usage", () => {
+  it("keeps null when both sides are unknown", () => {
+    const u = addUsage(emptyUsage(), { ...emptyUsage(), output_tokens: 3 });
+    expect(u.input_tokens).toBeNull();
+    expect(u.output_tokens).toBe(3);
+  });
+});
+
+describe("walkers", () => {
+  it("maps every free-text string with context, including tool args and results", () => {
+    const fields = new Set<string>();
+    const out = mapTraceStrings(trace, (v, ctx) => {
+      fields.add(ctx.field);
+      if (ctx.field === "tool_result") expect(ctx.toolCall?.id).toMatch(/^c\d$/);
+      return v.replaceAll("workspace", "W");
+    });
+    expect(fields).toEqual(
+      new Set([
+        "title",
+        "agent_version",
+        "user_text",
+        "model",
+        "assistant_text",
+        "reasoning",
+        "tool_args",
+        "tool_result",
+        "compaction",
+        "event_text",
+      ]),
+    );
+    const call = out.messages[1]!.role === "assistant" ? out.messages[1]!.content[2] : null;
+    expect(call && call.type === "tool_call" && call.arguments.file_path).toBe(
+      "/W/project/src/http.ts",
+    );
+    // original untouched
+    expect(JSON.stringify(trace)).toContain("/workspace/project");
+  });
+
+  it("truncates oversized tool results with a marker", () => {
+    const t = truncateToolResults(trace, 1024);
+    const m = t.messages[2]!;
+    const text = m.role === "tool" && m.content[0]!.type === "text" ? m.content[0]!.text : "";
+    expect(text.length).toBeLessThan(1200);
+    expect(text).toMatch(/…\[truncated 68,976 bytes\]$/);
+  });
+
+  it("collects search text without tool output", () => {
+    const s = collectSearchText(trace);
+    expect(s.prompts).toHaveLength(1);
+    expect(s.assistant.join(" ")).toContain("timer race");
+    expect(s.assistant.join(" ")).not.toContain("xxxx");
+  });
+});
+
+describe("converters", () => {
+  it("produces openai-chat messages with tool calls", () => {
+    const r = toOpenAIChat(trace, { includeReasoning: true });
+    expect(r.messages.map((m) => m.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "tool",
+      "assistant",
+      "user",
+    ]);
+    const a = r.messages[1]!;
+    expect(a.role === "assistant" && a.tool_calls?.length).toBe(2);
+    expect(a.role === "assistant" && a.reasoning_content).toBe("Probably a timer race.");
+  });
+
+  it("emits a JSON Schema", () => {
+    const s = traceJsonSchema();
+    expect(s.$schema).toContain("2020-12");
+    expect(JSON.stringify(s)).toContain("traces.host/v1");
+  });
+});
+
+describe("idempotence", () => {
+  it("does not re-truncate an already truncated result", () => {
+    const once = truncateToolResults(trace, 1024);
+    expect(truncateToolResults(once, 1024)).toEqual(once);
+  });
+});

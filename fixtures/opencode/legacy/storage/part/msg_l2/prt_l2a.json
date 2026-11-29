@@ -1,0 +1,15 @@
+{
+  "id": "prt_l2a",
+  "messageID": "msg_l2",
+  "sessionID": "ses_legacy",
+  "type": "tool",
+  "tool": "grep",
+  "callID": "call_lg",
+  "state": {
+    "status": "completed",
+    "input": {
+      "pattern": "foo"
+    },
+    "output": "a.ts:1"
+  }
+}

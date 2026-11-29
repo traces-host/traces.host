@@ -1,0 +1,40 @@
+{
+  "name": "@traces-host/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "start": "next start",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "db:generate": "drizzle-kit generate --config ../../packages/core-server/drizzle.config.ts",
+    "db:migrate": "node ../../packages/core-server/scripts/migrate.ts"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/hast": "3.0.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "4.3.5"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1179.0",
+    "@clerk/nextjs": "7.10.10",
+    "@traces-host/api-contract": "workspace:*",
+    "@traces-host/core-server": "workspace:*",
+    "@traces-host/format": "workspace:*",
+    "next": "16.4.6",
+    "pg-boss": "12.40.0",
+    "pino": "10.4.0",
+    "postgres": "4.1.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "server-only": "0.0.1",
+    "shiki": "4.6.0",
+    "zod": "4.6.7"
+  }
+}

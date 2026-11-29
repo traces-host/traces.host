@@ -1,0 +1,52 @@
+{
+  "name": "@traces-host/cli",
+  "version": "0.1.0",
+  "description": "Upload coding-agent traces (Claude Code, Codex, Pi, OpenCode, Gemini CLI) to traces.host with thorough local redaction.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "traces": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "commander": "15.1.0",
+    "ink": "8.0.0",
+    "open": "11.0.4",
+    "react": "19.3.1",
+    "smol-toml": "1.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@traces-host/api-contract": "workspace:*",
+    "@traces-host/format": "workspace:*",
+    "@traces-host/parsers": "workspace:*",
+    "@traces-host/redact": "workspace:*",
+    "@traces-host/redact-ner": "workspace:*",
+    "@types/react": "19.3.3",
+    "ink-testing-library": "4.0.0",
+    "tsdown": "0.23.7"
+  },
+  "optionalDependencies": {
+    "@huggingface/tokenizers": "0.2.0",
+    "@napi-rs/keyring": "2.1.2",
+    "onnxruntime-node": "1.31.1"
+  }
+}

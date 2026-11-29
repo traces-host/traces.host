@@ -1,0 +1,353 @@
+{
+  "session": [
+    {
+      "id": "ses_main",
+      "project_id": "prj_1",
+      "parent_id": null,
+      "slug": "main",
+      "directory": "/workspace/oc",
+      "title": "Signup validation",
+      "version": "1.19.6",
+      "revert": "{\"messageID\":\"msg_008\"}",
+      "agent": null,
+      "time_created": 1795176000000,
+      "time_updated": 1795176100000
+    },
+    {
+      "id": "ses_child",
+      "project_id": "prj_1",
+      "parent_id": "ses_main",
+      "slug": "child",
+      "directory": "/workspace/oc",
+      "title": "Explore",
+      "version": "1.19.6",
+      "revert": null,
+      "agent": "explore",
+      "time_created": 1795176005000,
+      "time_updated": 1795176009000
+    },
+    {
+      "id": "ses_other",
+      "project_id": "prj_1",
+      "parent_id": null,
+      "slug": "other",
+      "directory": "/workspace/other",
+      "title": "Other",
+      "version": "1.18.31",
+      "revert": null,
+      "agent": null,
+      "time_created": 1795089600000,
+      "time_updated": 1795090000000
+    }
+  ],
+  "message": [
+    {
+      "id": "msg_001",
+      "session_id": "ses_main",
+      "time_created": 1795176001000,
+      "data": "{\"id\":\"msg_001\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176001000},\"role\":\"user\",\"model\":{\"providerID\":\"anthropic\",\"modelID\":\"claude-sonnet-4-5\"}}"
+    },
+    {
+      "id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"msg_002\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176002000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":50,\"output\":30,\"reasoning\":10,\"cache\":{\"read\":500,\"write\":20},\"total\":610},\"cost\":0.01,\"finish\":\"tool-calls\"}"
+    },
+    {
+      "id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"msg_003\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176010000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":90,\"output\":60,\"reasoning\":0,\"cache\":{\"read\":900,\"write\":0},\"total\":1050},\"cost\":0.02,\"finish\":\"stop\"}"
+    },
+    {
+      "id": "msg_004",
+      "session_id": "ses_main",
+      "time_created": 1795176030000,
+      "data": "{\"id\":\"msg_004\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176030000},\"role\":\"user\"}"
+    },
+    {
+      "id": "msg_005",
+      "session_id": "ses_main",
+      "time_created": 1795176031000,
+      "data": "{\"id\":\"msg_005\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176031000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"summary\":true,\"tokens\":{\"input\":400,\"output\":80,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0},\"total\":480},\"cost\":0.005}"
+    },
+    {
+      "id": "msg_006",
+      "session_id": "ses_main",
+      "time_created": 1795176040000,
+      "data": "{\"id\":\"msg_006\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176040000},\"role\":\"user\"}"
+    },
+    {
+      "id": "msg_007",
+      "session_id": "ses_main",
+      "time_created": 1795176041000,
+      "data": "{\"id\":\"msg_007\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176041000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":10,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0},\"total\":15},\"cost\":0.001,\"error\":{\"name\":\"MessageAbortedError\",\"data\":{\"message\":\"The operation was aborted.\"}}}"
+    },
+    {
+      "id": "msg_008",
+      "session_id": "ses_main",
+      "time_created": 1795176050000,
+      "data": "{\"id\":\"msg_008\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176050000},\"role\":\"user\"}"
+    },
+    {
+      "id": "msg_009",
+      "session_id": "ses_main",
+      "time_created": 1795176051000,
+      "data": "{\"id\":\"msg_009\",\"sessionID\":\"ses_main\",\"time\":{\"created\":1795176051000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":1,\"output\":1,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0},\"total\":2}}"
+    },
+    {
+      "id": "msg_101",
+      "session_id": "ses_child",
+      "time_created": 1795176005000,
+      "data": "{\"id\":\"msg_101\",\"sessionID\":\"ses_child\",\"time\":{\"created\":1795176005000},\"role\":\"user\",\"agent\":\"explore\"}"
+    },
+    {
+      "id": "msg_102",
+      "session_id": "ses_child",
+      "time_created": 1795176006000,
+      "data": "{\"id\":\"msg_102\",\"sessionID\":\"ses_child\",\"time\":{\"created\":1795176006000},\"role\":\"assistant\",\"modelID\":\"claude-haiku-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":20,\"output\":10,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0},\"total\":30},\"cost\":0.001}"
+    },
+    {
+      "id": "msg_201",
+      "session_id": "ses_other",
+      "time_created": 1795089600000,
+      "data": "{\"id\":\"msg_201\",\"sessionID\":\"ses_other\",\"time\":{\"created\":1795089600000},\"role\":\"user\"}"
+    },
+    {
+      "id": "msg_202",
+      "session_id": "ses_other",
+      "time_created": 1795089610000,
+      "data": "{\"id\":\"msg_202\",\"sessionID\":\"ses_other\",\"time\":{\"created\":1795089610000},\"role\":\"assistant\",\"modelID\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\",\"mode\":\"build\",\"path\":{\"cwd\":\"/workspace/oc\",\"root\":\"/workspace/oc\"},\"tokens\":{\"input\":5,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0},\"total\":10}}"
+    }
+  ],
+  "part": [
+    {
+      "id": "prt_001_00",
+      "message_id": "msg_001",
+      "session_id": "ses_main",
+      "time_created": 1795176001000,
+      "data": "{\"id\":\"prt_001_00\",\"messageID\":\"msg_001\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Add input validation to the signup form\"}"
+    },
+    {
+      "id": "prt_001_01",
+      "message_id": "msg_001",
+      "session_id": "ses_main",
+      "time_created": 1795176001000,
+      "data": "{\"id\":\"prt_001_01\",\"messageID\":\"msg_001\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"SYNTHETIC CONTEXT\",\"synthetic\":true}"
+    },
+    {
+      "id": "prt_001_02",
+      "message_id": "msg_001",
+      "session_id": "ses_main",
+      "time_created": 1795176001000,
+      "data": "{\"id\":\"prt_001_02\",\"messageID\":\"msg_001\",\"sessionID\":\"ses_main\",\"type\":\"file\",\"mime\":\"image/png\",\"filename\":\"form.png\",\"url\":\"data:image/png;base64,AAAA\"}"
+    },
+    {
+      "id": "prt_002_00",
+      "message_id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"prt_002_00\",\"messageID\":\"msg_002\",\"sessionID\":\"ses_main\",\"type\":\"step-start\",\"snapshot\":\"s1\"}"
+    },
+    {
+      "id": "prt_002_01",
+      "message_id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"prt_002_01\",\"messageID\":\"msg_002\",\"sessionID\":\"ses_main\",\"type\":\"reasoning\",\"text\":\"Need to find the form component first.\",\"time\":{\"start\":1795176002000,\"end\":1795176003000}}"
+    },
+    {
+      "id": "prt_002_02",
+      "message_id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"prt_002_02\",\"messageID\":\"msg_002\",\"sessionID\":\"ses_main\",\"type\":\"tool\",\"tool\":\"read\",\"callID\":\"call_r1\",\"state\":{\"status\":\"completed\",\"input\":{\"filePath\":\"/workspace/oc/src/Signup.tsx\"},\"output\":\"export function Signup() {}\",\"title\":\"Signup.tsx\",\"metadata\":{},\"time\":{\"start\":1795176003000,\"end\":1795176004000}}}"
+    },
+    {
+      "id": "prt_002_03",
+      "message_id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"prt_002_03\",\"messageID\":\"msg_002\",\"sessionID\":\"ses_main\",\"type\":\"tool\",\"tool\":\"task\",\"callID\":\"call_t1\",\"state\":{\"status\":\"completed\",\"input\":{\"description\":\"Find form\",\"prompt\":\"Find the signup form\",\"subagent_type\":\"explore\"},\"output\":\"Found src/Signup.tsx\",\"metadata\":{\"sessionId\":\"ses_child\"},\"time\":{\"start\":1795176004000,\"end\":1795176009000}}}"
+    },
+    {
+      "id": "prt_002_04",
+      "message_id": "msg_002",
+      "session_id": "ses_main",
+      "time_created": 1795176002000,
+      "data": "{\"id\":\"prt_002_04\",\"messageID\":\"msg_002\",\"sessionID\":\"ses_main\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"tokens\":{\"input\":50,\"output\":30,\"reasoning\":10,\"cache\":{\"read\":500,\"write\":20},\"total\":610},\"cost\":0.01}"
+    },
+    {
+      "id": "prt_003_00",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_00\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-start\"}"
+    },
+    {
+      "id": "prt_003_01",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_01\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Editing the component now.\"}"
+    },
+    {
+      "id": "prt_003_02",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_02\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"tool\",\"tool\":\"edit\",\"callID\":\"call_e1\",\"state\":{\"status\":\"completed\",\"input\":{\"filePath\":\"/workspace/oc/src/Signup.tsx\",\"oldString\":\"a\",\"newString\":\"b\"},\"output\":\"Edit applied\",\"time\":{\"start\":1795176011000,\"end\":1795176012000}}}"
+    },
+    {
+      "id": "prt_003_03",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_03\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"tokens\":{\"input\":30,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":300,\"write\":0},\"total\":350},\"cost\":0.007}"
+    },
+    {
+      "id": "prt_003_04",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_04\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-start\"}"
+    },
+    {
+      "id": "prt_003_05",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_05\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"tool\",\"tool\":\"bash\",\"callID\":\"call_b1\",\"state\":{\"status\":\"error\",\"input\":{\"command\":\"npm test\"},\"error\":\"exit code 1\",\"time\":{\"start\":1795176013000,\"end\":1795176014000}}}"
+    },
+    {
+      "id": "prt_003_06",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_06\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"patch\",\"hash\":\"abc\",\"files\":[\"src/Signup.tsx\"]}"
+    },
+    {
+      "id": "prt_003_07",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_07\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"tokens\":{\"input\":30,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":300,\"write\":0},\"total\":350},\"cost\":0.007}"
+    },
+    {
+      "id": "prt_003_08",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_08\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-start\"}"
+    },
+    {
+      "id": "prt_003_09",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_09\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Validation added; one test still fails.\"}"
+    },
+    {
+      "id": "prt_003_10",
+      "message_id": "msg_003",
+      "session_id": "ses_main",
+      "time_created": 1795176010000,
+      "data": "{\"id\":\"prt_003_10\",\"messageID\":\"msg_003\",\"sessionID\":\"ses_main\",\"type\":\"step-finish\",\"reason\":\"stop\",\"tokens\":{\"input\":30,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":300,\"write\":0},\"total\":350},\"cost\":0.006}"
+    },
+    {
+      "id": "prt_004_00",
+      "message_id": "msg_004",
+      "session_id": "ses_main",
+      "time_created": 1795176030000,
+      "data": "{\"id\":\"prt_004_00\",\"messageID\":\"msg_004\",\"sessionID\":\"ses_main\",\"type\":\"compaction\",\"auto\":true}"
+    },
+    {
+      "id": "prt_005_00",
+      "message_id": "msg_005",
+      "session_id": "ses_main",
+      "time_created": 1795176031000,
+      "data": "{\"id\":\"prt_005_00\",\"messageID\":\"msg_005\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Summary: added validation to Signup.tsx.\"}"
+    },
+    {
+      "id": "prt_006_00",
+      "message_id": "msg_006",
+      "session_id": "ses_main",
+      "time_created": 1795176040000,
+      "data": "{\"id\":\"prt_006_00\",\"messageID\":\"msg_006\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Also handle an empty email\"}"
+    },
+    {
+      "id": "prt_006_01",
+      "message_id": "msg_006",
+      "session_id": "ses_main",
+      "time_created": 1795176040000,
+      "data": "{\"id\":\"prt_006_01\",\"messageID\":\"msg_006\",\"sessionID\":\"ses_main\",\"type\":\"mystery-part\",\"x\":1}"
+    },
+    {
+      "id": "prt_007_00",
+      "message_id": "msg_007",
+      "session_id": "ses_main",
+      "time_created": 1795176041000,
+      "data": "{\"id\":\"prt_007_00\",\"messageID\":\"msg_007\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"Starting on the email check\"}"
+    },
+    {
+      "id": "prt_008_00",
+      "message_id": "msg_008",
+      "session_id": "ses_main",
+      "time_created": 1795176050000,
+      "data": "{\"id\":\"prt_008_00\",\"messageID\":\"msg_008\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"REVERTED PROMPT\"}"
+    },
+    {
+      "id": "prt_009_00",
+      "message_id": "msg_009",
+      "session_id": "ses_main",
+      "time_created": 1795176051000,
+      "data": "{\"id\":\"prt_009_00\",\"messageID\":\"msg_009\",\"sessionID\":\"ses_main\",\"type\":\"text\",\"text\":\"REVERTED ANSWER\"}"
+    },
+    {
+      "id": "prt_101_00",
+      "message_id": "msg_101",
+      "session_id": "ses_child",
+      "time_created": 1795176005000,
+      "data": "{\"id\":\"prt_101_00\",\"messageID\":\"msg_101\",\"sessionID\":\"ses_child\",\"type\":\"text\",\"text\":\"Find the signup form\"}"
+    },
+    {
+      "id": "prt_102_00",
+      "message_id": "msg_102",
+      "session_id": "ses_child",
+      "time_created": 1795176006000,
+      "data": "{\"id\":\"prt_102_00\",\"messageID\":\"msg_102\",\"sessionID\":\"ses_child\",\"type\":\"tool\",\"tool\":\"glob\",\"callID\":\"call_g1\",\"state\":{\"status\":\"completed\",\"input\":{\"pattern\":\"**/Signup*\"},\"output\":\"src/Signup.tsx\"}}"
+    },
+    {
+      "id": "prt_102_01",
+      "message_id": "msg_102",
+      "session_id": "ses_child",
+      "time_created": 1795176006000,
+      "data": "{\"id\":\"prt_102_01\",\"messageID\":\"msg_102\",\"sessionID\":\"ses_child\",\"type\":\"text\",\"text\":\"Found src/Signup.tsx\"}"
+    },
+    {
+      "id": "prt_201_00",
+      "message_id": "msg_201",
+      "session_id": "ses_other",
+      "time_created": 1795089600000,
+      "data": "{\"id\":\"prt_201_00\",\"messageID\":\"msg_201\",\"sessionID\":\"ses_other\",\"type\":\"text\",\"text\":\"Summarize the README\"}"
+    },
+    {
+      "id": "prt_202_00",
+      "message_id": "msg_202",
+      "session_id": "ses_other",
+      "time_created": 1795089610000,
+      "data": "{\"id\":\"prt_202_00\",\"messageID\":\"msg_202\",\"sessionID\":\"ses_other\",\"type\":\"text\",\"text\":\"It describes the CLI.\"}"
+    }
+  ],
+  "session_message": [
+    {
+      "id": "smsg_1",
+      "session_id": "ses_main",
+      "type": "user",
+      "seq": 1,
+      "time_created": 1795176001000,
+      "time_updated": 1795176001000,
+      "data": "{}"
+    }
+  ]
+}

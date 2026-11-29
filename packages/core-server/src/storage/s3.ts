@@ -1,0 +1,228 @@
+import { pipeline, type Readable, Transform } from "node:stream";
+import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+  S3ServiceException,
+} from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type {
+  BlobHead,
+  BlobStore,
+  ListedBlob,
+  PresignedPut,
+  PresignGetOptions,
+  PresignPutOptions,
+  PutOptions,
+} from "./blob-store.js";
+import { attachmentDisposition, BlobNotFoundError } from "./blob-store.js";
+
+export interface S3BlobStoreOptions {
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  endpoint?: string;
+  forcePathStyle?: boolean;
+  /** Sign x-amz-checksum-sha256 into presigned PUTs (default true). */
+  presignChecksum?: boolean;
+  /** Multipart part size for putStream (default 16 MiB; S3 minimum is 5 MiB). */
+  partSize?: number;
+  /** Inject a preconfigured client (tests use aws-sdk-client-mock). */
+  client?: S3Client;
+  now?: () => Date;
+}
+
+function isNotFound(err: unknown): boolean {
+  if (err instanceof S3ServiceException) {
+    return (
+      err.name === "NoSuchKey" || err.name === "NotFound" || err.$metadata?.httpStatusCode === 404
+    );
+  }
+  return false;
+}
+
+/** BlobStore backed by an S3-compatible bucket (Railway Bucket in production). */
+export class S3BlobStore implements BlobStore {
+  readonly client: S3Client;
+  readonly bucket: string;
+  readonly #presignChecksum: boolean;
+  readonly #partSize: number;
+  readonly #now: () => Date;
+
+  constructor(opts: S3BlobStoreOptions) {
+    this.bucket = opts.bucket;
+    this.#presignChecksum = opts.presignChecksum ?? true;
+    this.#partSize = opts.partSize ?? 16 * 1024 * 1024;
+    this.#now = opts.now ?? (() => new Date());
+    this.client =
+      opts.client ??
+      new S3Client({
+        region: opts.region,
+        endpoint: opts.endpoint,
+        forcePathStyle: opts.forcePathStyle ?? false,
+        credentials: { accessKeyId: opts.accessKeyId, secretAccessKey: opts.secretAccessKey },
+        // Default "WHEN_SUPPORTED" adds CRC32 checksums of the (empty) body to presigned PUTs,
+        // which breaks them; S3-compatible stores also vary in checksum support.
+        requestChecksumCalculation: "WHEN_REQUIRED",
+        responseChecksumValidation: "WHEN_REQUIRED",
+      });
+  }
+
+  async put(key: string, body: Uint8Array | string, opts: PutOptions = {}): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: opts.contentType,
+        ContentDisposition: opts.contentDisposition,
+      }),
+    );
+  }
+
+  async putStream(key: string, body: Readable, opts: PutOptions = {}): Promise<{ size: number }> {
+    let size = 0;
+    const counter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        size += chunk.length;
+        cb(null, chunk);
+      },
+    });
+    // pipeline() propagates source errors into `counter`, which fails the upload.
+    pipeline(body, counter, () => {});
+    const upload = new Upload({
+      client: this.client,
+      params: {
+        Bucket: this.bucket,
+        Key: key,
+        Body: counter,
+        ContentType: opts.contentType,
+        ContentDisposition: opts.contentDisposition,
+      },
+      partSize: this.#partSize,
+      queueSize: 2,
+      leavePartsOnError: false,
+    });
+    await upload.done();
+    return { size };
+  }
+
+  async getStream(key: string): Promise<Readable> {
+    try {
+      const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      if (!res.Body) throw new BlobNotFoundError(key);
+      return res.Body as Readable;
+    } catch (err) {
+      if (isNotFound(err)) throw new BlobNotFoundError(key);
+      throw err;
+    }
+  }
+
+  async getBytes(key: string): Promise<Buffer> {
+    const stream = await this.getStream(key);
+    const chunks: Buffer[] = [];
+    for await (const c of stream)
+      chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array));
+    return Buffer.concat(chunks);
+  }
+
+  async head(key: string): Promise<BlobHead | null> {
+    try {
+      const res = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return {
+        key,
+        size: res.ContentLength ?? 0,
+        contentType: res.ContentType ?? null,
+        lastModified: res.LastModified ?? null,
+      };
+    } catch (err) {
+      if (isNotFound(err)) return null;
+      throw err;
+    }
+  }
+
+  async delete(key: string): Promise<void> {
+    try {
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+  }
+
+  async deleteMany(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
+      const batch = keys.slice(i, i + 1000);
+      if (batch.length === 0) continue;
+      const res = await this.client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        }),
+      );
+      const failed = (res.Errors ?? []).filter((e) => e.Code !== "NoSuchKey");
+      if (failed.length > 0)
+        throw new Error(`Failed to delete ${failed.length} objects (first: ${failed[0]?.Key})`);
+    }
+  }
+
+  async list(prefix: string): Promise<ListedBlob[]> {
+    const out: ListedBlob[] = [];
+    let token: string | undefined;
+    do {
+      const res = await this.client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
+      );
+      for (const o of res.Contents ?? []) {
+        if (o.Key)
+          out.push({ key: o.Key, size: o.Size ?? 0, lastModified: o.LastModified ?? null });
+      }
+      token = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (token);
+    return out;
+  }
+
+  async presignPut(key: string, opts: PresignPutOptions): Promise<PresignedPut> {
+    const checksum =
+      this.#presignChecksum && opts.sha256Hex
+        ? Buffer.from(opts.sha256Hex, "hex").toString("base64")
+        : undefined;
+    const cmd = new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ContentLength: opts.contentLength,
+      ContentType: opts.contentType,
+      ChecksumSHA256: checksum,
+    });
+    const signable = new Set(["content-length"]);
+    if (opts.contentType) signable.add("content-type");
+    if (checksum) signable.add("x-amz-checksum-sha256");
+    const url = await getSignedUrl(this.client, cmd, {
+      expiresIn: opts.expiresInSec,
+      signableHeaders: signable,
+      // Keep the checksum as a header so the bucket verifies the body against it.
+      unhoistableHeaders: checksum ? new Set(["x-amz-checksum-sha256"]) : undefined,
+    });
+    const headers: Record<string, string> = { "content-length": String(opts.contentLength) };
+    if (opts.contentType) headers["content-type"] = opts.contentType;
+    if (checksum) headers["x-amz-checksum-sha256"] = checksum;
+    return { url, headers, expiresAt: new Date(this.#now().getTime() + opts.expiresInSec * 1000) };
+  }
+
+  async presignGet(key: string, opts: PresignGetOptions): Promise<string> {
+    const cmd = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ResponseContentDisposition: opts.downloadName
+        ? attachmentDisposition(opts.downloadName)
+        : undefined,
+      ResponseContentType: opts.contentType,
+    });
+    return getSignedUrl(this.client, cmd, { expiresIn: opts.expiresInSec });
+  }
+}

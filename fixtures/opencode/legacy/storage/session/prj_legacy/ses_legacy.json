@@ -1,0 +1,11 @@
+{
+  "id": "ses_legacy",
+  "projectID": "prj_legacy",
+  "directory": "/workspace/legacy",
+  "title": "Legacy",
+  "version": "0.15.0",
+  "time": {
+    "created": 1794976000000,
+    "updated": 1794977000000
+  }
+}

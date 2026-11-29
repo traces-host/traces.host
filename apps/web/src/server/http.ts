@@ -1,0 +1,169 @@
+import "server-only";
+import { CLIENT_HEADER, compareVersions } from "@traces-host/api-contract";
+import {
+  AppError,
+  type BucketSpec,
+  badRequest,
+  parseClientHeader,
+  type Services,
+  toApiError,
+} from "@traces-host/core-server";
+import type { z } from "zod";
+import { webEnv } from "./env";
+
+export const NO_STORE = { "cache-control": "private, no-store" } as const;
+
+export function json(data: unknown, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  if (!headers.has("cache-control")) headers.set("cache-control", NO_STORE["cache-control"]);
+  return Response.json(data, { ...init, headers });
+}
+
+export function noContent(): Response {
+  return new Response(null, { status: 204, headers: NO_STORE });
+}
+
+/** `{ error: { code, message, details? } }` with the right status (+ Retry-After for 429). */
+export function errorResponse(err: unknown): Response {
+  const { status, body } = toApiError(err);
+  const headers = new Headers(NO_STORE);
+  if (status === 429) {
+    const ms = (body.error.details as { retryAfterMs?: number } | undefined)?.retryAfterMs;
+    if (typeof ms === "number" && Number.isFinite(ms))
+      headers.set("retry-after", String(Math.max(1, Math.ceil(ms / 1000))));
+  }
+  if (status >= 500 && !(err instanceof AppError)) {
+    console.error("[api] unhandled error", err);
+  }
+  return Response.json(body, { status, headers });
+}
+
+/** Rejects CLI builds older than MIN_CLI_VERSION / MIN_REDACTOR_VERSION with 426. */
+export function checkClientVersion(req: Request): void {
+  const header = req.headers.get(CLIENT_HEADER);
+  if (!header) return; // browsers and third-party clients
+  const env = webEnv();
+  const info = parseClientHeader(header);
+  const cli = info.clientVersion?.replace(/^cli\//, "");
+  const redact = info.redactorVersion?.replace(/^redact@/, "");
+  const outdated: string[] = [];
+  if (cli && compareVersions(cli, env.MIN_CLI_VERSION) < 0)
+    outdated.push(`CLI ${cli} < ${env.MIN_CLI_VERSION}`);
+  if (redact && compareVersions(redact, env.MIN_REDACTOR_VERSION) < 0)
+    outdated.push(`redactor ${redact} < ${env.MIN_REDACTOR_VERSION}`);
+  if (outdated.length > 0) {
+    throw new AppError(
+      "upgrade_required",
+      `Please upgrade the traces CLI (npm i -g @traces-host/cli@latest): ${outdated.join(", ")}`,
+      {
+        details: {
+          minCliVersion: env.MIN_CLI_VERSION,
+          minRedactorVersion: env.MIN_REDACTOR_VERSION,
+        },
+      },
+    );
+  }
+}
+
+type RouteContext<P> = { params: Promise<P> };
+type Handler<P> = (req: Request, ctx: RouteContext<P>) => Promise<Response>;
+
+/**
+ * Wraps a route handler: client-version gate (426), AppError → JSON error, unknown → 500.
+ * `skipVersionCheck` keeps bootstrap endpoints (cli/config) reachable by outdated clients.
+ */
+export function route<P = Record<string, never>>(
+  fn: Handler<P>,
+  opts: { skipVersionCheck?: boolean } = {},
+): Handler<P> {
+  return async (req, ctx) => {
+    try {
+      if (!opts.skipVersionCheck) checkClientVersion(req);
+      return await fn(req, ctx);
+    } catch (err) {
+      return errorResponse(err);
+    }
+  };
+}
+
+function zodDetails(error: z.ZodError) {
+  return {
+    issues: error.issues.slice(0, 20).map((i) => ({
+      path: i.path.join("."),
+      message: i.message,
+    })),
+  };
+}
+
+export async function parseBody<S extends z.ZodType>(
+  req: Request,
+  schema: S,
+): Promise<z.output<S>> {
+  let raw: unknown;
+  try {
+    const text = await req.text();
+    raw = text.length === 0 ? {} : JSON.parse(text);
+  } catch {
+    throw badRequest("Request body must be valid JSON");
+  }
+  const r = schema.safeParse(raw);
+  if (!r.success) throw badRequest("Invalid request body", zodDetails(r.error));
+  return r.data;
+}
+
+/** Parses URL search params (repeated keys become comma lists, matching the csv() schemas). */
+export function parseQuery<S extends z.ZodType>(
+  input: URL | URLSearchParams,
+  schema: S,
+): z.output<S> {
+  const params = input instanceof URL ? input.searchParams : input;
+  const obj: Record<string, string> = {};
+  for (const key of new Set(params.keys())) {
+    const values = params.getAll(key).filter((v) => v !== "");
+    if (values.length > 0) obj[key] = values.join(",");
+  }
+  const r = schema.safeParse(obj);
+  if (!r.success) throw badRequest("Invalid query parameters", zodDetails(r.error));
+  return r.data;
+}
+
+/** Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. */
+export function clientIp(req: Request): string {
+  const hops = webEnv().TRUSTED_PROXY_HOPS;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff && hops > 0) {
+    const parts = xff
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const ip = parts[Math.max(0, parts.length - hops)];
+    if (ip) return ip;
+  }
+  return req.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+/** Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits. */
+export const IP_RATE_LIMITS = {
+  upload: { capacity: 180, refillPerSec: 180 / 3600 },
+  vote: { capacity: 600, refillPerSec: 600 / 86_400 },
+  report: { capacity: 60, refillPerSec: 60 / 86_400 },
+  export: { capacity: 30, refillPerSec: 30 / 3600 },
+  deviceStart: { capacity: 10, refillPerSec: 10 / 3600 },
+  devicePoll: { capacity: 120, refillPerSec: 1 },
+  deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
+} as const satisfies Record<string, BucketSpec>;
+
+export type IpAction = keyof typeof IP_RATE_LIMITS;
+
+export async function limitByIp(services: Services, req: Request, action: IpAction): Promise<void> {
+  await services.rateLimit.consumeOrThrow(
+    `ip:${action}:${clientIp(req)}`,
+    1,
+    IP_RATE_LIMITS[action],
+  );
+}
+
+/** Wants JSON instead of a redirect (CLI and fetch clients). */
+export function wantsJson(req: Request): boolean {
+  return (req.headers.get("accept") ?? "").toLowerCase().includes("application/json");
+}

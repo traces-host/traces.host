@@ -1,0 +1,17 @@
+{
+  "name": "@traces-host/api-contract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@traces-host/format": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

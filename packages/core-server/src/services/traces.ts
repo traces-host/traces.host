@@ -1,0 +1,448 @@
+import type { TraceDetail, TraceStatus, UpdateTraceRequest } from "@traces-host/api-contract";
+import {
+  type ExportFormat,
+  parseTrace,
+  refreshDerived,
+  type Trace,
+  toOpenAIChat,
+} from "@traces-host/format";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { ServiceContext } from "../context.js";
+import { type TraceRow, traceRevisions, traces, traceVotes, uploads, users } from "../db/schema.js";
+import { badRequest, conflict, forbidden, notFound } from "../errors.js";
+import { type TraceCardView, type TraceView, toTraceDetail } from "../mappers.js";
+import type { RankingService } from "../ranking/service.js";
+import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
+import { cardViewFromRow, selectTraceCards } from "../search/service.js";
+import { blobKeys } from "../storage/blob-store.js";
+import { gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
+import {
+  deleteBlobsQuietly,
+  invalidateExportsForTraces,
+  isAdmin,
+  loadActiveUser,
+  requireViewer,
+  type Viewer,
+} from "./shared.js";
+import { extractTraceColumns } from "./trace-content.js";
+
+/** Statuses visible only to the owner (and admins). */
+const PRIVATE_STATUSES: TraceStatus[] = [
+  "uploading",
+  "processing",
+  "draft",
+  "quarantined",
+  "failed",
+];
+
+export function canViewTrace(t: Pick<TraceRow, "status" | "userId">, viewer: Viewer): boolean {
+  if (isAdmin(viewer)) return true;
+  if (t.status === "removed") return false;
+  if (t.status === "published") return true;
+  return viewer?.userId === t.userId && PRIVATE_STATUSES.includes(t.status);
+}
+
+export interface DownloadLink {
+  url: string;
+  filename: string;
+  expiresAt: string;
+}
+
+export interface ListOwnerOptions {
+  /** Only these statuses (owner/admin only; others always see published). */
+  status?: TraceStatus[];
+  cursor?: string;
+  limit?: number;
+}
+
+const MANUAL_PLACEHOLDER = "[REDACTED_MANUAL]";
+
+export type TraceService = ReturnType<typeof createTraceService>;
+
+export function createTraceService(ctx: ServiceContext, deps: { ranking: RankingService }) {
+  const { db, clock, config } = ctx;
+
+  async function loadView(id: string, viewer: Viewer): Promise<TraceView> {
+    const rows = await db
+      .select({ trace: traces, author: users, myVote: traceVotes.value })
+      .from(traces)
+      .innerJoin(users, eq(users.id, traces.userId))
+      .leftJoin(
+        traceVotes,
+        viewer
+          ? and(
+              eq(traceVotes.traceId, traces.id),
+              eq(traceVotes.userId, viewer.userId),
+              isNull(traceVotes.voidedAt),
+            )
+          : sql`false`,
+      )
+      .where(eq(traces.id, id));
+    const row = rows[0];
+    if (!row || !canViewTrace(row.trace, viewer)) throw notFound("Trace");
+    return {
+      trace: row.trace,
+      author: row.author,
+      myVote: row.myVote ?? null,
+      isOwner: viewer?.userId === row.trace.userId,
+    };
+  }
+
+  async function loadOwned(
+    id: string,
+    viewer: Viewer,
+    opts: { allowAdmin?: boolean } = {},
+  ): Promise<TraceRow> {
+    const v = requireViewer(viewer);
+    const [t] = await db.select().from(traces).where(eq(traces.id, id));
+    if (!t || !canViewTrace(t, viewer)) throw notFound("Trace");
+    if (t.userId !== v.userId && !(opts.allowAdmin && isAdmin(viewer)))
+      throw forbidden("Only the owner can do this");
+    return t;
+  }
+
+  async function readCanonical(t: Pick<TraceRow, "blobKey" | "sizeBytes">): Promise<Trace> {
+    if (!t.blobKey) throw conflict("This trace has not been processed yet");
+    const stream = await ctx.blobs.getStream(t.blobKey);
+    const { data } = await gunzipGuarded(
+      stream,
+      Math.max(config.limits.maxDecompressedBytes, t.sizeBytes + 1),
+    );
+    const parsed = parseTrace(JSON.parse(data.toString("utf8")));
+    if (!parsed.ok) throw new Error(`stored trace failed validation: ${parsed.issues[0]}`);
+    return parsed.trace;
+  }
+
+  /** Trace metadata with visibility rules applied (removed → 404 except for admins). */
+  async function get(id: string, viewer: Viewer): Promise<TraceView> {
+    return loadView(id, viewer);
+  }
+
+  async function getDetail(id: string, viewer: Viewer): Promise<TraceDetail> {
+    return toTraceDetail(await loadView(id, viewer));
+  }
+
+  /** Full canonical trace (decompressed) for the viewer page. */
+  async function getContent(id: string, viewer: Viewer): Promise<Trace> {
+    const v = await loadView(id, viewer);
+    return readCanonical(v.trace);
+  }
+
+  async function incrementDownload(id: string): Promise<void> {
+    await db
+      .update(traces)
+      .set({ downloadCount: sql`${traces.downloadCount} + 1` })
+      .where(and(eq(traces.id, id), eq(traces.status, "published")));
+  }
+
+  /**
+   * Presigned download of the stored canonical blob, or of an openai-chat conversion that is
+   * generated once per revision and cached in the bucket. Counts a download for published traces.
+   */
+  async function download(
+    id: string,
+    viewer: Viewer,
+    format: ExportFormat = "canonical",
+    opts: { includeReasoning?: boolean } = {},
+  ): Promise<DownloadLink> {
+    const { trace: t } = await loadView(id, viewer);
+    if (!t.blobKey) throw conflict("This trace has not been processed yet");
+    let key = t.blobKey;
+    let filename = `${t.id}.json.gz`;
+    if (format === "openai-chat") {
+      const includeReasoning = opts.includeReasoning ?? true;
+      key = blobKeys.traceConverted(
+        t.id,
+        t.revision,
+        includeReasoning ? "openai-chat" : "openai-chat-noreasoning",
+      );
+      filename = `${t.id}.openai-chat.json.gz`;
+      if (!(await ctx.blobs.head(key))) {
+        const converted = toOpenAIChat(await readCanonical(t), { includeReasoning });
+        await ctx.blobs.put(key, gzipJson(converted).gz, { contentType: "application/gzip" });
+      }
+    } else if (format !== "canonical") {
+      throw badRequest(`Unknown format ${String(format)}`);
+    }
+    const ttl = config.limits.downloadUrlTtlSec;
+    const url = await ctx.blobs.presignGet(key, {
+      expiresInSec: ttl,
+      downloadName: filename,
+      contentType: "application/gzip",
+    });
+    if (t.status === "published") await incrementDownload(t.id);
+    return { url, filename, expiresAt: new Date(clock.now().getTime() + ttl * 1000).toISOString() };
+  }
+
+  /**
+   * Owner edits. Title changes and manual redactions rewrite the canonical blob as a new revision
+   * (and reindex); description/tag-only edits just update columns and the header vector.
+   */
+  async function update(id: string, viewer: Viewer, req: UpdateTraceRequest): Promise<TraceView> {
+    const t = await loadOwned(id, viewer);
+    if (t.status === "uploading" || t.status === "processing" || t.status === "failed") {
+      throw conflict(`Cannot edit a trace while it is ${t.status}`);
+    }
+    const now = clock.now();
+    const tags = req.tags ? [...new Set(req.tags.map((x) => x.toLowerCase()))] : t.tags;
+    const redactStrings = (req.redactStrings ?? []).filter((s) => s.length > 0);
+    let description = req.description === undefined ? t.description : req.description;
+    if (description && redactStrings.length > 0) {
+      for (const s of redactStrings) description = description.split(s).join(MANUAL_PLACEHOLDER);
+    }
+    const titleChanged = req.title !== undefined && req.title !== t.title;
+
+    if (!titleChanged && redactStrings.length === 0) {
+      await db.transaction(async (tx) => {
+        await tx.update(traces).set({ tags, description, updatedAt: now }).where(eq(traces.id, id));
+        await reindexHeaderOnly(tx, id, {
+          title: t.title,
+          tags,
+          description,
+          firstPrompt: t.headerPrompt,
+          meta: [t.agent, ...t.models, ...t.toolNames],
+        });
+      });
+      return loadView(id, viewer);
+    }
+
+    // New revision: title change and/or manual redaction.
+    let canonical = await readCanonical(t);
+    if (req.title !== undefined) canonical = { ...canonical, title: req.title };
+    let manualCount = 0;
+    if (redactStrings.length > 0) {
+      const r = ctx.redact.applyManualRedactions(canonical, redactStrings);
+      canonical = r.trace;
+      manualCount = r.count;
+    }
+    const counts: Record<string, number> = { ...(canonical.redaction?.counts ?? {}) };
+    if (manualCount > 0) counts.manual = (counts.manual ?? 0) + manualCount;
+    canonical = refreshDerived({
+      ...canonical,
+      id: t.id,
+      redaction: canonical.redaction
+        ? { ...canonical.redaction, counts }
+        : manualCount > 0
+          ? { redactor_version: "manual", counts, passes: ["manual"] }
+          : null,
+    });
+    const revision = t.revision + 1;
+    const { gz, json, jsonBytes } = gzipJson(canonical);
+    const blobKey = blobKeys.traceRevision(t.id, revision);
+    await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });
+
+    let invalidated: string[] = [];
+    try {
+      await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select({ revision: traces.revision })
+          .from(traces)
+          .where(eq(traces.id, id))
+          .for("update");
+        if (!locked || locked.revision !== t.revision)
+          throw conflict("The trace changed while editing; reload and retry");
+        await tx
+          .update(traces)
+          .set({
+            ...extractTraceColumns(canonical),
+            title: canonical.title,
+            description,
+            tags,
+            revision,
+            blobKey,
+            contentSha256: sha256Hex(json),
+            sizeBytes: jsonBytes,
+            compressedBytes: gz.length,
+            redactionCounts: counts,
+            updatedAt: now,
+          })
+          .where(eq(traces.id, id));
+        await tx
+          .update(traceRevisions)
+          .set({ supersededAt: now })
+          .where(and(eq(traceRevisions.traceId, id), isNull(traceRevisions.supersededAt)));
+        await tx.insert(traceRevisions).values({
+          traceId: id,
+          revision,
+          blobKey,
+          contentSha256: sha256Hex(json),
+          sizeBytes: jsonBytes,
+          source: redactStrings.length > 0 ? "manual_redaction" : "edit",
+          createdAt: now,
+        });
+        await reindexTrace(
+          tx,
+          id,
+          canonical,
+          { title: canonical.title, tags, description },
+          config.limits,
+        );
+        invalidated = await invalidateExportsForTraces(tx, [id], now);
+      });
+    } catch (err) {
+      await deleteBlobsQuietly(ctx, [blobKey]);
+      throw err;
+    }
+    // Superseded blobs go immediately: manual redactions exist to remove leaked content.
+    await deleteBlobsQuietly(
+      ctx,
+      [
+        t.blobKey ?? "",
+        blobKeys.traceConverted(id, t.revision, "openai-chat"),
+        blobKeys.traceConverted(id, t.revision, "openai-chat-noreasoning"),
+        ...invalidated,
+      ].filter(Boolean),
+    );
+    await db
+      .update(traceRevisions)
+      .set({ blobDeletedAt: now })
+      .where(
+        and(
+          eq(traceRevisions.traceId, id),
+          ne(traceRevisions.revision, revision),
+          isNull(traceRevisions.blobDeletedAt),
+        ),
+      );
+    return loadView(id, viewer);
+  }
+
+  /** Publishes a draft under CC0. Requires explicit acceptance; quarantined/blocked traces cannot be published. */
+  async function publish(
+    id: string,
+    viewer: Viewer,
+    req: { acceptCc0: boolean },
+  ): Promise<TraceView> {
+    if (req.acceptCc0 !== true)
+      throw badRequest("You must accept the CC0-1.0 dedication to publish");
+    const t = await loadOwned(id, viewer);
+    await loadActiveUser(db, t.userId);
+    if (t.status === "published") return loadView(id, viewer);
+    if (t.status === "quarantined")
+      throw forbidden("This trace is quarantined pending review", { reason: "quarantined" });
+    if (t.blocked)
+      throw forbidden("Server verification failed for this trace", { reason: "blocked" });
+    if (t.status !== "draft") throw conflict(`Cannot publish a trace that is ${t.status}`);
+    const now = clock.now();
+    await db.transaction(async (tx) => {
+      const changed = await tx
+        .update(traces)
+        .set({ status: "published", publishedAt: t.publishedAt ?? now, updatedAt: now })
+        .where(and(eq(traces.id, id), eq(traces.status, "draft")))
+        .returning({ id: traces.id });
+      if (changed.length === 0) throw conflict("The trace changed; reload and retry");
+      await deps.ranking.syncTraceStanding(tx, id, "trace_status");
+    });
+    return loadView(id, viewer);
+  }
+
+  /** Returns a published trace to draft (votes are kept but stop counting toward reputation). */
+  async function unpublish(id: string, viewer: Viewer): Promise<TraceView> {
+    const t = await loadOwned(id, viewer, { allowAdmin: true });
+    if (t.status === "draft") return loadView(id, viewer);
+    if (t.status !== "published") throw conflict(`Cannot unpublish a trace that is ${t.status}`);
+    const now = clock.now();
+    let invalidated: string[] = [];
+    await db.transaction(async (tx) => {
+      await tx
+        .update(traces)
+        .set({ status: "draft", updatedAt: now })
+        .where(and(eq(traces.id, id), eq(traces.status, "published")));
+      await deps.ranking.syncTraceStanding(tx, id, "trace_status");
+      invalidated = await invalidateExportsForTraces(tx, [id], now);
+    });
+    await deleteBlobsQuietly(ctx, invalidated);
+    return loadView(id, viewer);
+  }
+
+  /** Hard delete: rows, every blob, and cached exports containing the trace. */
+  async function remove(id: string, viewer: Viewer): Promise<void> {
+    await loadOwned(id, viewer, { allowAdmin: true });
+    await deleteTraceInternal(id);
+  }
+
+  async function deleteTraceInternal(id: string): Promise<void> {
+    const now = clock.now();
+    const pending = await db
+      .select({ blobKey: uploads.blobKey })
+      .from(uploads)
+      .where(eq(uploads.traceId, id));
+    const keys: string[] = pending.map((p) => p.blobKey);
+    await db.transaction(async (tx) => {
+      await deps.ranking.releaseTraceStanding(tx, id);
+      keys.push(...(await invalidateExportsForTraces(tx, [id], now)));
+      await tx.execute(sql`
+        update collections set item_count = item_count - 1, updated_at = ${now.toISOString()}::timestamptz
+        where id in (select collection_id from collection_items where trace_id = ${id})`);
+      await tx.delete(traces).where(eq(traces.id, id));
+    });
+    try {
+      keys.push(...(await ctx.blobs.list(blobKeys.tracePrefix(id))).map((b) => b.key));
+    } catch (err) {
+      ctx.logger?.error({ err, traceId: id }, "listing trace blobs failed");
+    }
+    await deleteBlobsQuietly(ctx, keys);
+  }
+
+  /** A user's traces (newest first). Non-owners only see published ones. */
+  async function listByOwner(
+    ownerId: string,
+    viewer: Viewer,
+    opts: ListOwnerOptions = {},
+  ): Promise<{ items: TraceCardView[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const privileged = viewer?.userId === ownerId || isAdmin(viewer);
+    const conds = [eq(traces.userId, ownerId)];
+    if (!privileged) conds.push(eq(traces.status, "published"));
+    else if (opts.status?.length) conds.push(inArray(traces.status, opts.status));
+    else conds.push(ne(traces.status, "removed"));
+    if (opts.cursor) {
+      const c = decodeOwnerCursor(opts.cursor);
+      conds.push(sql`(${traces.createdAt}, ${traces.id}) < (${c.t}::timestamptz, ${c.id})`);
+    }
+    const rows = await selectTraceCards(db, viewer?.userId ?? null)
+      .where(and(...conds))
+      .orderBy(desc(traces.createdAt), desc(traces.id))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map((r) => cardViewFromRow(r)),
+      nextCursor:
+        rows.length > limit && last
+          ? Buffer.from(JSON.stringify({ t: last.createdAt.toISOString(), id: last.id })).toString(
+              "base64url",
+            )
+          : null,
+    };
+  }
+
+  return {
+    get,
+    getDetail,
+    getContent,
+    download,
+    update,
+    publish,
+    unpublish,
+    delete: remove,
+    incrementDownload,
+    listByOwner,
+    // internal (used by moderation/user deletion)
+    deleteTraceInternal,
+    readCanonical,
+  };
+}
+
+function decodeOwnerCursor(raw: string): { t: string; id: string } {
+  try {
+    const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      t?: unknown;
+      id?: unknown;
+    };
+    if (typeof c.t !== "string" || typeof c.id !== "string" || Number.isNaN(Date.parse(c.t)))
+      throw new Error();
+    return { t: c.t, id: c.id };
+  } catch {
+    throw badRequest("Invalid cursor");
+  }
+}

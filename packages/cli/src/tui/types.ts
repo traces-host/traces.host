@@ -1,0 +1,44 @@
+import type { AgentId } from "@traces-host/format";
+import type { SessionRef } from "@traces-host/parsers";
+import type { DevicePrompt } from "../api/oauth.js";
+import type { PreparedTrace } from "../core/redaction.js";
+import type { DisplaySummary, SessionState } from "../core/sessions.js";
+import type { UploadProgress, UploadResult } from "../core/upload.js";
+
+export type NerReadiness = "ready" | "needs-download" | "off";
+
+/** Everything the TUI needs from the outside world (real implementation in deps.ts; faked in tests). */
+export interface TuiDeps {
+  loadSessions(): Promise<SessionRef[]>;
+  summarize(ref: SessionRef): Promise<DisplaySummary>;
+  sessionState(ref: SessionRef): SessionState;
+  /** Whether the NER model must be downloaded before redacting (asks the user once). */
+  nerReadiness(): Promise<NerReadiness>;
+  /** Loads redaction inputs; `allowDownload` answers the NER download prompt. */
+  initRedaction(
+    allowDownload: boolean,
+    onProgress: (done: number, total: number | null) => void,
+  ): Promise<void>;
+  prepare(ref: SessionRef): Promise<PreparedTrace>;
+  isLoggedIn(): Promise<boolean>;
+  login(onPrompt: (p: DevicePrompt) => void): Promise<void>;
+  disclaimerAccepted(): Promise<boolean>;
+  acceptDisclaimer(): Promise<void>;
+  upload(
+    p: PreparedTrace,
+    publish: boolean,
+    onProgress: (p: UploadProgress) => void,
+  ): Promise<UploadResult>;
+  /** Shown in the picker header when relevant (Claude Code transcript retention). */
+  notice?: string | null;
+  initialAgent?: AgentId | null;
+  initialPublish?: boolean;
+  /** Override the clock (tests). */
+  now?: () => number;
+}
+
+export interface SessionRow {
+  ref: SessionRef;
+  key: string;
+  state: SessionState;
+}

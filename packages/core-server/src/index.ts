@@ -1,0 +1,141 @@
+/**
+ * @traces-host/core-server — all server-side domain logic for traces.host.
+ *
+ * Typical wiring (web or worker):
+ *
+ *   const config = loadConfig();
+ *   const { db } = createDb(config.databaseUrl);
+ *   const blobs = new S3BlobStore(config.s3);
+ *   const queue = PgBossJobQueue.create(config.databaseUrl);   // await queue.boss.start() first
+ *   const services = createServices({ db, blobs, queue, clock: systemClock, config: config.service,
+ *                                     redact: await defaultRedactDeps(), logger: createLogger() });
+ *   const card = toTraceDetail(await services.traces.get(id, viewer));
+ *
+ * Services throw `AppError` (code/status aligned with api-contract ERROR_CODES); use `toApiError`.
+ */
+
+// context, config, infra
+export { type Clock, ManualClock, systemClock } from "./clock.js";
+export { type AppConfig, loadConfig, type ServiceConfig, serviceConfig } from "./config.js";
+export { defaultRedactDeps, type RedactDeps, type ServiceContext } from "./context.js";
+export {
+  type CreateDbOptions,
+  createDb,
+  type Database,
+  type Executor,
+  type Schema,
+  type Transaction,
+} from "./db/client.js";
+export { MIGRATIONS_FOLDER } from "./db/migrations.js";
+export type {
+  AuditRow,
+  CollectionRow,
+  DeviceClientInfo,
+  DeviceRequestRow,
+  DeviceRequestStatus,
+  ExportRow,
+  ReportRow,
+  TraceRevisionRow,
+  TraceRow,
+  UploadRow,
+  UserRow,
+  VoteRow,
+} from "./db/schema.js";
+export * as schema from "./db/schema.js";
+export {
+  AppError,
+  badRequest,
+  conflict,
+  ERROR_STATUS,
+  forbidden,
+  isAppError,
+  notFound,
+  payloadTooLarge,
+  rateLimited,
+  toApiError,
+  unauthorized,
+} from "./errors.js";
+export {
+  type ExportManifest,
+  planShards,
+  renderDatasetCard,
+  type ShardInfo,
+  shardPath,
+} from "./exports/dataset-card.js";
+// exports (zip datasets)
+export { CC0_LEGAL_CODE } from "./exports/license.js";
+export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
+export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
+export { DEFAULT_LIMITS, HIGH_SEVERITY_CATEGORIES, type Limits } from "./limits.js";
+export { createLogger, type Logger, silentLogger } from "./logger.js";
+// api-contract mappers
+export * from "./mappers.js";
+export * from "./queue/index.js";
+// ranking
+export { RANKING, RATE_LIMITS, SEARCH_RANKING } from "./ranking/constants.js";
+export { canUserVote, type VoteEligibility } from "./ranking/eligibility.js";
+export * from "./ranking/formulas.js";
+export { countsTowardRep, type RankingService, type VoteResult } from "./ranking/service.js";
+export { buildSearchChunks, packChunks } from "./search/indexing.js";
+export { toSearchResponse } from "./search/response.js";
+// search
+export {
+  createPostgresSearchService,
+  decodeCursor,
+  encodeCursor,
+  type MatchedTrace,
+  type SearchResult,
+  type SearchService,
+  type SearchSort,
+  SNIPPET_MARK_END,
+  SNIPPET_MARK_START,
+} from "./search/service.js";
+export type { CleanupReport, CleanupService } from "./services/cleanup.js";
+export {
+  type CollectionService,
+  type CollectionWithOwner,
+  type CreateCollectionInput,
+  canViewCollection,
+  type UpdateCollectionInput,
+} from "./services/collections.js";
+export {
+  DEVICE_FLOW,
+  type DeviceRequestView,
+  type DeviceService,
+  generateUserCode,
+  type MintApiKey,
+  normalizeUserCode,
+} from "./services/device.js";
+export {
+  type CreateExportInput,
+  type ExportService,
+  type ExportView,
+  stripReasoning,
+} from "./services/exports.js";
+// services
+export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
+export type { ModerationService, RemovalReason, ReportResult } from "./services/moderation.js";
+export {
+  decideStatus,
+  ProcessingError,
+  type ProcessingService,
+  type ProcessOutcome,
+} from "./services/processing.js";
+export type { BucketSpec, ConsumeResult, RateLimitService } from "./services/rate-limit.js";
+export { isAdmin, requireAdmin, requireViewer, type Viewer } from "./services/shared.js";
+export type { SiteStats, StatsService } from "./services/stats.js";
+export {
+  extractTraceColumns,
+  hasHighSeverityFindings,
+  mergeRedaction,
+} from "./services/trace-content.js";
+export {
+  canViewTrace,
+  type DownloadLink,
+  type ListOwnerOptions,
+  type TraceService,
+} from "./services/traces.js";
+export { type ClientInfo, parseClientHeader, type UploadService } from "./services/uploads.js";
+export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
+// storage & queue
+export * from "./storage/index.js";

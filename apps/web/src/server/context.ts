@@ -1,0 +1,111 @@
+import "server-only";
+import {
+  createDb,
+  createLogger,
+  createServices,
+  defaultRedactDeps,
+  type JobName,
+  type JobPayloads,
+  type JobQueue,
+  loadConfig,
+  type MintApiKey,
+  PgBossJobQueue,
+  S3BlobStore,
+  type SendJobOptions,
+  type Services,
+  systemClock,
+} from "@traces-host/core-server";
+import { PgBoss } from "pg-boss";
+
+/**
+ * pg-boss in send-only mode: the web service only enqueues jobs. The worker owns the pg-boss
+ * schema (migrations, queue creation, maintenance, schedules), so nothing here supervises.
+ */
+class SendOnlyQueue implements JobQueue {
+  #started: Promise<PgBossJobQueue> | null = null;
+  constructor(
+    private readonly connectionString: string,
+    private readonly onError: (err: unknown) => void,
+  ) {}
+
+  #queue(): Promise<PgBossJobQueue> {
+    this.#started ??= (async () => {
+      const boss = new PgBoss({
+        connectionString: this.connectionString,
+        max: 2,
+        schedule: false,
+        supervise: false,
+        migrate: false,
+        createSchema: false,
+        application_name: "traces-host-web",
+      });
+      // An EventEmitter "error" without a listener would crash the process.
+      boss.on("error", this.onError);
+      await boss.start();
+      return new PgBossJobQueue(boss);
+    })().catch((err) => {
+      this.#started = null; // retry on the next send
+      throw err;
+    });
+    return this.#started;
+  }
+
+  async send<N extends JobName>(
+    name: N,
+    data: JobPayloads[N],
+    opts?: SendJobOptions,
+  ): Promise<string | null> {
+    return (await this.#queue()).send(name, data, opts);
+  }
+}
+
+/** Clerk user API key minting for the fallback device flow (core-server stays Clerk-free). */
+export const clerkMintApiKey: MintApiKey = async ({ user, name, description }) => {
+  const { clerkClient } = await import("@clerk/nextjs/server");
+  const client = await clerkClient();
+  const key = await client.apiKeys.create({
+    name,
+    subject: user.clerkUserId,
+    description,
+    createdBy: user.clerkUserId,
+    secondsUntilExpiration: null,
+  });
+  if (!key.secret) throw new Error("Clerk did not return the API key secret");
+  return { id: key.id, secret: key.secret };
+};
+
+let instance: Promise<Services> | null = null;
+let override: Services | null = null;
+
+async function build(): Promise<Services> {
+  const config = loadConfig(process.env);
+  const logger = createLogger({ level: config.logLevel, name: "web" });
+  const { db } = createDb(config.databaseUrl, {
+    max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10) || 10,
+  });
+  const blobs = new S3BlobStore(config.s3);
+  const queue = new SendOnlyQueue(config.databaseUrl, (err) =>
+    logger.error({ err }, "pg-boss error"),
+  );
+  // Web only needs manual redaction (applyManualRedactions); server NER runs in the worker.
+  const redact = await defaultRedactDeps(null);
+  return createServices(
+    { db, blobs, queue, clock: systemClock, config: config.service, redact, logger },
+    { mintApiKey: clerkMintApiKey },
+  );
+}
+
+/** Lazily built, process-wide services (one DB pool, one S3 client, one queue). */
+export function getServices(): Promise<Services> {
+  if (override) return Promise.resolve(override);
+  instance ??= build().catch((err) => {
+    instance = null;
+    throw err;
+  });
+  return instance;
+}
+
+/** Tests inject a PGlite-backed context (core-server/testing). Pass null to reset. */
+export function setServicesForTesting(services: Services | null): void {
+  override = services;
+}

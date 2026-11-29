@@ -1,0 +1,53 @@
+import type { Detection } from "./detect/common.js";
+import { placeholderSpans } from "./detect/common.js";
+import { detectEntropy } from "./detect/entropy.js";
+import type { CompiledHints } from "./detect/hints.js";
+import {
+  detectGitRemotes,
+  detectHomePaths,
+  detectInternalHosts,
+  detectShas,
+  detectTildeUsers,
+} from "./detect/paths.js";
+import { detectPii } from "./detect/pii.js";
+import { resolveDetections } from "./resolve.js";
+import { scanSecrets } from "./rules/engine.js";
+
+export interface ScanContext {
+  /** The whole string is output of / arguments to a git command (enables short-SHA detection). */
+  gitContext?: boolean;
+  /** File the text came from (enables path-scoped upstream rules). */
+  filePath?: string;
+  /** Only identity hints and paths (used for model names, tool names). */
+  hintsOnly?: boolean;
+}
+
+/** Runs every deterministic detector over one string. */
+export class Scanner {
+  constructor(readonly hints: CompiledHints) {}
+
+  detect(text: string, ctx: ScanContext = {}): Detection[] {
+    const out: Detection[] = [];
+    if (text.length === 0) return out;
+    const hints = this.hints;
+    hints.detectPaths(text, out);
+    hints.detectTerms(text, out);
+    if (!ctx.hintsOnly) {
+      for (const d of scanSecrets(text, { filePath: ctx.filePath })) out.push(d);
+      detectHomePaths(text, hints, out);
+      detectTildeUsers(text, out);
+      detectGitRemotes(text, hints, out);
+      detectPii(text, out);
+      detectInternalHosts(text, out);
+      detectShas(text, ctx.gitContext ?? false, out);
+      detectEntropy(text, out);
+    }
+    if (hints.allow.size === 0) return out;
+    return out.filter((d) => !hints.isAllowed(text.slice(d.start, d.end)));
+  }
+
+  /** Detects and resolves overlaps (existing placeholders are never re-detected). */
+  scan(text: string, ctx: ScanContext = {}): { accepted: Detection[]; dropped: number } {
+    return resolveDetections(this.detect(text, ctx), placeholderSpans(text));
+  }
+}

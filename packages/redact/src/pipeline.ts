@@ -1,0 +1,537 @@
+import {
+  DEFAULT_MAX_TOOL_RESULT_BYTES,
+  forEachTraceString,
+  type Message,
+  mapTraceStrings,
+  type RedactionCategory,
+  refreshDerived,
+  type StringContext,
+  type Subagent,
+  type ToolCallPart,
+  type Trace,
+  truncateToolResults,
+  utf8Length,
+} from "@traces-host/format";
+import { type Detection, maskValue, placeholderSpans } from "./detect/common.js";
+import {
+  classifyToolCall,
+  isSensitiveContentArg,
+  placeholderKind,
+  type SensitiveAccess,
+} from "./detect/files.js";
+import { type CompiledHints, compileHints } from "./detect/hints.js";
+import { commentSpans, entityToDetection } from "./detect/ner.js";
+import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
+import { resolveDetections } from "./resolve.js";
+import { type ScanContext, Scanner } from "./scan.js";
+import type {
+  NerBackend,
+  RedactionReport,
+  RedactOptions,
+  RedactResult,
+  RiskFlag,
+  VerificationFinding,
+} from "./types.js";
+import { REDACTOR_VERSION } from "./version.js";
+
+const NATURAL_FIELDS = new Set<StringContext["field"]>([
+  "user_text",
+  "assistant_text",
+  "reasoning",
+  "compaction",
+  "event_text",
+  "title",
+]);
+const HINTS_ONLY_FIELDS = new Set<StringContext["field"]>(["model", "tool_name"]);
+const SKIP_FIELDS = new Set<StringContext["field"]>(["agent_version"]);
+const LONG_SHA_RE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g;
+const FILE_PLACEHOLDER_RE = /^\[REDACTED_FILE_CONTENT: [^\]\n]{1,80}\]$/;
+const DEFAULT_MAX_NER_BYTES = 2 * 1024 * 1024;
+const NER_BATCH_TEXTS = 32;
+const NER_BATCH_BYTES = 256 * 1024;
+
+type Counts = Partial<Record<RedactionCategory, number>>;
+
+interface Item {
+  value: string;
+  ctx: StringContext;
+  scan: ScanContext;
+  dets: Detection[];
+  /** Whole-string replacement (sensitive file content). */
+  replaceWith?: string;
+  skip?: boolean;
+}
+
+/** Extracts the shell command text from a tool call, if any. */
+function commandText(call: ToolCallPart | undefined): string {
+  if (!call) return "";
+  const a = call.arguments ?? {};
+  const parts: string[] = [];
+  for (const k of ["command", "cmd", "script", "input"]) {
+    const v = a[k];
+    if (typeof v === "string") parts.push(v);
+    else if (Array.isArray(v)) parts.push(v.filter((x) => typeof x === "string").join(" "));
+  }
+  return parts.join(" ");
+}
+
+function filePathOf(call: ToolCallPart | undefined): string | undefined {
+  if (!call) return undefined;
+  const a = call.arguments ?? {};
+  for (const k of [
+    "file_path",
+    "path",
+    "filePath",
+    "file",
+    "filename",
+    "notebook_path",
+    "target_file",
+  ]) {
+    const v = a[k];
+    if (typeof v === "string") return v;
+  }
+  return undefined;
+}
+
+const GIT_CMD_RE = /(?:^|[\s;&|(])(?:git|gh)\s/;
+
+function bump(counts: Counts, c: RedactionCategory, n = 1) {
+  counts[c] = (counts[c] ?? 0) + n;
+}
+
+/** Counts merged with counts recorded by earlier passes. */
+function mergeCounts(a: Counts | undefined, b: Counts): Counts {
+  const out: Counts = { ...(a ?? {}) };
+  for (const [k, v] of Object.entries(b) as [RedactionCategory, number][])
+    if (v) out[k] = (out[k] ?? 0) + v;
+  return out;
+}
+
+function isBlocking(d: Detection): boolean {
+  if (d.fakeSha) return false;
+  return d.confidence === "high";
+}
+
+class Redactor {
+  readonly hints: CompiledHints;
+  readonly scanner: Scanner;
+  readonly alloc = new PlaceholderAllocator();
+  readonly counts: Counts = {};
+  readonly accessByCall = new Map<ToolCallPart, SensitiveAccess | null>();
+  readonly sensitiveKinds = new Set<string>();
+  readonly rulesApplied = new Map<string, number>();
+  nerPersons = 0;
+  nerEntities = 0;
+
+  constructor(readonly opts: RedactOptions) {
+    this.hints = compileHints(opts.hints, opts.keepProjectName ?? false);
+    this.scanner = new Scanner(this.hints);
+  }
+
+  access(call: ToolCallPart): SensitiveAccess | null {
+    let a = this.accessByCall.get(call);
+    if (a === undefined) {
+      a = classifyToolCall(call);
+      this.accessByCall.set(call, a);
+    }
+    return a;
+  }
+
+  prepare(value: string, ctx: StringContext): Item {
+    const call = ctx.toolCall;
+    const item: Item = { value, ctx, scan: {}, dets: [] };
+    if (SKIP_FIELDS.has(ctx.field)) {
+      item.skip = true;
+      return item;
+    }
+    if (FILE_PLACEHOLDER_RE.test(value)) {
+      item.skip = true;
+      return item;
+    }
+    if (call && (ctx.field === "tool_result" || ctx.field === "tool_args")) {
+      const access = this.access(call);
+      if (access) {
+        if (ctx.field === "tool_result" || isSensitiveContentArg(call, ctx.argPath, access)) {
+          item.replaceWith = `[REDACTED_FILE_CONTENT: ${placeholderKind(this.safeKind(access.kind))}]`;
+          if (ctx.field === "tool_result") this.sensitiveKinds.add(access.kind);
+          return item;
+        }
+      }
+      item.scan.gitContext = GIT_CMD_RE.test(` ${commandText(call)}`);
+      if (ctx.field === "tool_result") item.scan.filePath = filePathOf(call);
+    }
+    if (HINTS_ONLY_FIELDS.has(ctx.field)) item.scan.hintsOnly = true;
+    item.dets = this.scanner.detect(value, item.scan);
+    return item;
+  }
+
+  /** File kinds are basenames; never let an identity hint leak through the placeholder. */
+  private safeKind(kind: string): string {
+    const probe: Detection[] = [];
+    this.hints.detectTerms(kind, probe);
+    if (probe.length === 0) return kind;
+    const ext = /(\.[A-Za-z0-9]+)$/.exec(kind)?.[1];
+    return ext ? `file${ext}` : "file";
+  }
+
+  tally(applied: Detection[]) {
+    for (const d of applied) {
+      bump(this.counts, d.category);
+      this.rulesApplied.set(d.rule, (this.rulesApplied.get(d.rule) ?? 0) + 1);
+    }
+  }
+
+  /** Applies an item's detections, rescanning when overlap resolution dropped something. */
+  apply(item: Item, value: string): string {
+    if (item.skip) return value;
+    if (item.replaceWith !== undefined) {
+      if (value !== item.replaceWith) bump(this.counts, "file_content");
+      return item.replaceWith;
+    }
+    if (item.dets.length === 0) return value;
+    const { accepted, dropped } = resolveDetections(item.dets, placeholderSpans(value));
+    const first = applyDetections(value, accepted, this.alloc);
+    this.tally(first.applied);
+    let text = first.text;
+    let needRescan = dropped > 0;
+    for (let round = 0; needRescan && round < 2; round++) {
+      const again = this.scanner.detect(text, item.scan).filter((d) => !d.fakeSha);
+      const r = resolveDetections(again, placeholderSpans(text));
+      if (r.accepted.length === 0) break;
+      const ap = applyDetections(text, r.accepted, this.alloc);
+      this.tally(ap.applied);
+      text = ap.text;
+      needRescan = r.dropped > 0;
+    }
+    return text;
+  }
+
+  /** Hints-only redaction for structural strings (tool names). */
+  redactName(name: string): string {
+    const dets = this.scanner.detect(name, { hintsOnly: true });
+    if (dets.length === 0) return name;
+    const { accepted } = resolveDetections(dets, placeholderSpans(name));
+    const r = applyDetections(name, accepted, this.alloc);
+    this.tally(r.applied);
+    return r.text;
+  }
+
+  async runNer(
+    items: Item[],
+    ner: NerBackend,
+    flags: RiskFlag[],
+  ): Promise<{ bytesScanned: number; skippedBytes: number }> {
+    const budget = this.opts.maxNerBytes ?? DEFAULT_MAX_NER_BYTES;
+    const threshold = this.opts.nerThreshold ?? 0.85;
+    const jobs: { item: number; offset: number; text: string; bytes: number }[] = [];
+    let used = 0;
+    let skipped = 0;
+    const consider = (item: number, offset: number, text: string) => {
+      if (!/[A-Za-z]{2}/.test(text)) return;
+      const bytes = utf8Length(text);
+      if (used + bytes > budget) {
+        skipped += bytes;
+        return;
+      }
+      used += bytes;
+      jobs.push({ item, offset, text, bytes });
+    };
+    items.forEach((it, i) => {
+      if (!it.skip && it.replaceWith === undefined && NATURAL_FIELDS.has(it.ctx.field))
+        consider(i, 0, it.value);
+    });
+    items.forEach((it, i) => {
+      if (it.skip || it.replaceWith !== undefined) return;
+      if (it.ctx.field !== "tool_result" && it.ctx.field !== "tool_args") return;
+      if (it.value.length < 20) return;
+      for (const span of commentSpans(it.value))
+        consider(i, span.start, it.value.slice(span.start, span.end));
+    });
+    const batches: (typeof jobs)[] = [];
+    let cur: typeof jobs = [];
+    let curBytes = 0;
+    for (const j of jobs) {
+      if (cur.length && (cur.length >= NER_BATCH_TEXTS || curBytes + j.bytes > NER_BATCH_BYTES)) {
+        batches.push(cur);
+        cur = [];
+        curBytes = 0;
+      }
+      cur.push(j);
+      curBytes += j.bytes;
+    }
+    if (cur.length) batches.push(cur);
+    try {
+      for (const batch of batches) {
+        const results = await ner.detect(batch.map((j) => j.text));
+        batch.forEach((job, k) => {
+          for (const e of results[k] ?? []) {
+            const d = entityToDetection(job.text, e, { threshold, hints: this.hints });
+            if (!d) continue;
+            this.nerEntities++;
+            if (d.category === "person") this.nerPersons++;
+            items[job.item]!.dets.push({
+              ...d,
+              start: d.start + job.offset,
+              end: d.end + job.offset,
+            });
+          }
+        });
+      }
+    } catch (e) {
+      flags.push({
+        code: "ner_failed",
+        severity: "warn",
+        message: `NER failed and was skipped: ${(e as Error).message}`.slice(0, 200),
+      });
+    }
+    return { bytesScanned: used, skippedBytes: skipped };
+  }
+}
+
+/** Re-keys tool-call and subagent ids and redacts tool names (identity hints only). */
+function rekeyMetadata(trace: Trace, r: Redactor): Trace {
+  const callIds = new Map<string, string>();
+  const callId = (id: string) => {
+    let v = callIds.get(id);
+    if (v === undefined) {
+      v = `call_${callIds.size + 1}`;
+      callIds.set(id, v);
+    }
+    return v;
+  };
+  let agentN = 0;
+  const mapMessages = (messages: Message[]): Message[] =>
+    messages.map((m): Message => {
+      if (m.role === "assistant") {
+        return {
+          ...m,
+          content: m.content.map((p) =>
+            p.type === "tool_call" ? { ...p, id: callId(p.id), name: r.redactName(p.name) } : p,
+          ),
+        };
+      }
+      if (m.role === "tool")
+        return { ...m, tool_call_id: callId(m.tool_call_id), name: r.redactName(m.name) };
+      return m;
+    });
+  const mapSubs = (subs: Subagent[]): Subagent[] =>
+    subs.map((s) => ({
+      ...s,
+      id: `agent_${++agentN}`,
+      parent_tool_call_id: s.parent_tool_call_id === null ? null : callId(s.parent_tool_call_id),
+      models: s.models.map((x) => r.redactName(x)),
+      messages: mapMessages(s.messages),
+      subagents: mapSubs(s.subagents),
+    }));
+  const messages = mapMessages(trace.messages);
+  const subagents = mapSubs(trace.subagents);
+  return { ...trace, messages, subagents, models: trace.models.map((x) => r.redactName(x)) };
+}
+
+function verify(trace: Trace, r: Redactor): VerificationFinding[] {
+  const findings: VerificationFinding[] = [];
+  const check = (value: string, scan: ScanContext, field: string) => {
+    if (FILE_PLACEHOLDER_RE.test(value)) return;
+    const { accepted } = r.scanner.scan(value, scan);
+    for (const d of accepted) {
+      if (!isBlocking(d)) continue;
+      const original = value.slice(d.start, d.end);
+      if (d.rewrite !== undefined && d.rewrite === original) continue;
+      if (findings.length < 200)
+        findings.push({ category: d.category, rule: d.rule, field, preview: maskValue(original) });
+    }
+  };
+  forEachTraceString(trace, (value, ctx) => {
+    if (SKIP_FIELDS.has(ctx.field)) return;
+    const call = ctx.toolCall;
+    const scan: ScanContext = { hintsOnly: HINTS_ONLY_FIELDS.has(ctx.field) };
+    if (call && (ctx.field === "tool_result" || ctx.field === "tool_args"))
+      scan.gitContext = GIT_CMD_RE.test(` ${commandText(call)}`);
+    check(value, scan, ctx.argPath ? `${ctx.field}.${ctx.argPath}` : ctx.field);
+  });
+  const names = (messages: Message[], subs: Subagent[]) => {
+    for (const m of messages) {
+      if (m.role === "assistant")
+        for (const p of m.content)
+          if (p.type === "tool_call") check(p.name, { hintsOnly: true }, "tool_name");
+      if (m.role === "tool") check(m.name, { hintsOnly: true }, "tool_name");
+    }
+    for (const s of subs) names(s.messages, s.subagents);
+  };
+  names(trace.messages, trace.subagents);
+  return findings;
+}
+
+function riskFlags(
+  r: Redactor,
+  opts: RedactOptions,
+  truncated: number,
+  nerStats: { skippedBytes: number },
+  verification: VerificationFinding[],
+  extra: RiskFlag[],
+): RiskFlag[] {
+  const flags: RiskFlag[] = [...extra];
+  if (r.sensitiveKinds.size) {
+    const kinds = [...r.sensitiveKinds].slice(0, 8).map((k) => placeholderKind(k));
+    flags.push({
+      code: "read_sensitive_file",
+      severity: "high",
+      message: `Output of sensitive files/commands was removed: ${kinds.join(", ")}`,
+    });
+  }
+  const secrets = (r.counts.secret ?? 0) + (r.counts.url_secret ?? 0);
+  if (secrets >= 10)
+    flags.push({
+      code: "many_secrets",
+      severity: "high",
+      message: `${secrets} secrets were redacted`,
+    });
+  else if (secrets > 0)
+    flags.push({
+      code: "secrets_found",
+      severity: "warn",
+      message: `${secrets} secret${secrets === 1 ? "" : "s"} redacted`,
+    });
+  const pk = [...r.rulesApplied.entries()]
+    .filter(([k]) => /private-key|pem|putty|pkcs|ssh-key/.test(k))
+    .reduce((n, [, v]) => n + v, 0);
+  if (pk)
+    flags.push({
+      code: "private_key",
+      severity: "high",
+      message: `${pk} private key block${pk === 1 ? "" : "s"} redacted`,
+    });
+  const ent = r.rulesApplied.get("entropy-keyword") ?? 0;
+  if (ent)
+    flags.push({
+      code: "high_entropy_near_keyword",
+      severity: "warn",
+      message: `${ent} high-entropy value${ent === 1 ? "" : "s"} near a secret keyword (e.g. "token") redacted`,
+    });
+  if (r.nerPersons)
+    flags.push({
+      code: "ner_persons",
+      severity: "warn",
+      message: `NER found ${r.nerPersons} person name${r.nerPersons === 1 ? "" : "s"}`,
+    });
+  if (!opts.ner)
+    flags.push({
+      code: "ner_disabled",
+      severity: "info",
+      message: "NER did not run; names of people/organizations may remain",
+    });
+  if (nerStats.skippedBytes > 0)
+    flags.push({
+      code: "ner_budget_exceeded",
+      severity: "info",
+      message: `${nerStats.skippedBytes.toLocaleString("en-US")} bytes of text exceeded the NER budget`,
+    });
+  const h = opts.hints;
+  if (
+    opts.mode === "client" &&
+    h.usernames.length === 0 &&
+    h.homeDirs.length === 0 &&
+    !h.projectRoot
+  ) {
+    flags.push({
+      code: "identity_hints_missing",
+      severity: "warn",
+      message: "No identity hints were provided; usernames and paths may be missed",
+    });
+  }
+  if (r.counts.custom)
+    flags.push({
+      code: "deny_terms",
+      severity: "info",
+      message: `${r.counts.custom} denylisted term${r.counts.custom === 1 ? "" : "s"} redacted`,
+    });
+  if (truncated)
+    flags.push({
+      code: "tool_results_truncated",
+      severity: "info",
+      message: `${truncated} oversized tool result${truncated === 1 ? " was" : "s were"} truncated`,
+    });
+  if (verification.length)
+    flags.push({
+      code: "verification_failed",
+      severity: "high",
+      message: `${verification.length} possible leak${verification.length === 1 ? "" : "s"} remain after redaction; upload blocked`,
+    });
+  return flags;
+}
+
+/**
+ * Runs the verification detectors over a trace without changing it. Returns findings that
+ * would block publication (masked previews only).
+ */
+export function verifyTrace(
+  trace: Trace,
+  opts: Pick<RedactOptions, "hints" | "keepProjectName">,
+): VerificationFinding[] {
+  return verify(trace, new Redactor({ ...opts, mode: "server" }));
+}
+
+export async function redactTrace(input: Trace, opts: RedactOptions): Promise<RedactResult> {
+  const maxBytes = opts.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
+  const truncatedTrace = truncateToolResults(input, maxBytes);
+  let truncated = 0;
+  {
+    const before: string[] = [];
+    forEachTraceString(input, (v, c) => {
+      if (c.field === "tool_result") before.push(v);
+    });
+    let i = 0;
+    forEachTraceString(truncatedTrace, (v, c) => {
+      if (c.field === "tool_result" && before[i++] !== v) truncated++;
+    });
+  }
+  let trace = refreshDerived(truncatedTrace);
+  const r = new Redactor(opts);
+  const extraFlags: RiskFlag[] = [];
+
+  // Pass 1: classify and detect on every string (same traversal order as pass 2).
+  const items: Item[] = [];
+  forEachTraceString(trace, (value, ctx) => {
+    r.alloc.seed(value);
+    if (value.length >= 40)
+      for (const m of value.matchAll(LONG_SHA_RE)) r.alloc.registerLongSha(m[0]);
+    items.push(r.prepare(value, ctx));
+  });
+
+  let nerStats = { bytesScanned: 0, skippedBytes: 0 };
+  if (opts.ner) nerStats = await r.runNer(items, opts.ner, extraFlags);
+
+  // Pass 2: apply.
+  let idx = 0;
+  trace = mapTraceStrings(trace, (value, ctx) => {
+    let item = items[idx++];
+    if (!item || item.value !== value || item.ctx.field !== ctx.field) item = r.prepare(value, ctx);
+    return r.apply(item, value);
+  });
+
+  trace = refreshDerived(rekeyMetadata(trace, r));
+  const verification = verify(trace, r);
+  const flags = riskFlags(r, opts, truncated, nerStats, verification, extraFlags);
+  const report: RedactionReport = {
+    redactorVersion: REDACTOR_VERSION,
+    mode: opts.mode,
+    counts: { ...r.counts },
+    riskFlags: flags,
+    verification: { passed: verification.length === 0, findings: verification },
+    ner: {
+      backend: opts.ner?.name ?? null,
+      bytesScanned: nerStats.bytesScanned,
+      skippedBytes: nerStats.skippedBytes,
+    },
+  };
+  const prior = input.redaction;
+  trace = {
+    ...trace,
+    redaction: {
+      redactor_version: REDACTOR_VERSION,
+      counts: mergeCounts(prior?.counts, r.counts),
+      passes: [...(prior?.passes ?? []), `${REDACTOR_VERSION} (${opts.mode})`],
+    },
+  };
+  return { trace, report, blocked: verification.length > 0 };
+}

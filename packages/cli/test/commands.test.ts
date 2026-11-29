@@ -1,0 +1,269 @@
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runConfigEditList, runConfigGet, runConfigSet } from "../src/commands/config.js";
+import { claudeRetentionDays, retentionWarning } from "../src/commands/doctor.js";
+import { runPreview } from "../src/commands/preview.js";
+import { parseCollectionId, runPull } from "../src/commands/pull.js";
+import { runUpload } from "../src/commands/upload.js";
+import { json, jsonBody, mockFetch, stageFixture, tempDir, testContext } from "./helpers.js";
+
+const SID = "11111111-1111-4111-8111-111111111111";
+const API = "https://traces.test";
+
+let stdout = "";
+let stderr = "";
+beforeEach(() => {
+  stdout = "";
+  stderr = "";
+  vi.spyOn(process.stdout, "write").mockImplementation((s: string | Uint8Array) => {
+    stdout += String(s);
+    return true;
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation((s: string | Uint8Array) => {
+    stderr += String(s);
+    return true;
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+function server() {
+  let n = 0;
+  return mockFetch({
+    [`GET ${API}/api/v1/me`]: () =>
+      json(200, {
+        id: "u1",
+        username: "jdoe",
+        displayName: null,
+        avatarUrl: null,
+        reputation: 0,
+        role: "user",
+        canVote: false,
+        tosAcceptedAt: null,
+      }),
+    [`POST ${API}/api/v1/uploads/`]: () => json(200, { traceId: "t_1", status: "processing" }),
+    [`POST ${API}/api/v1/uploads`]: (req) => {
+      n++;
+      const b = jsonBody<{ sizeBytes: number }>(req);
+      return json(200, {
+        uploadId: `up_${n}`,
+        traceId: "t_1",
+        isUpdate: n > 1,
+        putUrl: `https://bucket.test/up_${n}`,
+        putHeaders: { "content-length": String(b.sizeBytes) },
+        expiresAt: "2026-11-28T01:00:00Z",
+      });
+    },
+    "PUT https://bucket.test/": () => new Response(null, { status: 200 }),
+    [`GET ${API}/api/v1/traces/t_1`]: () =>
+      json(200, {
+        id: "t_1",
+        title: "t",
+        status: "draft",
+        author: { id: "u1", username: "jdoe", displayName: null, avatarUrl: null, reputation: 0 },
+        agent: "claude-code",
+        primaryModel: null,
+        models: [],
+        languages: [],
+        tags: [],
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+        messageCount: 1,
+        toolCallCount: 0,
+        turnCount: 1,
+        upvotes: 0,
+        downvotes: 0,
+        quality: 0.5,
+        myVote: null,
+        publishedAt: null,
+        createdAt: "2026-11-28",
+        snippet: null,
+        description: null,
+        agentVersion: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        costUsd: null,
+        durationMs: null,
+        toolKinds: {},
+        sizeBytes: 1,
+        redactionCounts: {},
+        riskFlags: [],
+        redactorVersions: [],
+        blocked: false,
+        lastError: null,
+        downloadCount: 0,
+        revision: 1,
+        isOwner: true,
+      }),
+  });
+}
+
+describe("traces upload (non-interactive)", () => {
+  it("uploads with --yes, records state, then skips unchanged sessions unless --force", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const srv = server();
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+    const opts = { yes: true, json: true, ner: false, agent: "claude-code" as const };
+
+    expect(await runUpload(ctx, [SID.slice(0, 8)], opts)).toBe(0);
+    const first = JSON.parse(stdout);
+    expect(first).toEqual([
+      expect.objectContaining({
+        session: `claude-code:${SID}`,
+        status: "uploaded",
+        traceId: "t_1",
+        url: `${API}/drafts/t_1`,
+      }),
+    ]);
+    const st = await ctx.state.read();
+    expect(st.disclaimerAcceptedAt).toBeTruthy();
+    expect(st.githubUsername).toBe("jdoe");
+
+    stdout = "";
+    expect(await runUpload(ctx, [SID], opts)).toBe(0);
+    expect(JSON.parse(stdout)[0]).toMatchObject({ status: "unchanged", traceId: "t_1" });
+    expect(srv.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+
+    stdout = "";
+    expect(await runUpload(ctx, [SID], { ...opts, force: true })).toBe(0);
+    expect(JSON.parse(stdout)[0]).toMatchObject({ status: "uploaded" });
+    expect(srv.calls.filter((c) => c.method === "PUT")).toHaveLength(2);
+  });
+
+  it("requires --yes for the first upload when not interactive", async () => {
+    const ctx = await testContext({ fetch: server().fetch, env: { TRACES_TOKEN: "tok" } });
+    await expect(runUpload(ctx, [SID], { json: true, ner: false })).rejects.toThrow(/--yes/);
+  });
+
+  it("fails clearly when logged out", async () => {
+    const ctx = await testContext({ fetch: server().fetch, env: {} });
+    await expect(runUpload(ctx, [SID], { yes: true, json: true, ner: false })).rejects.toThrow(
+      /not logged in/,
+    );
+  });
+
+  it("rejects --title with several sessions", async () => {
+    const ctx = await testContext({ env: { TRACES_TOKEN: "tok" } });
+    await expect(runUpload(ctx, ["a", "b"], { title: "x", ner: false })).rejects.toThrow(
+      /single session/,
+    );
+  });
+});
+
+describe("traces preview", () => {
+  it("writes the redacted JSON without any network access", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const fetchSpy = vi.fn(async () => {
+      throw new Error("network used");
+    });
+    const ctx = await testContext({ fetch: fetchSpy as never, env: {} });
+    const out = join(await tempDir(), "preview.json");
+    expect(await runPreview(ctx, SID, { out, ner: false, agent: "claude-code" })).toBe(0);
+    const trace = JSON.parse(await readFile(out, "utf8"));
+    expect(trace.schema).toBe("traces.host/v1");
+    expect(trace.redaction.passes[0]).toMatch(/client/);
+    expect(JSON.stringify(trace)).not.toContain(root);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(stderr).toContain("redacted:");
+    expect((await stat(out)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("traces config", () => {
+  it("sets, validates and reads back values", async () => {
+    const ctx = await testContext();
+    await runConfigSet(ctx, "deny", ["Acme Corp", "falcon, Acme Corp"]);
+    await runConfigSet(ctx, "ner", ["off"]);
+    await runConfigEditList(ctx, "add", "allow", ["my-oss"]);
+    stdout = "";
+    await runConfigGet(ctx, "deny");
+    expect(stdout).toBe("Acme Corp\nfalcon\n");
+    const toml = await readFile(ctx.paths.redactConfig, "utf8");
+    expect(toml).toMatch(/ner = false/);
+    expect(toml).toMatch(/allow = \[ "my-oss" \]/);
+    await expect(runConfigSet(ctx, "ner", ["maybe"])).rejects.toThrow(/true or false/);
+    await expect(runConfigSet(ctx, "colour", ["x"])).rejects.toThrow(/unknown key/);
+    await runConfigEditList(ctx, "remove", "deny", ["acme corp"]);
+    expect((await ctx.loadConfig()).deny).toEqual(["falcon"]);
+  });
+
+  it("re-enabling NER clears a declined download", async () => {
+    const ctx = await testContext();
+    await ctx.state.update((s) => {
+      s.nerDownload = "declined";
+    });
+    await runConfigSet(ctx, "ner", ["true"]);
+    expect((await ctx.state.read()).nerDownload).toBeNull();
+  });
+});
+
+describe("traces doctor helpers", () => {
+  it("warns about Claude Code's default 30-day retention", async () => {
+    const dir = await tempDir();
+    const r = await claudeRetentionDays({ CLAUDE_CONFIG_DIR: dir }, dir);
+    expect(r).toMatchObject({ days: 30, explicit: false });
+    expect(retentionWarning(r)).toMatch(/cleanupPeriodDays/);
+    expect(retentionWarning({ days: 365, settingsPath: "x" })).toBeNull();
+  });
+});
+
+describe("traces pull", () => {
+  it("parses collection URLs and ids", () => {
+    expect(parseCollectionId("https://traces.host/c/col_123")).toBe("col_123");
+    expect(parseCollectionId("https://traces.host/c/col_123/my-slug?x=1")).toBe("col_123");
+    expect(parseCollectionId("col_abc")).toBe("col_abc");
+    expect(() => parseCollectionId("https://traces.host/u/someone")).toThrow();
+  });
+
+  it("creates an export, polls until ready and downloads the zip without auth headers", async () => {
+    const job = (status: string, over = {}) => ({
+      id: "ex_1",
+      status,
+      format: "canonical",
+      collectionId: "col_1",
+      traceCount: 2,
+      excludedCount: 0,
+      excludedReasons: null,
+      sizeBytes: 5,
+      downloadUrl: null,
+      error: null,
+      createdAt: "2026-11-28",
+      expiresAt: null,
+      ...over,
+    });
+    const srv = mockFetch({
+      [`POST ${API}/api/v1/exports`]: () => json(200, job("queued")),
+      [`GET ${API}/api/v1/exports/ex_1`]: [
+        () => json(200, job("building")),
+        () => json(200, job("ready", { downloadUrl: "https://bucket.test/ex_1.zip?sig=1" })),
+      ],
+      "GET https://bucket.test/ex_1.zip": () =>
+        new Response("PK\u0003\u0004z", { status: 200, headers: { "content-length": "5" } }),
+    });
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+    const out = join(await tempDir(), "c.zip");
+    const sleeps: number[] = [];
+    expect(
+      await runPull(ctx, "https://traces.host/c/col_1", {
+        out,
+        sleep: async (ms) => void sleeps.push(ms),
+      }),
+    ).toBe(out);
+    expect(await readFile(out, "utf8")).toBe("PK\u0003\u0004z");
+    expect(jsonBody(srv.calls[0]!)).toEqual({
+      collectionId: "col_1",
+      format: "canonical",
+      includeReasoning: true,
+    });
+    const dl = srv.calls.find((c) => c.url.startsWith("https://bucket.test"))!;
+    expect(dl.headers.authorization).toBeUndefined();
+    expect(sleeps).toEqual([2000, 2000]);
+  });
+});

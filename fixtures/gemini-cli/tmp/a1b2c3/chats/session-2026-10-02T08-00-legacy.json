@@ -1,0 +1,29 @@
+{
+  "sessionId": "5e550000-aaaa-4bbb-8ccc-0000000000ff",
+  "projectHash": "a1b2c3",
+  "startTime": "2026-10-02T08:00:00.000Z",
+  "lastUpdated": "2026-10-02T08:01:00.000Z",
+  "messages": [
+    {
+      "id": "l1",
+      "timestamp": "2026-10-02T08:00:00.000Z",
+      "type": "user",
+      "content": "What is in package.json?"
+    },
+    {
+      "id": "l2",
+      "timestamp": "2026-10-02T08:01:00.000Z",
+      "type": "gemini",
+      "content": "Express and vitest.",
+      "model": "gemini-2.5-pro",
+      "tokens": {
+        "input": 80,
+        "output": 8,
+        "cached": 0,
+        "thoughts": 0,
+        "tool": 0,
+        "total": 88
+      }
+    }
+  ]
+}

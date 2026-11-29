@@ -1,0 +1,232 @@
+import type { Subagent } from "@traces-host/format";
+import { describe, expect, it } from "vitest";
+import {
+  applyManualRedactions,
+  PLACEHOLDER_RE,
+  REDACTOR_VERSION,
+  redactTrace,
+  verifyTrace,
+} from "../src/index.js";
+import { assistant, hints, rand, texts, tool, trace, user } from "./helpers.js";
+
+const H = hints({
+  usernames: ["jmarlow"],
+  homeDirs: ["/Users/jmarlow"],
+  projectRoot: "/Users/jmarlow/code/rocket",
+  deny: ["Falcon"],
+});
+const ghToken = () => ["gh", "p_", rand(36)].join("");
+
+describe("redactTrace", () => {
+  it("redacts secrets consistently and records a summary", async () => {
+    const tok = ghToken();
+    const t = trace([
+      user(`my token is ${tok}`),
+      assistant(`Got it: ${tok}. Use /Users/jmarlow/code/rocket/src/a.ts`),
+      ...tool("Bash", "shell", { command: "ls" }, `a.ts\n${tok}`),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const out = texts(r.trace);
+    expect(out.join("\n")).not.toContain(tok);
+    const ph = out[0]!.replace("my token is ", "");
+    expect(ph).toMatch(/^\[REDACTED_SECRET_[A-Z_]+_1\]$/);
+    expect(out[1]).toBe(`Got it: ${ph}. Use /workspace/project/src/a.ts`);
+    expect(out[2]).toBe(`a.ts\n${ph}`);
+    expect(r.report.counts.secret).toBe(3);
+    expect(r.report.counts.path).toBe(1);
+    expect(r.blocked).toBe(false);
+    expect(r.report.verification.passed).toBe(true);
+    expect(r.trace.redaction).toEqual({
+      redactor_version: REDACTOR_VERSION,
+      counts: r.report.counts,
+      passes: [`${REDACTOR_VERSION} (client)`],
+    });
+    expect(r.report.riskFlags.map((f) => f.code)).toEqual(
+      expect.arrayContaining(["secrets_found", "ner_disabled"]),
+    );
+  });
+
+  it("merges prior counts and appends passes (server re-scan) without placeholder collisions", async () => {
+    const a = ghToken();
+    const b = ghToken();
+    const first = await redactTrace(trace([user(`one ${a}`)]), { hints: H, mode: "client" });
+    // A value the client missed shows up in the server pass.
+    const withNew = { ...first.trace, messages: [...first.trace.messages, user(`two ${b}`)] };
+    const second = await redactTrace(withNew, { hints: H, mode: "server" });
+    const out = texts(second.trace);
+    expect(out[0]).toBe(texts(first.trace)[0]);
+    expect(out[1]).toMatch(/_2\]$/);
+    expect(second.trace.redaction?.passes).toEqual([
+      `${REDACTOR_VERSION} (client)`,
+      `${REDACTOR_VERSION} (server)`,
+    ]);
+    expect(second.trace.redaction?.counts.secret).toBe(2);
+  });
+
+  it("suppresses sensitive file reads and flags them", async () => {
+    const t = trace([
+      ...tool(
+        "Read",
+        "read",
+        { file_path: "/Users/jmarlow/code/rocket/.env" },
+        "DB_URL=whatever\nMODE=prod",
+      ),
+      ...tool("Bash", "shell", { command: "printenv | sort" }, "HOME=/Users/jmarlow\nTERM=xterm"),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    expect(texts(r.trace)).toEqual([
+      "[REDACTED_FILE_CONTENT: .env]",
+      "[REDACTED_FILE_CONTENT: env]",
+    ]);
+    expect(r.report.counts.file_content).toBe(2);
+    expect(r.report.riskFlags.find((f) => f.code === "read_sensitive_file")).toMatchObject({
+      severity: "high",
+    });
+    // The path argument itself is still rewritten.
+    const call = r.trace.messages[0]!;
+    expect(
+      call.role === "assistant" &&
+        call.content[0]!.type === "tool_call" &&
+        call.content[0]!.arguments.file_path,
+    ).toBe("/workspace/project/.env");
+  });
+
+  it("redacts file content written to sensitive files", async () => {
+    const t = trace(tool("Write", "write", { file_path: ".env", content: "A=1\nB=2" }, "ok"));
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const call = r.trace.messages[0]!;
+    expect(
+      call.role === "assistant" &&
+        call.content[0]!.type === "tool_call" &&
+        call.content[0]!.arguments.content,
+    ).toBe("[REDACTED_FILE_CONTENT: .env]");
+  });
+
+  it("truncates tool results before detection and refreshes derived fields", async () => {
+    const tok = ghToken();
+    const big = `${"x".repeat(2000)}\n${tok}`;
+    const r = await redactTrace(trace(tool("Bash", "shell", { command: "cat log" }, big)), {
+      hints: H,
+      mode: "client",
+      maxToolResultBytes: 1000,
+    });
+    const out = texts(r.trace)[0]!;
+    expect(out).toMatch(/…\[truncated [\d,]+ bytes\]$/);
+    expect(out).not.toContain(tok);
+    expect(r.report.riskFlags.some((f) => f.code === "tool_results_truncated")).toBe(true);
+    expect(r.trace.stats.tool_calls).toBe(1);
+  });
+
+  it("re-keys tool call / subagent ids and redacts identity in tool names", async () => {
+    const sub: Subagent = {
+      id: "agent-uuid-1234",
+      parent_tool_call_id: "toolu_abc",
+      agent_type: "explore",
+      models: [],
+      usage: null,
+      messages: tool("Read", "read", { file_path: "a" }, "x", "toolu_sub"),
+      subagents: [],
+    };
+    const t = trace(
+      [...tool("mcp__falcon-db__query", "mcp", { sql: "select 1" }, "1", "toolu_abc")],
+      { subagents: [sub] },
+    );
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const [a, res] = r.trace.messages;
+    expect(
+      a!.role === "assistant" && a!.content[0]!.type === "tool_call" && a!.content[0]!.id,
+    ).toBe("call_1");
+    expect(
+      a!.role === "assistant" && a!.content[0]!.type === "tool_call" && a!.content[0]!.name,
+    ).toBe("mcp__[REDACTED_CUSTOM_1]-db__query");
+    expect(res!.role === "tool" && res!.tool_call_id).toBe("call_1");
+    expect(r.trace.subagents[0]!.id).toBe("agent_1");
+    expect(r.trace.subagents[0]!.parent_tool_call_id).toBe("call_1");
+    expect(r.trace.tools.map((x) => x.name)).toContain("mcp__[REDACTED_CUSTOM_1]-db__query");
+  });
+
+  it("replaces commit SHAs with consistent fake SHAs of equal length", async () => {
+    const long = "3f9a1c2e4b5d6f708192a3b4c5d6e7f8091a2b3c";
+    const t = trace([
+      ...tool("Bash", "shell", { command: "git log -3 --format=%H" }, `${long}\n`),
+      ...tool("Bash", "shell", { command: "git show --stat 3f9a1c2" }, `commit ${long}`),
+      assistant(`Reverting commit 3f9a1c2 now.`),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const [a, b, c] = texts(r.trace);
+    const fake = a!.trim();
+    expect(fake).toMatch(/^[0-9a-f]{40}$/);
+    expect(fake).not.toBe(long);
+    expect(b).toBe(`commit ${fake}`);
+    expect(c).toBe(`Reverting commit ${fake.slice(0, 7)} now.`);
+    const call = r.trace.messages[2]!;
+    expect(
+      call.role === "assistant" &&
+        call.content[0]!.type === "tool_call" &&
+        call.content[0]!.arguments.command,
+    ).toBe(`git show --stat ${fake.slice(0, 7)}`);
+    expect(r.report.counts.git_sha).toBe(4);
+  });
+
+  it("is idempotent on its own output (apart from re-faked SHAs)", async () => {
+    const t = trace([
+      user(`email maria@fastmail.com token ${ghToken()} at /Users/jmarlow/x and Falcon`),
+      ...tool("Bash", "shell", { command: "cat notes" }, "call (415) 555-2671"),
+    ]);
+    const once = await redactTrace(t, { hints: H, mode: "client" });
+    const twice = await redactTrace(once.trace, { hints: H, mode: "client" });
+    expect(twice.trace.messages).toEqual(once.trace.messages);
+    expect(twice.report.counts).toEqual({});
+  });
+
+  it("emits only placeholders matched by PLACEHOLDER_RE", async () => {
+    const t = trace([
+      user(`a ${ghToken()} b maria@fastmail.com`),
+      ...tool("Read", "read", { file_path: "id_rsa" }, "k"),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const all = texts(r.trace).join("\n");
+    const emitted = all.match(/\[REDACTED_[^\]]*\]/g) ?? [];
+    expect(emitted.length).toBe(3);
+    for (const p of emitted)
+      expect(p.match(new RegExp(`^${PLACEHOLDER_RE.source}$`))).not.toBeNull();
+  });
+});
+
+describe("verifyTrace", () => {
+  it("reports remaining leaks with masked previews only", () => {
+    const tok = ghToken();
+    const f = verifyTrace(trace([user(`leak ${tok} and jmarlow`)]), { hints: H });
+    expect(f.map((x) => x.category).sort()).toEqual(["secret", "username"]);
+    for (const x of f) {
+      expect(x.preview).not.toContain(tok);
+      expect(x.preview).toMatch(/…\(\d+ chars\)$/);
+      expect(x.field).toBe("user_text");
+    }
+  });
+});
+
+describe("applyManualRedactions", () => {
+  it("replaces exact strings everywhere and bumps counts.manual", async () => {
+    const r = await redactTrace(
+      trace([
+        user("Ship Apollo before Zeus"),
+        assistant("Apollo is ready"),
+        ...tool("Apollo_tool", "other", { q: "Apollo" }, "Zeus"),
+      ]),
+      { hints: H, mode: "client" },
+    );
+    const { trace: out, count } = applyManualRedactions(r.trace, ["Apollo", "Zeus", ""]);
+    expect(count).toBe(7); // 4 texts, 1 argument, 2 tool-name occurrences
+    expect(texts(out)).toEqual([
+      "Ship [REDACTED_MANUAL_1] before [REDACTED_MANUAL_2]",
+      "[REDACTED_MANUAL_1] is ready",
+      "[REDACTED_MANUAL_2]",
+    ]);
+    expect(out.redaction?.counts.manual).toBe(7);
+    expect(out.tools.map((x) => x.name)).toEqual(["[REDACTED_MANUAL_1]_tool"]);
+    const again = applyManualRedactions(out, ["ready"]);
+    expect(texts(again.trace)[1]).toBe("[REDACTED_MANUAL_1] is [REDACTED_MANUAL_3]");
+    expect(applyManualRedactions(out, ["REDACTED"]).count).toBe(0);
+  });
+});

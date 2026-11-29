@@ -1,0 +1,389 @@
+{
+  "schema": "traces.host/v1",
+  "id": null,
+  "title": "Fix flaky retry",
+  "source": {
+    "agent": "claude-code",
+    "agent_version": "2.1.0",
+    "parser_version": "parsers@0.1.0"
+  },
+  "models": ["claude-opus-4-5", "claude-haiku-4-5"],
+  "usage": {
+    "input_tokens": 245,
+    "output_tokens": 200,
+    "cache_read_tokens": 1300,
+    "cache_write_tokens": 30,
+    "reasoning_tokens": 12,
+    "cost_usd": null
+  },
+  "stats": {
+    "messages": 19,
+    "turns": 5,
+    "tool_calls": 5,
+    "duration_ms": 80000,
+    "languages": ["typescript"],
+    "tool_kinds": {
+      "shell": 1,
+      "read": 1,
+      "subagent": 1,
+      "edit": 1,
+      "search": 1
+    }
+  },
+  "started_at": "2026-11-20",
+  "tools": [
+    {
+      "name": "Bash",
+      "kind": "shell"
+    },
+    {
+      "name": "Read",
+      "kind": "read"
+    },
+    {
+      "name": "Agent",
+      "kind": "subagent"
+    },
+    {
+      "name": "Edit",
+      "kind": "edit"
+    },
+    {
+      "name": "Grep",
+      "kind": "search"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Fix the flaky retry test in src/http.ts\nIt fails about 1 in 10 runs."
+        }
+      ],
+      "t": 0
+    },
+    {
+      "role": "assistant",
+      "model": "claude-opus-4-5",
+      "usage": {
+        "input_tokens": 10,
+        "output_tokens": 80,
+        "cache_read_tokens": 100,
+        "cache_write_tokens": 20,
+        "reasoning_tokens": 12,
+        "cost_usd": null
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "form": "summary",
+          "text": "The retry loop probably races with the timer."
+        },
+        {
+          "type": "text",
+          "text": "Let me look at the client and run the tests."
+        },
+        {
+          "type": "tool_call",
+          "id": "toolu_1",
+          "name": "Bash",
+          "kind": "shell",
+          "arguments": {
+            "command": "npm test -- retry",
+            "description": "Run retry tests"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "toolu_2",
+          "name": "Read",
+          "kind": "read",
+          "arguments": {
+            "file_path": "/workspace/demo/src/http.ts"
+          }
+        }
+      ],
+      "t": 2000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_1",
+      "name": "Bash",
+      "is_error": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "1 failing: retries twice"
+        }
+      ],
+      "t": 6000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_2",
+      "name": "Read",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "export async function retry() {}"
+        }
+      ],
+      "t": 6000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Use an Explore agent to find other retry callers"
+        }
+      ],
+      "t": 20000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-opus-4-5",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 40,
+        "cache_read_tokens": 300,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": null,
+        "cost_usd": null
+      },
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_3",
+          "name": "Agent",
+          "kind": "subagent",
+          "arguments": {
+            "subagent_type": "Explore",
+            "description": "Find retry callers",
+            "prompt": "Find all callers of retry()"
+          }
+        }
+      ],
+      "t": 21000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_3",
+      "name": "Agent",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "src/a.ts:12: retry()\nsrc/b.ts:40: retry()\n"
+        }
+      ],
+      "t": 40000
+    },
+    {
+      "role": "event",
+      "event": "compaction",
+      "content": [
+        {
+          "type": "compaction",
+          "text": "This session is being continued from a previous conversation. Summary: retry() races with the timer; callers are in src/a.ts."
+        }
+      ],
+      "t": 60000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "/review src/http.ts"
+        }
+      ],
+      "t": 62000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is a screenshot of the failure"
+        },
+        {
+          "type": "image",
+          "omitted": true,
+          "mime": "image/png"
+        }
+      ],
+      "t": 70000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-opus-4-5",
+      "usage": {
+        "input_tokens": 7,
+        "output_tokens": 30,
+        "cache_read_tokens": 400,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": null,
+        "cost_usd": null
+      },
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_4",
+          "name": "Edit",
+          "kind": "edit",
+          "arguments": {
+            "file_path": "/workspace/demo/src/http.ts",
+            "old_string": "a",
+            "new_string": "b"
+          }
+        }
+      ],
+      "t": 72000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "toolu_4",
+      "name": "Edit",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "The file was edited."
+        }
+      ],
+      "t": 73000
+    },
+    {
+      "role": "event",
+      "event": "interrupted",
+      "content": [
+        {
+          "type": "text",
+          "text": "Request interrupted by user"
+        }
+      ],
+      "t": 74000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Also add a regression test"
+        }
+      ],
+      "t": 75000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-opus-4-5",
+      "usage": {
+        "input_tokens": 3,
+        "output_tokens": 25,
+        "cache_read_tokens": 500,
+        "cache_write_tokens": 10,
+        "reasoning_tokens": null,
+        "cost_usd": null
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Done: the timer is now awaited and a regression test was added."
+        }
+      ],
+      "t": 80000
+    }
+  ],
+  "subagents": [
+    {
+      "id": "abc123",
+      "parent_tool_call_id": "toolu_3",
+      "agent_type": "Explore",
+      "models": ["claude-haiku-4-5"],
+      "usage": {
+        "input_tokens": 220,
+        "output_tokens": 25,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": null,
+        "cost_usd": null
+      },
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Find all callers of retry()"
+            }
+          ],
+          "t": 23000
+        },
+        {
+          "role": "assistant",
+          "model": "claude-haiku-4-5",
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": null,
+            "cost_usd": null
+          },
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "toolu_s1",
+              "name": "Grep",
+              "kind": "search",
+              "arguments": {
+                "pattern": "retry\\(",
+                "path": "src"
+              }
+            }
+          ],
+          "t": 24000
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "toolu_s1",
+          "name": "Grep",
+          "is_error": false,
+          "content": [
+            {
+              "type": "text",
+              "text": "src/a.ts\nsrc/b.ts"
+            }
+          ],
+          "t": 25000
+        },
+        {
+          "role": "assistant",
+          "model": "claude-haiku-4-5",
+          "usage": {
+            "input_tokens": 120,
+            "output_tokens": 15,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": null,
+            "cost_usd": null
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Callers: src/a.ts, src/b.ts"
+            }
+          ],
+          "t": 30000
+        }
+      ],
+      "subagents": []
+    }
+  ],
+  "redaction": null,
+  "license": "CC0-1.0"
+}

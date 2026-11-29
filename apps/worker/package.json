@@ -1,0 +1,25 @@
+{
+  "name": "@traces-host/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsdown",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "tsdown": "0.23.7"
+  },
+  "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
+    "@traces-host/core-server": "workspace:*",
+    "@traces-host/format": "workspace:*",
+    "@traces-host/redact": "workspace:*",
+    "@traces-host/redact-ner": "workspace:*",
+    "onnxruntime-node": "1.31.1",
+    "pg-boss": "12.40.0",
+    "pino": "10.4.0"
+  }
+}

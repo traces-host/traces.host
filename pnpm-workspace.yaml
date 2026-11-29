@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+onlyBuiltDependencies:
+  - onnxruntime-node
+  - "@napi-rs/keyring"
+  - esbuild
+  - sharp
+  - "@tailwindcss/oxide"

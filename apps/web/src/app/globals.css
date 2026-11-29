@@ -1,0 +1,274 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Light is the default; dark applies when the OS prefers it (no explicit
+ * choice) or when <html data-theme="dark"> is set by the theme toggle (cookie-backed, rendered
+ * on the server, so there is no flash and no inline script under the strict CSP).
+ */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-subtle: #fafaf9;
+  --bg-muted: #f4f4f2;
+  --bg-inset: #efeeeb;
+  --fg: #1c1917;
+  --fg-muted: #57534e;
+  --fg-subtle: #8a837d;
+  --border: #e7e5e4;
+  --border-strong: #d6d3d1;
+  --accent: #ea580c;
+  --accent-hover: #c2410c;
+  --accent-fg: #ffffff;
+  --accent-subtle: #fff1e8;
+  --accent-text: #c2410c;
+  --danger: #dc2626;
+  --danger-subtle: #fef2f2;
+  --danger-text: #b91c1c;
+  --warn: #d97706;
+  --warn-subtle: #fffbeb;
+  --warn-text: #92400e;
+  --info: #2563eb;
+  --info-subtle: #eff6ff;
+  --info-text: #1d4ed8;
+  --success: #16a34a;
+  --success-subtle: #f0fdf4;
+  --success-text: #15803d;
+  --ring: #ea580c;
+  --shadow: 0 1px 2px rgb(28 25 23 / 0.06), 0 4px 16px rgb(28 25 23 / 0.06);
+  --code-bg: #f7f6f4;
+  --shiki-fallback: #1c1917;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f0e0d;
+    --bg-subtle: #151413;
+    --bg-muted: #1c1a19;
+    --bg-inset: #232120;
+    --fg: #f5f5f4;
+    --fg-muted: #b5aea8;
+    --fg-subtle: #857d77;
+    --border: #2a2725;
+    --border-strong: #3a3633;
+    --accent: #f97316;
+    --accent-hover: #fb923c;
+    --accent-fg: #160a03;
+    --accent-subtle: #2a1609;
+    --accent-text: #fb923c;
+    --danger: #f87171;
+    --danger-subtle: #2a1212;
+    --danger-text: #fca5a5;
+    --warn: #fbbf24;
+    --warn-subtle: #261d0b;
+    --warn-text: #fcd34d;
+    --info: #60a5fa;
+    --info-subtle: #0f1a2e;
+    --info-text: #93c5fd;
+    --success: #4ade80;
+    --success-subtle: #0d2116;
+    --success-text: #86efac;
+    --ring: #f97316;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+    --code-bg: #171615;
+    --shiki-fallback: #e7e5e4;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f0e0d;
+  --bg-subtle: #151413;
+  --bg-muted: #1c1a19;
+  --bg-inset: #232120;
+  --fg: #f5f5f4;
+  --fg-muted: #b5aea8;
+  --fg-subtle: #857d77;
+  --border: #2a2725;
+  --border-strong: #3a3633;
+  --accent: #f97316;
+  --accent-hover: #fb923c;
+  --accent-fg: #160a03;
+  --accent-subtle: #2a1609;
+  --accent-text: #fb923c;
+  --danger: #f87171;
+  --danger-subtle: #2a1212;
+  --danger-text: #fca5a5;
+  --warn: #fbbf24;
+  --warn-subtle: #261d0b;
+  --warn-text: #fcd34d;
+  --info: #60a5fa;
+  --info-subtle: #0f1a2e;
+  --info-text: #93c5fd;
+  --success: #4ade80;
+  --success-subtle: #0d2116;
+  --success-text: #86efac;
+  --ring: #f97316;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+  --code-bg: #171615;
+  --shiki-fallback: #e7e5e4;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-bg-muted: var(--bg-muted);
+  --color-bg-inset: var(--bg-inset);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-text: var(--accent-text);
+  --color-danger: var(--danger);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-text: var(--danger-text);
+  --color-warn: var(--warn);
+  --color-warn-subtle: var(--warn-subtle);
+  --color-warn-text: var(--warn-text);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-info-text: var(--info-text);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-text: var(--success-text);
+  --color-ring: var(--ring);
+  --color-code: var(--code-bg);
+  --shadow-card: var(--shadow);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@layer base {
+  html {
+    background: var(--bg);
+    color: var(--fg);
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply min-h-dvh bg-bg font-sans text-fg antialiased;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      /* biome-ignore lint/complexity/noImportantStyles: reduced-motion override must win */
+      animation-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: reduced-motion override must win */
+      transition-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: reduced-motion override must win */
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Long-form markdown (docs, legal, trace text). */
+  .prose-th {
+    @apply text-[15px] leading-7 text-fg;
+    overflow-wrap: anywhere;
+  }
+  .prose-th > * + * {
+    margin-top: 0.85em;
+  }
+  .prose-th h1 {
+    @apply mt-8 mb-4 text-3xl font-semibold tracking-tight;
+  }
+  .prose-th h2 {
+    @apply mt-10 mb-3 border-b border-border pb-2 text-xl font-semibold tracking-tight;
+  }
+  .prose-th h3 {
+    @apply mt-8 mb-2 text-lg font-semibold;
+  }
+  .prose-th h4 {
+    @apply mt-6 mb-2 font-semibold;
+  }
+  .prose-th a {
+    @apply text-accent-text underline decoration-accent/40 hover:decoration-accent;
+  }
+  .prose-th ul {
+    @apply list-disc pl-6;
+  }
+  .prose-th ol {
+    @apply list-decimal pl-6;
+  }
+  .prose-th li + li {
+    margin-top: 0.25em;
+  }
+  .prose-th blockquote {
+    @apply border-l-4 border-border-strong pl-4 text-fg-muted;
+  }
+  .prose-th :not(pre) > code {
+    @apply rounded bg-bg-muted px-1.5 py-0.5 font-mono text-[0.85em];
+  }
+  .prose-th table {
+    @apply block w-full overflow-x-auto text-sm;
+    border-collapse: collapse;
+  }
+  .prose-th th,
+  .prose-th td {
+    @apply border border-border px-3 py-1.5 text-left align-top;
+  }
+  .prose-th th {
+    @apply bg-bg-subtle font-semibold;
+  }
+  .prose-th hr {
+    @apply my-8 border-border;
+  }
+  .prose-sm-th {
+    @apply text-sm leading-6;
+  }
+
+  /* Shiki dual-theme tokens: colors come from CSS variables set per token. */
+  .shiki-token {
+    color: var(--shiki-light, var(--shiki-fallback));
+  }
+  :root[data-theme="dark"] .shiki-token {
+    color: var(--shiki-dark, var(--shiki-fallback));
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .shiki-token {
+      color: var(--shiki-dark, var(--shiki-fallback));
+    }
+  }
+
+  /* Offscreen rows skip layout/paint work (progressive enhancement on top of windowing). */
+  .cv-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 160px;
+  }
+}
+
+@keyframes th-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes th-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}

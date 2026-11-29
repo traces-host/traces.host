@@ -1,0 +1,50 @@
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { AgentId } from "@traces-host/format";
+import type { CliContext } from "../core/context.js";
+import { prepareTrace } from "../core/redaction.js";
+import { discover, resolveSession } from "../core/sessions.js";
+import { formatBytes } from "../util/format.js";
+import { StatusLine } from "../util/prompt.js";
+import { err } from "../util/style.js";
+import { blockedLines, reportLines, setupRedaction } from "./common.js";
+
+export interface PreviewOptions {
+  out?: string;
+  ner: boolean;
+  agent?: AgentId;
+}
+
+/** Prints the exact redacted JSON that would be uploaded. No network calls; works logged out. */
+export async function runPreview(
+  ctx: CliContext,
+  session: string,
+  opts: PreviewOptions,
+): Promise<number> {
+  const rctx = await setupRedaction(ctx, {
+    ner: opts.ner,
+    allowDownloadPrompt: true,
+    fetchGithub: false,
+  });
+  const refs = await discover({ agent: opts.agent });
+  const ref = await resolveSession(session, refs);
+  const status = new StatusLine();
+  status.start(`Redacting ${ref.agent}:${ref.sessionId}…`);
+  const p = await prepareTrace(ref, rctx).finally(() => status.stop());
+  const json = `${JSON.stringify(p.trace, null, 2)}\n`;
+  if (opts.out) {
+    const target = resolve(opts.out);
+    await writeFile(target, json, { mode: 0o600 });
+    process.stderr.write(`Wrote ${formatBytes(Buffer.byteLength(json))} to ${target}\n`);
+  } else {
+    process.stdout.write(json);
+  }
+  const lines = [
+    `${err.bold(`${ref.agent}:${ref.sessionId}`)} (${p.trace.stats.messages} messages)`,
+    ...reportLines(p.report),
+  ];
+  for (const w of p.warnings.slice(0, 5)) lines.push(err.dim(`  parser: ${w}`));
+  if (p.blocked) lines.push(...blockedLines(p));
+  process.stderr.write(`${lines.join("\n")}\n`);
+  return p.blocked ? 2 : 0;
+}

@@ -1,0 +1,7 @@
+{
+  "id": "prt_l1a",
+  "messageID": "msg_l1",
+  "sessionID": "ses_legacy",
+  "type": "text",
+  "text": "Rename foo to bar"
+}

@@ -1,0 +1,24 @@
+import type { JobName, JobPayloads } from "./queue/jobs.js";
+import type { Services } from "./services/index.js";
+
+export interface JobRunContext {
+  /** True on the last allowed attempt: permanent failure handling kicks in. */
+  finalAttempt: boolean;
+}
+
+export type JobRunner = {
+  [N in JobName]: (data: JobPayloads[N], run: JobRunContext) => Promise<unknown>;
+};
+
+/** Maps each job name to the service call that handles it (used by apps/worker and tests). */
+export function createJobRunner(s: Services): JobRunner {
+  return {
+    "trace.process": (d, r) =>
+      s.processing.processTrace(d.uploadId, { finalAttempt: r.finalAttempt }),
+    "export.build": (d, r) => s.exports.buildExport(d.exportId, { finalAttempt: r.finalAttempt }),
+    "reputation.recompute": (d) => s.ranking.recomputeAll({ reweight: d.reweight ?? true }),
+    "ranking.hot-refresh": () => s.ranking.refreshHotScores(),
+    cleanup: () => s.cleanup.run(),
+    "github.refresh": (d) => s.users.refreshGithubAge(d.userId),
+  };
+}

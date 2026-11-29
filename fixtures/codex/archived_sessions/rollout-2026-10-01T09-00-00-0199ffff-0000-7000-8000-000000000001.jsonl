@@ -1,0 +1,6 @@
+{"timestamp":"2026-10-01T09:00:00.000Z","type":"session_meta","ordinal":0,"payload":{"id":"0199ffff-0000-7000-8000-000000000001","timestamp":"2026-10-01T09:00:00.000Z","cwd":"/workspace/old","cli_version":"0.160.0","source":"cli"}}
+{"timestamp":"2026-10-01T09:00:00.000Z","type":"turn_context","ordinal":1,"payload":{"cwd":"/workspace/old","model":"gpt-5"}}
+{"timestamp":"2026-10-01T09:00:00.000Z","type":"response_item","ordinal":2,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_instructions>\nBe terse.\n</user_instructions>"}]}}
+{"timestamp":"2026-10-01T09:00:01.000Z","type":"response_item","ordinal":3,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"What does main.go do?"}]}}
+{"timestamp":"2026-10-01T09:00:02.000Z","type":"response_item","ordinal":4,"payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"It starts the HTTP server."}]}}
+{"timestamp":"2026-10-01T09:00:02.000Z","type":"event_msg","ordinal":5,"payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":200,"cached_input_tokens":50,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0,"total_tokens":210}}}}

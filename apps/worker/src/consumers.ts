@@ -1,0 +1,96 @@
+import {
+  JOB_NAMES,
+  JOB_POLICIES,
+  type JobName,
+  type JobPayloads,
+  type JobRunner,
+  type Logger,
+} from "@traces-host/core-server";
+
+/** The subset of PgBoss the worker uses (keeps the wiring testable without Postgres). */
+export interface BossLike {
+  work<T>(
+    name: string,
+    options: { localConcurrency?: number; batchSize?: number; pollingIntervalSeconds?: number },
+    handler: (jobs: { id: string; data: T; retryCount: number }[]) => Promise<unknown>,
+  ): Promise<string>;
+  schedule(
+    name: string,
+    cron: string,
+    data?: object | null,
+    options?: { tz?: string; key?: string },
+  ): Promise<void>;
+}
+
+/** Recurring jobs (UTC cron). */
+export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
+  { name: JOB_NAMES.reputationRecompute, cron: "0 3 * * *", data: { reweight: true } },
+  { name: JOB_NAMES.cleanup, cron: "0 * * * *", data: {} },
+  { name: JOB_NAMES.hotRefresh, cron: "*/15 * * * *", data: {} },
+];
+
+/** Per-queue local concurrency: processing is CPU/RAM heavy (NER), exports are IO heavy. */
+export function concurrencyFor(name: JobName, base: number): number {
+  switch (name) {
+    case "trace.process":
+      return base;
+    case "export.build":
+      return Math.max(1, Math.floor(base / 2));
+    case "github.refresh":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+export async function registerConsumers(
+  boss: BossLike,
+  runner: JobRunner,
+  opts: { concurrency: number; logger: Logger; beforeJob?: (name: JobName) => Promise<void> },
+): Promise<void> {
+  for (const name of Object.values(JOB_NAMES)) {
+    const policy = JOB_POLICIES[name];
+    await boss.work<JobPayloads[typeof name]>(
+      name,
+      {
+        localConcurrency: concurrencyFor(name, opts.concurrency),
+        batchSize: 1,
+        pollingIntervalSeconds: 2,
+      },
+      async (jobs) => {
+        for (const job of jobs) {
+          const started = Date.now();
+          const finalAttempt = job.retryCount >= policy.retryLimit;
+          try {
+            await opts.beforeJob?.(name);
+            const result = await (
+              runner[name] as (d: unknown, r: { finalAttempt: boolean }) => Promise<unknown>
+            )(job.data, { finalAttempt });
+            opts.logger.info(
+              { job: name, id: job.id, ms: Date.now() - started, result: summarize(result) },
+              "job done",
+            );
+          } catch (err) {
+            opts.logger.error(
+              { err, job: name, id: job.id, retryCount: job.retryCount },
+              "job failed",
+            );
+            throw err; // pg-boss retries per queue policy
+          }
+        }
+      },
+    );
+  }
+  for (const s of SCHEDULES) await boss.schedule(s.name, s.cron, s.data, { tz: "UTC" });
+}
+
+function summarize(result: unknown): unknown {
+  if (result === null || typeof result !== "object") return result;
+  // Avoid logging whole rows (they can contain user content).
+  const r = result as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(r)
+      .filter(([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")
+      .slice(0, 8),
+  );
+}

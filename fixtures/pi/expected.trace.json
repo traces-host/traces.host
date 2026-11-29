@@ -1,0 +1,214 @@
+{
+  "schema": "traces.host/v1",
+  "id": null,
+  "title": "Utils refactor",
+  "source": {
+    "agent": "pi",
+    "agent_version": null,
+    "parser_version": "parsers@0.1.0"
+  },
+  "models": ["gpt-5", "claude-sonnet-4-5"],
+  "usage": {
+    "input_tokens": 650,
+    "output_tokens": 150,
+    "cache_read_tokens": 1800,
+    "cache_write_tokens": 50,
+    "reasoning_tokens": 35,
+    "cost_usd": 0.0683
+  },
+  "stats": {
+    "messages": 11,
+    "turns": 2,
+    "tool_calls": 2,
+    "duration_ms": 29000,
+    "languages": ["python"],
+    "tool_kinds": {
+      "shell": 1,
+      "write": 1
+    }
+  },
+  "started_at": "2026-11-20",
+  "tools": [
+    {
+      "name": "bash",
+      "kind": "shell"
+    },
+    {
+      "name": "write",
+      "kind": "write"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Refactor utils.py into a package"
+        }
+      ],
+      "t": 0
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 30,
+        "cache_read_tokens": 1000,
+        "cache_write_tokens": 50,
+        "reasoning_tokens": 10,
+        "cost_usd": 0.0123
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "form": "raw",
+          "text": "I should list the files first."
+        },
+        {
+          "type": "tool_call",
+          "id": "tc1",
+          "name": "bash",
+          "kind": "shell",
+          "arguments": {
+            "command": "ls"
+          }
+        }
+      ],
+      "t": 2000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "tc1",
+      "name": "bash",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "utils.py\nmain.py"
+        }
+      ],
+      "t": 3000
+    },
+    {
+      "role": "event",
+      "event": "info",
+      "content": [
+        {
+          "type": "text",
+          "text": "Branch summary: Tried a monolithic rewrite first."
+        }
+      ],
+      "t": 9000
+    },
+    {
+      "role": "event",
+      "event": "mode_change",
+      "content": [
+        {
+          "type": "text",
+          "text": "thinking level: high"
+        }
+      ],
+      "t": 9000
+    },
+    {
+      "role": "event",
+      "event": "model_change",
+      "content": [
+        {
+          "type": "text",
+          "text": "openai/gpt-5"
+        }
+      ],
+      "t": 9000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Split it into three modules"
+        },
+        {
+          "type": "image",
+          "omitted": true,
+          "mime": "image/png"
+        }
+      ],
+      "t": 10000
+    },
+    {
+      "role": "assistant",
+      "model": "gpt-5",
+      "usage": {
+        "input_tokens": 200,
+        "output_tokens": 40,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 25,
+        "cost_usd": 0.02
+      },
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "tc2",
+          "name": "write",
+          "kind": "write",
+          "arguments": {
+            "path": "utils/__init__.py",
+            "content": ""
+          }
+        }
+      ],
+      "t": 12000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "tc2",
+      "name": "write",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "edited output"
+        }
+      ],
+      "t": 13000
+    },
+    {
+      "role": "event",
+      "event": "compaction",
+      "content": [
+        {
+          "type": "compaction",
+          "text": "Refactored utils into a package."
+        }
+      ],
+      "t": 19000
+    },
+    {
+      "role": "assistant",
+      "model": "gpt-5",
+      "usage": {
+        "input_tokens": 300,
+        "output_tokens": 60,
+        "cache_read_tokens": 100,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.03
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "The package now has three modules."
+        }
+      ],
+      "t": 29000
+    }
+  ],
+  "subagents": [],
+  "redaction": null,
+  "license": "CC0-1.0"
+}

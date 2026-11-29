@@ -1,0 +1,267 @@
+import { Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  S3ServiceException,
+} from "@aws-sdk/client-s3";
+import { mockClient } from "aws-sdk-client-mock";
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  AppError,
+  decideStatus,
+  loadConfig,
+  MemoryJobQueue,
+  packChunks,
+  parseClientHeader,
+  S3BlobStore,
+  schema,
+  toApiError,
+} from "../src/index.js";
+import { blobKeys } from "../src/storage/blob-store.js";
+import {
+  createTestContext,
+  createUser,
+  gzipTrace,
+  makeTrace,
+  sourceKey,
+  type TestContext,
+  uploadTrace,
+} from "../src/testing.js";
+import { DecompressedTooLargeError, gunzipGuarded } from "../src/util/gzip.js";
+
+describe("cleanup", () => {
+  let t: TestContext;
+  beforeEach(async () => {
+    t = await createTestContext();
+  });
+  afterEach(async () => {
+    await t.close();
+  });
+
+  it("removes expired exports, orphaned uploads and superseded revisions", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const ada = await createUser(t, "ada");
+    const tr = await uploadTrace(t, ada.id, makeTrace(), { publish: true });
+    const e = await t.services.exports.createExport(
+      { userId: jmarlow.id, role: "user" },
+      { filter: {} },
+    );
+    await t.drain();
+
+    // An upload that was created and PUT but never completed, plus a stray incoming object.
+    const { body, sha256 } = gzipTrace(makeTrace());
+    const pending = await t.services.uploads.createUpload(jmarlow.id, {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("never"),
+      sizeBytes: body.length,
+      sha256,
+      publish: false,
+    });
+    await t.blobs.put(blobKeys.incoming(pending.uploadId), body);
+    await t.blobs.put("incoming/up_stray00000000000.json.gz", "x");
+    // A superseded revision whose blob deletion previously failed.
+    await t.blobs.put(blobKeys.traceRevision(tr.traceId, 0), "old");
+    await t.db.insert(schema.traceRevisions).values({
+      traceId: tr.traceId,
+      revision: 0,
+      blobKey: blobKeys.traceRevision(tr.traceId, 0),
+      contentSha256: "x",
+      sizeBytes: 3,
+      source: "upload",
+      supersededAt: t.clock.now(),
+    });
+
+    t.clock.advanceHours(1);
+    const early = await t.services.cleanup.run();
+    expect(early).toMatchObject({
+      expiredExports: 0,
+      expiredUploads: 0,
+      orphanIncomingBlobs: 0,
+      supersededRevisions: 1,
+    });
+
+    t.clock.advanceHours(25);
+    const report = await t.services.cleanup.run();
+    expect(report).toMatchObject({
+      expiredExports: 1,
+      expiredUploads: 1,
+      orphanIncomingBlobs: 1,
+      abandonedTraces: 1,
+    });
+    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(tr.traceId, 1)]);
+    const [ex] = await t.db
+      .select()
+      .from(schema.exportsTable)
+      .where(eq(schema.exportsTable.id, e.id));
+    expect(ex).toMatchObject({ status: "expired", blobKey: null });
+    expect((await t.services.exports.getExport(e.id, null)).downloadUrl).toBeNull();
+    // The placeholder trace of the abandoned upload is gone.
+    await expect(
+      t.services.traces.get(pending.traceId, { userId: jmarlow.id, role: "user" }),
+    ).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+});
+
+describe("storage", () => {
+  it("S3 presigned PUT signs content-length and checksum; GET sets the filename", async () => {
+    const store = new S3BlobStore({
+      bucket: "b",
+      accessKeyId: "AKIAEXAMPLEEXAMPLE00",
+      secretAccessKey: "secretsecretsecretsecretsecretsecret0000",
+      region: "auto",
+      endpoint: "https://storage.example.test",
+      forcePathStyle: true,
+    });
+    const sha = sourceKey("body");
+    const put = await store.presignPut("incoming/up_1.json.gz", {
+      contentLength: 123,
+      sha256Hex: sha,
+      contentType: "application/gzip",
+      expiresInSec: 900,
+    });
+    const url = new URL(put.url);
+    expect(url.host).toBe("storage.example.test");
+    expect(url.pathname).toBe("/b/incoming/up_1.json.gz");
+    const signed = url.searchParams.get("X-Amz-SignedHeaders")!;
+    expect(signed).toContain("content-length");
+    expect(signed).toContain("x-amz-checksum-sha256");
+    expect(put.headers["x-amz-checksum-sha256"]).toBe(Buffer.from(sha, "hex").toString("base64"));
+    expect(url.searchParams.get("X-Amz-Expires")).toBe("900");
+    const get = new URL(
+      await store.presignGet("exports/x.zip", { expiresInSec: 60, downloadName: "data set.zip" }),
+    );
+    expect(get.searchParams.get("response-content-disposition")).toContain(
+      'filename="data set.zip"',
+    );
+  });
+
+  it("S3 store maps 404s and reads streams (mocked client)", async () => {
+    const client = new S3Client({
+      region: "auto",
+      credentials: { accessKeyId: "a", secretAccessKey: "b" },
+    });
+    const mock = mockClient(client);
+    const notFound = new S3ServiceException({
+      name: "NotFound",
+      $fault: "client",
+      $metadata: { httpStatusCode: 404 },
+    });
+    mock.on(HeadObjectCommand, { Key: "missing" }).rejects(notFound);
+    mock.on(HeadObjectCommand, { Key: "there" }).resolves({ ContentLength: 5, ContentType: "x/y" });
+    mock.on(GetObjectCommand).resolves({ Body: Readable.from([Buffer.from("hello")]) as never });
+    mock.on(PutObjectCommand).resolves({});
+    const store = new S3BlobStore({
+      bucket: "b",
+      accessKeyId: "a",
+      secretAccessKey: "b",
+      region: "auto",
+      client,
+    });
+    expect(await store.head("missing")).toBeNull();
+    expect(await store.head("there")).toMatchObject({ size: 5, contentType: "x/y" });
+    expect((await store.getBytes("k")).toString()).toBe("hello");
+    await store.put("k", "v");
+    expect(mock.commandCalls(PutObjectCommand)[0]!.args[0].input).toMatchObject({
+      Bucket: "b",
+      Key: "k",
+    });
+  });
+
+  it("gunzip guard stops at the limit", async () => {
+    const gz = gzipSync(Buffer.alloc(1_000_000));
+    await expect(gunzipGuarded(Readable.from([gz]), 100_000)).rejects.toBeInstanceOf(
+      DecompressedTooLargeError,
+    );
+    const ok = await gunzipGuarded(Readable.from([gz]), 2_000_000);
+    expect(ok.data.length).toBe(1_000_000);
+    expect(ok.compressedBytes).toBe(gz.length);
+  });
+});
+
+describe("misc", () => {
+  it("errors map to api-contract shapes", () => {
+    const e = new AppError("rate_limited", "slow", { details: { retryAfterMs: 5 } });
+    expect(toApiError(e)).toEqual({
+      status: 429,
+      body: { error: { code: "rate_limited", message: "slow", details: { retryAfterMs: 5 } } },
+    });
+    expect(toApiError(new Error("boom"))).toEqual({
+      status: 500,
+      body: { error: { code: "internal", message: "Internal server error" } },
+    });
+  });
+
+  it("config validates env", () => {
+    expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
+    const c = loadConfig({
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+      ENDPOINT: "https://e.test",
+      S3_FORCE_PATH_STYLE: "true",
+      APP_URL: "https://traces.host/",
+    });
+    expect(c.s3).toMatchObject({
+      bucket: "b",
+      region: "auto",
+      forcePathStyle: true,
+      presignChecksum: true,
+    });
+    expect(c.service.appUrl).toBe("https://traces.host");
+    expect(c.service.limits.maxUploadBytes).toBe(50 * 1024 * 1024);
+  });
+
+  it("chunks text near the target size", () => {
+    const words = Array.from({ length: 5000 }, (_, i) => `w${i}`).join(" ");
+    const chunks = packChunks(["short", words, "tail"], 8000);
+    expect(chunks.every((c) => c.length <= 8000)).toBe(true);
+    expect(chunks.join(" ").replace(/\s+/g, " ")).toContain("w4999");
+    expect(packChunks(["x".repeat(20_000)], 8000).map((c) => c.length)).toEqual([8000, 8000, 4000]);
+  });
+
+  it("decides processing status", () => {
+    const base = {
+      previousStatus: "uploading" as const,
+      hadRevision: false,
+      publishRequested: false,
+      blocked: false,
+      highFindings: false,
+    };
+    expect(decideStatus(base).status).toBe("draft");
+    expect(decideStatus({ ...base, publishRequested: true }).status).toBe("published");
+    expect(decideStatus({ ...base, publishRequested: true, highFindings: true }).status).toBe(
+      "draft",
+    );
+    expect(decideStatus({ ...base, blocked: true, publishRequested: true }).status).toBe(
+      "quarantined",
+    );
+    expect(decideStatus({ ...base, previousStatus: "published", hadRevision: true }).status).toBe(
+      "published",
+    );
+    expect(
+      decideStatus({
+        ...base,
+        previousStatus: "quarantined",
+        hadRevision: true,
+        publishRequested: true,
+      }).status,
+    ).toBe("quarantined");
+  });
+
+  it("parses the client header and dedupes queued jobs", async () => {
+    expect(parseClientHeader("cli/0.3.1 redact/1.0.0")).toEqual({
+      clientVersion: "cli/0.3.1",
+      redactorVersion: "redact@1.0.0",
+    });
+    const q = new MemoryJobQueue();
+    expect(await q.send("export.build", { exportId: "x" }, { singletonKey: "x" })).toBeTruthy();
+    expect(await q.send("export.build", { exportId: "x" }, { singletonKey: "x" })).toBeNull();
+  });
+});

@@ -1,0 +1,371 @@
+import { gzipSync } from "node:zlib";
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { schema, toTraceDetail } from "../src/index.js";
+import { blobKeys } from "../src/storage/blob-store.js";
+import {
+  createTestContext,
+  createUser,
+  gzipTrace,
+  makeTrace,
+  sourceKey,
+  type TestContext,
+  uploadTrace,
+} from "../src/testing.js";
+
+let t: TestContext;
+beforeEach(async () => {
+  t = await createTestContext();
+});
+afterEach(async () => {
+  await t.close();
+});
+
+describe("schema", () => {
+  it("migrates with extensions and every table", async () => {
+    const r = await t.pg.query<{ table_name: string }>(
+      "select table_name from information_schema.tables where table_schema = 'public' order by 1",
+    );
+    expect(r.rows.map((x) => x.table_name)).toEqual(
+      expect.arrayContaining([
+        "users",
+        "traces",
+        "trace_revisions",
+        "trace_search_chunks",
+        "trace_votes",
+        "collections",
+        "collection_items",
+        "exports",
+        "export_traces",
+        "reports",
+        "reputation_events",
+        "audit_log",
+        "uploads",
+        "rate_limits",
+      ]),
+    );
+    const ext = await t.pg.query<{ extname: string }>("select extname from pg_extension");
+    expect(ext.rows.map((e) => e.extname)).toEqual(expect.arrayContaining(["pg_trgm", "unaccent"]));
+    const idx = await t.pg.query<{ indexdef: string }>(
+      "select indexdef from pg_indexes where indexname = 'traces_title_trgm'",
+    );
+    expect(idx.rows[0]?.indexdef).toContain("gin_trgm_ops");
+  });
+});
+
+describe("upload pipeline", () => {
+  it("upload → complete → process → draft → publish", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const trace = makeTrace({ title: "Fix flaky retry", reasoning: "summary", toolCalls: 3 });
+    const { body, sha256 } = gzipTrace(trace);
+    const res = await t.services.uploads.createUpload(
+      jmarlow.id,
+      {
+        agent: "claude-code",
+        sourceKeyHash: sourceKey("s1"),
+        sizeBytes: body.length,
+        sha256,
+        publish: false,
+      },
+      { clientVersion: "cli/0.1.0", redactorVersion: "redact@0.1.0" },
+    );
+    expect(res.traceId).toMatch(/^t_[0-9A-Za-z]{12}$/);
+    expect(res.isUpdate).toBe(false);
+    expect(res.putUrl).toContain(`incoming/${res.uploadId}.json.gz`);
+    expect(res.putHeaders["content-length"]).toBe(String(body.length));
+    expect(res.putHeaders["x-amz-checksum-sha256"]).toBe(
+      Buffer.from(sha256, "hex").toString("base64"),
+    );
+
+    await expect(t.services.uploads.completeUpload(jmarlow.id, res.uploadId)).rejects.toMatchObject(
+      {
+        code: "bad_request",
+      },
+    );
+    await t.blobs.put(blobKeys.incoming(res.uploadId), body);
+    const done = await t.services.uploads.completeUpload(jmarlow.id, res.uploadId);
+    expect(done.status).toBe("processing");
+    expect(t.queue.jobs.map((j) => j.name)).toEqual(["trace.process"]);
+    await t.drain();
+
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const view = await t.services.traces.get(res.traceId, viewer);
+    expect(view.trace.status).toBe("draft");
+    expect(view.trace.revision).toBe(1);
+    expect(view.trace.toolCallCount).toBe(3);
+    expect(view.trace.hasSummaryReasoning).toBe(true);
+    expect(view.trace.hasRawReasoning).toBe(false);
+    expect(view.trace.totalTokens).toBe(1200);
+    expect(view.trace.languages).toEqual(["typescript"]);
+    expect(view.trace.redactorPasses).toEqual(["redact@0.1.0 (cli)", "redact@0.1.0 (server)"]);
+    expect(view.trace.quality).toBeCloseTo(0.5);
+    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(res.traceId, 1)]); // incoming deleted
+
+    const content = await t.services.traces.getContent(res.traceId, viewer);
+    expect(content.id).toBe(res.traceId);
+    expect(content.title).toBe("Fix flaky retry");
+
+    const chunks = await t.db
+      .select()
+      .from(schema.traceSearchChunks)
+      .where(eq(schema.traceSearchChunks.traceId, res.traceId));
+    expect(chunks.map((c) => c.kind).sort()).toEqual(["assistant", "prompt"]);
+
+    // Anonymous users cannot see drafts.
+    await expect(t.services.traces.get(res.traceId, null)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(
+      t.services.traces.publish(res.traceId, viewer, { acceptCc0: false }),
+    ).rejects.toMatchObject({
+      code: "bad_request",
+    });
+    const pub = await t.services.traces.publish(res.traceId, viewer, { acceptCc0: true });
+    expect(pub.trace.status).toBe("published");
+    expect(pub.trace.publishedAt?.toISOString()).toBe(t.clock.now().toISOString());
+    const anon = toTraceDetail(await t.services.traces.get(res.traceId, null));
+    expect(anon.isOwner).toBe(false);
+    expect(anon.status).toBe("published");
+  });
+
+  it("--publish publishes directly when the server finds nothing serious", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const view = await t.services.traces.get(r.traceId, null);
+    expect(view.trace.status).toBe("published");
+    expect(view.trace.topScore).toBeCloseTo(0.5); // 0.5 · log2(2)
+  });
+
+  it("holds --publish uploads as drafts when the server finds new secrets", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    t.redact.options = { secrets: ["AKIAIOSFODNN7EXAMPLE"] };
+    const r = await uploadTrace(
+      t,
+      jmarlow.id,
+      makeTrace({ title: "Key", prompt: "my key is AKIAIOSFODNN7EXAMPLE" }),
+      { publish: true },
+    );
+    const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.status).toBe("draft");
+    expect(v.trace.redactionCounts.secret).toBe(1);
+    expect(
+      v.trace.riskFlags.some((f) => f.code === "server_redactions" && f.severity === "high"),
+    ).toBe(true);
+    const content = await t.services.traces.getContent(r.traceId, {
+      userId: jmarlow.id,
+      role: "user",
+    });
+    expect(JSON.stringify(content)).not.toContain("AKIAIOSFODNN7EXAMPLE");
+  });
+
+  it("re-uploading the same session updates the trace with a new revision", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const first = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "first" }), {
+      key: "sess",
+      publish: true,
+    });
+    const oldKey = blobKeys.traceRevision(first.traceId, 1);
+    expect(t.blobs.keys()).toContain(oldKey);
+    const second = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "second version" }), {
+      key: "sess",
+    });
+    expect(second.traceId).toBe(first.traceId);
+    expect(second.isUpdate).toBe(true);
+    const v = await t.services.traces.get(first.traceId, null);
+    expect(v.trace.revision).toBe(2);
+    expect(v.trace.status).toBe("published"); // stays published
+    const revs = await t.db
+      .select()
+      .from(schema.traceRevisions)
+      .where(eq(schema.traceRevisions.traceId, first.traceId));
+    expect(revs).toHaveLength(2);
+    expect(revs.find((r) => r.revision === 1)?.supersededAt).not.toBeNull();
+    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(first.traceId, 2)]);
+    const content = await t.services.traces.getContent(first.traceId, null);
+    expect(JSON.stringify(content)).toContain("second version");
+  });
+
+  it("quarantines blocked traces and refuses to publish them", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    t.redact.options = { blocked: true };
+    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const v = await t.services.traces.get(r.traceId, viewer);
+    expect(v.trace.status).toBe("quarantined");
+    expect(v.trace.blocked).toBe(true);
+    expect(v.trace.quarantineSource).toBe("verification");
+    expect(v.trace.riskFlags.map((f) => f.code)).toContain("verification_failed");
+    await expect(
+      t.services.traces.publish(r.traceId, viewer, { acceptCc0: true }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(t.services.traces.get(r.traceId, null)).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  it("rejects decompression bombs", async () => {
+    await t.close();
+    t = await createTestContext({ limits: { maxDecompressedBytes: 64 * 1024 } });
+    const jmarlow = await createUser(t, "jmarlow");
+    const bomb = gzipSync(Buffer.alloc(10 * 1024 * 1024, 0x20)); // 10 MB of spaces, ~10 KB gzipped
+    const r = await uploadTrace(t, jmarlow.id, null, { corruptBody: bomb });
+    const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.status).toBe("failed");
+    expect(v.trace.lastError).toMatch(/exceeds 65536 bytes/);
+    expect(t.blobs.keys()).toEqual([]);
+  });
+
+  it("fails invalid traces with a readable error", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(t, jmarlow.id, { schema: "nope" });
+    const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.status).toBe("failed");
+    expect(v.trace.lastError).toMatch(/Invalid traces.host\/v1 trace/);
+  });
+
+  it("enforces the minimum content gate and size limits", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const empty = {
+      ...makeTrace(),
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    };
+    const r = await uploadTrace(t, jmarlow.id, empty);
+    expect(
+      (await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" })).trace
+        .lastError,
+    ).toMatch(/at least one user message and one assistant/);
+    await expect(
+      t.services.uploads.createUpload(jmarlow.id, {
+        agent: "codex",
+        sourceKeyHash: sourceKey("big"),
+        sizeBytes: 51 * 1024 * 1024,
+        sha256: sourceKey("x"),
+        publish: false,
+      }),
+    ).rejects.toMatchObject({ code: "payload_too_large" });
+  });
+
+  it("detects checksum mismatches", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const { body } = gzipTrace(makeTrace());
+    const res = await t.services.uploads.createUpload(jmarlow.id, {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("cs"),
+      sizeBytes: body.length,
+      sha256: sourceKey("wrong"),
+      publish: false,
+    });
+    await t.blobs.put(blobKeys.incoming(res.uploadId), body);
+    await t.services.uploads.completeUpload(jmarlow.id, res.uploadId);
+    await t.drain();
+    const v = await t.services.traces.get(res.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.lastError).toMatch(/sha256/);
+  });
+
+  it("manual redaction creates a new revision and reindexes", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const r = await uploadTrace(
+      t,
+      jmarlow.id,
+      makeTrace({ title: "Zebra", prompt: "Ask Jane Doe about the zebra migration" }),
+    );
+    const v = await t.services.traces.update(r.traceId, viewer, {
+      redactStrings: ["Jane Doe"],
+      tags: ["Go", "go"],
+    });
+    expect(v.trace.revision).toBe(2);
+    expect(v.trace.tags).toEqual(["go"]);
+    expect(v.trace.redactionCounts.manual).toBe(1);
+    const content = await t.services.traces.getContent(r.traceId, viewer);
+    expect(JSON.stringify(content)).not.toContain("Jane Doe");
+    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(r.traceId, 2)]);
+    const chunks = await t.db
+      .select()
+      .from(schema.traceSearchChunks)
+      .where(eq(schema.traceSearchChunks.traceId, r.traceId));
+    expect(chunks.some((c) => c.content.includes("Jane"))).toBe(false);
+
+    const titled = await t.services.traces.update(r.traceId, viewer, { title: "Zebra migration" });
+    expect(titled.trace.revision).toBe(3);
+    expect((await t.services.traces.getContent(r.traceId, viewer)).title).toBe("Zebra migration");
+    const desc = await t.services.traces.update(r.traceId, viewer, { description: "notes" });
+    expect(desc.trace.revision).toBe(3);
+    expect(desc.trace.description).toBe("notes");
+  });
+
+  it("downloads canonical and cached openai-chat conversions", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const c = await t.services.traces.download(r.traceId, null, "canonical");
+    expect(c.url).toContain(blobKeys.traceRevision(r.traceId, 1));
+    expect(c.filename).toBe(`${r.traceId}.json.gz`);
+    const o = await t.services.traces.download(r.traceId, null, "openai-chat");
+    expect(o.filename).toBe(`${r.traceId}.openai-chat.json.gz`);
+    expect(t.blobs.keys()).toContain(blobKeys.traceConverted(r.traceId, 1, "openai-chat"));
+    expect((await t.services.traces.get(r.traceId, null)).trace.downloadCount).toBe(2);
+  });
+
+  it("delete removes rows, blobs and cascades", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const other = await createUser(t, "mallory");
+    await expect(
+      t.services.traces.delete(r.traceId, { userId: other.id, role: "user" }),
+    ).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    await t.services.traces.delete(r.traceId, viewer);
+    await expect(t.services.traces.get(r.traceId, viewer)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(t.blobs.keys()).toEqual([]);
+    expect(await t.db.select().from(schema.traceSearchChunks)).toHaveLength(0);
+  });
+
+  it("visibility: removed traces 404 for owners, admins can still see them", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const admin = await createUser(t, "root", { admin: true });
+    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await t.services.moderation.remove(r.traceId, { userId: admin.id, role: "admin" }, "other");
+    await expect(
+      t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" }),
+    ).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(
+      (await t.services.traces.get(r.traceId, { userId: admin.id, role: "admin" })).trace.status,
+    ).toBe("removed");
+    // A removed trace cannot be re-uploaded.
+    await expect(
+      t.services.uploads.createUpload(jmarlow.id, {
+        agent: "claude-code",
+        sourceKeyHash: (await t.services.traces.get(r.traceId, { userId: admin.id, role: "admin" }))
+          .trace.sourceKeyHash,
+        sizeBytes: 10,
+        sha256: sourceKey("x"),
+        publish: false,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("lists a user's traces with privacy and cursors", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    for (let i = 0; i < 3; i++) {
+      await uploadTrace(t, jmarlow.id, makeTrace({ title: `T${i}` }), { publish: i !== 1 });
+      t.clock.advance(1000);
+    }
+    const mine = await t.services.traces.listByOwner(jmarlow.id, viewer, { limit: 2 });
+    expect(mine.items.map((i) => i.trace.title)).toEqual(["T2", "T1"]);
+    const next = await t.services.traces.listByOwner(jmarlow.id, viewer, {
+      limit: 2,
+      cursor: mine.nextCursor!,
+    });
+    expect(next.items.map((i) => i.trace.title)).toEqual(["T0"]);
+    expect(next.nextCursor).toBeNull();
+    const pub = await t.services.traces.listByOwner(jmarlow.id, null);
+    expect(pub.items.map((i) => i.trace.title)).toEqual(["T2", "T0"]);
+  });
+});

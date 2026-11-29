@@ -1,0 +1,26 @@
+"use client";
+
+import Link from "next/link";
+import { Button, buttonClasses } from "@/components/ui/button";
+
+export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
+  const digest =
+    error instanceof Error && "digest" in error && typeof error.digest === "string"
+      ? error.digest
+      : null;
+  return (
+    <div className="mx-auto flex max-w-lg flex-col items-center gap-4 py-24 text-center">
+      <p className="font-mono text-sm text-danger-text">500</p>
+      <h1 className="text-3xl font-semibold tracking-tight">Something went wrong</h1>
+      <p className="text-fg-muted">
+        An unexpected error occurred. It has been logged{digest ? ` (ref ${digest})` : ""}.
+      </p>
+      <div className="flex gap-2">
+        <Button onClick={() => retry()}>Try again</Button>
+        <Link href="/" className={buttonClasses({ variant: "outline" })}>
+          Home
+        </Link>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,204 @@
+/**
+ * False-positive corpus: realistic, non-sensitive content from coding sessions that looks
+ * random or structured (lockfiles, hashes, base64 assets, UUIDs, minified JS, git logs,
+ * versions, long identifiers). Nothing here should be redacted.
+ */
+import { ALNUM, B64, DIGITS, HEX, LOWER, Rng } from "./random.js";
+
+export interface FpItem {
+  name: string;
+  text: string;
+  /** Detection categories that are expected by design for this item (e.g. git_sha in git logs). */
+  allow?: string[];
+}
+
+const uuid = (r: Rng) =>
+  `${r.str(HEX, 8)}-${r.str(HEX, 4)}-4${r.str(HEX, 3)}-a${r.str(HEX, 3)}-${r.str(HEX, 12)}`;
+
+const GENERATORS: Record<string, (r: Rng) => FpItem> = {
+  npm_lock: (r) => ({
+    name: "package-lock entry",
+    text: `"node_modules/${r.pick(["lodash", "react-dom", "zod", "esbuild"])}": {\n  "version": "${r.int(1, 18)}.${r.int(0, 30)}.${r.int(0, 20)}",\n  "resolved": "https://registry.npmjs.org/x/-/x-1.2.3.tgz",\n  "integrity": "sha512-${r.str(B64, 86)}==",\n  "dev": true\n}`,
+  }),
+  yarn_lock: (r) => ({
+    name: "yarn.lock entry",
+    text: `"@babel/core@^7.${r.int(0, 30)}.0":\n  version "7.${r.int(0, 30)}.${r.int(0, 9)}"\n  resolved "https://registry.yarnpkg.com/@babel/core/-/core-7.24.0.tgz"\n  integrity sha512-${r.str(B64, 86)}==`,
+  }),
+  pnpm_lock: (r) => ({
+    name: "pnpm-lock entry",
+    text: `  /vitest@${r.int(1, 5)}.${r.int(0, 9)}.${r.int(0, 9)}:\n    resolution: {integrity: sha512-${r.str(B64, 86)}==}\n    engines: {node: '>=18'}`,
+  }),
+  go_sum: (r) => ({
+    name: "go.sum",
+    text: `github.com/stretchr/testify v1.${r.int(1, 9)}.0 h1:${r.str(B64, 43)}=\ngithub.com/stretchr/testify v1.8.4/go.mod h1:${r.str(B64, 43)}=`,
+  }),
+  cargo_lock: (r) => ({
+    name: "Cargo.lock",
+    text: `[[package]]\nname = "serde"\nversion = "1.0.${r.int(100, 220)}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${r.str(HEX, 64)}"`,
+  }),
+  poetry_lock: (r) => ({
+    name: "poetry.lock",
+    text: `files = [\n    {file = "requests-2.31.0-py3-none-any.whl", hash = "sha256:${r.str(HEX, 64)}"},\n]`,
+  }),
+  docker_digest: (r) => ({
+    name: "docker digest",
+    text: `FROM node:22-alpine@sha256:${r.str(HEX, 64)}\nRUN corepack enable`,
+  }),
+  uuid_code: (r) => ({
+    name: "uuids in code",
+    text: `const ids = ["${uuid(r)}", "${uuid(r)}"];\nawait db.insert(users).values({ id: "${uuid(r)}", name: "test" });`,
+  }),
+  uuid_log: (r) => ({
+    name: "uuid log",
+    text: `[info] request ${uuid(r)} completed in ${r.int(3, 900)}ms (trace_id=${r.str(HEX, 32)})`,
+    allow: ["high_entropy"],
+  }),
+  data_uri: (r) => ({
+    name: "base64 image",
+    text: `<img src="data:image/png;base64,${r.str(B64, 400)}==" alt="logo" />`,
+  }),
+  css_hash: (r) => ({
+    name: "css asset hashes",
+    text: `.hero{background:url(/assets/hero.${r.str(HEX, 8)}.webp)}\n<link rel="stylesheet" href="/_next/static/css/${r.str(HEX, 16)}.css">\n<script src="/assets/index-${r.str(ALNUM, 8)}.js"></script>`,
+  }),
+  minified_js: (r) => ({
+    name: "minified js",
+    text: `!function(e,t){"object"==typeof exports?module.exports=t():e.lib=t()}(this,function(){var e=${r.int(1, 99)},t=function(n){return n*e};return{a:t,b:"${r.str(LOWER, 6)}"}});var o=Object.defineProperty,i=(e,t)=>o(e,"name",{value:t,configurable:!0});`,
+  }),
+  sourcemap: (r) => ({
+    name: "source map",
+    text: `{"version":3,"file":"index.js","mappings":"AAAA,SAASA,${r.str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", 6)};AACA,OAAO,KAAK","names":["foo","bar"]}`,
+  }),
+  git_log: (r) => ({
+    name: "git log oneline",
+    text: `${r.str(HEX, 7)} fix: handle abort in retry loop\n${r.str(HEX, 7)} chore: bump vitest to 5.1.2\n${r.str(HEX, 7)} feat(cli): add --no-ner flag`,
+    allow: ["git_sha"],
+  }),
+  git_status: () => ({
+    name: "git status",
+    text: "On branch main\nYour branch is up to date with 'origin/main'.\n\nChanges not staged for commit:\n\tmodified:   src/http.ts\n\tmodified:   test/http.test.ts",
+  }),
+  versions: (r) => ({
+    name: "versions",
+    text: `node v${r.int(18, 26)}.${r.int(0, 20)}.${r.int(0, 9)}\nnpm ${r.int(8, 11)}.${r.int(0, 9)}.${r.int(0, 9)}\nChrome/120.0.6099.${r.int(100, 200)} Safari/537.36\nversion 1.2.3.4 released\npython==3.12.1`,
+  }),
+  semver_ranges: () => ({
+    name: "semver",
+    text: `"dependencies": {"react": "^19.3.0", "zod": "~4.6.7", "ink": ">=8.0.0 <9", "@types/node": "26.6.11"}`,
+  }),
+  timestamps: (r) => ({
+    name: "timestamps",
+    text: `2026-11-${String(r.int(10, 28))}T10:${r.int(10, 59)}:${r.int(10, 59)}.123Z INFO server started pid=${r.int(1000, 99999)} port=3000\nepoch=${1700000000 + r.int(0, 9e7)} elapsed_ms=${r.int(1, 99999)}`,
+  }),
+  stack_trace: (r) => ({
+    name: "stack trace",
+    text: `Error: ECONNRESET\n    at TLSSocket.onConnectEnd (node:_tls_wrap:${r.int(1000, 1800)}:19)\n    at retry (src/http.ts:${r.int(10, 300)}:${r.int(1, 80)})\n    at processTicksAndRejections (node:internal/process/task_queues:105:5)`,
+  }),
+  long_identifiers: (r) => ({
+    name: "long identifiers",
+    text: `export const DEFAULT_MAX_TOOL_RESULT_BYTES = 64 * 1024;\nfunction createPostgresConnectionPoolWithRetries() {}\nconst useInfiniteScrollPaginationQuery = ${r.int(1, 9)};\nclass AbstractSingletonProxyFactoryBean {}\nget_user_profile_by_external_identifier_v2()`,
+  }),
+  env_references: () => ({
+    name: "env references",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions syntax is the test input
+    text: "const key = process.env.OPENAI_API_KEY;\napiKey: import.meta.env.VITE_PUBLIC_KEY,\n  token: ${{ secrets.NPM_TOKEN }}\nexport API_KEY=$API_KEY\npassword: <your-password>",
+  }),
+  env_placeholders: () => ({
+    name: "env placeholders",
+    text: "API_KEY=your-api-key-here\nSECRET_KEY=changeme\nDATABASE_URL=postgres://user:password@localhost:5432/app\nJWT_SECRET=\nREDIS_URL=redis://localhost:6379",
+  }),
+  test_cards: () => ({
+    name: "stripe test cards",
+    text: "Use 4242 4242 4242 4242 with any future date, or 4000 0566 5566 5556 for debit.",
+  }),
+  example_emails: () => ({
+    name: "example emails",
+    text: "Invite alice@example.com and bob@example.org; noreply@anthropic.com co-authored.\n@decorator\n@types/node@26.6.11\nicon@2x.png",
+  }),
+  local_urls: (r) => ({
+    name: "local urls",
+    text: `http://localhost:${r.int(3000, 9000)}/api\nhttp://127.0.0.1:5432\nhttp://192.168.1.${r.int(2, 250)}:8080\nhttp://10.0.${r.int(0, 9)}.${r.int(1, 250)}/health\n[::1]:3000`,
+  }),
+  hex_colors: (r) => ({
+    name: "colors",
+    text: `--primary: #${r.str(HEX, 6)};\n--accent: #${r.str(HEX, 8)};\ncolor: rgb(${r.int(0, 255)}, ${r.int(0, 255)}, ${r.int(0, 255)});`,
+  }),
+  ml_floats: (r) => ({
+    name: "floats",
+    text: `weights = [${Array.from({ length: 6 }, () => (r.next() * 2 - 1).toFixed(6)).join(", ")}]\nloss: 0.${r.str(DIGITS, 6)}, lr: 3e-4`,
+  }),
+  sql: () => ({
+    name: "sql",
+    text: "CREATE TABLE users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text UNIQUE NOT NULL, created_at timestamptz DEFAULT now());",
+  }),
+  k8s_yaml: () => ({
+    name: "k8s yaml",
+    text: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\nspec:\n  replicas: 3\n  template:\n    spec:\n      containers:\n        - name: api\n          image: ghcr.io/org/api:1.4.2\n          ports:\n            - containerPort: 8080",
+  }),
+  line_numbers: (r) => ({
+    name: "line numbers",
+    text: `src/http.ts:${r.int(1, 999)}:${r.int(1, 99)} - error TS2345\n  ${r.int(100, 999)} | const x = 1;\nL${r.int(10, 400)}-L${r.int(401, 900)}`,
+  }),
+  numbers: (r) => ({
+    name: "numeric ids",
+    text: `order #${r.int(100000, 999999)} total 1234.56\nissue #${r.int(1000, 99999)}\nPID ${r.int(1000, 65000)}\nsize 1048576 bytes\nduration 1830000`,
+  }),
+  prose: () => ({
+    name: "prose",
+    text: "The retry logic was flaky because the timer fired after the abort signal. I refactored it to use an AbortController and added a regression test that runs 1000 iterations.",
+  }),
+  public_github_link: () => ({
+    name: "public link",
+    text: "See https://github.com/vitest-dev/vitest/issues/4321 and https://nodejs.org/api/test.html for details.",
+  }),
+  hashes_in_tests: (r) => ({
+    name: "sha256 expectation",
+    text: `expect(sha256("abc")).toBe("${r.str(HEX, 64)}");`,
+  }),
+  base64_json: (r) => ({
+    name: "base64 payload in test",
+    text: `const fixture = Buffer.from("${Buffer.from(JSON.stringify({ hello: "world", n: r.int(1, 99) })).toString("base64")}", "base64");`,
+  }),
+  cuid_ids: (r) => ({
+    name: "cuid/nanoid ids",
+    text: `id: "c${r.str(LOWER + DIGITS, 24)}"\nslug: "${r.str(LOWER, 5)}-${r.str(LOWER, 6)}-${r.str(LOWER, 4)}"`,
+    allow: ["high_entropy"],
+  }),
+  css_modules: (r) => ({
+    name: "css modules",
+    text: `<div class="Button_root__${r.str(ALNUM, 5)} Button_primary__${r.str(ALNUM, 5)}">`,
+  }),
+  tailwind: () => ({
+    name: "tailwind classes",
+    text: 'className="flex min-h-screen flex-col items-center justify-between p-24 md:grid-cols-[minmax(0,1fr)_320px]"',
+  }),
+  python_code: () => ({
+    name: "python",
+    text: "def retry(fn, attempts=3):\n    for attempt in range(attempts):\n        try:\n            return fn()\n        except TimeoutError as e:  # noqa: PERF203\n            time.sleep(2 ** attempt)\n    raise RuntimeError('exhausted')",
+  }),
+  private_ips: (r) => ({
+    name: "private ips",
+    text: `inet 192.168.${r.int(0, 255)}.${r.int(1, 254)} netmask 0xffffff00 broadcast 192.168.1.255\ninet 10.${r.int(0, 255)}.${r.int(0, 255)}.${r.int(1, 254)}\ninet6 fe80::1c2a:3bff:fe4d:5e6f%en0 prefixlen 64`,
+  }),
+  dates: () => ({
+    name: "dates",
+    text: "Released 2026-11-20. Due 11/28/2026. Meeting on 2026/12/01 at 10:30.",
+  }),
+  cpp_scopes: () => ({
+    name: "c++ scopes",
+    text: "std::vector<int> v; boost::asio::io_context ctx; Foo::Bar::baz(); a::b::c",
+  }),
+  times: () => ({ name: "times", text: "00:00:12:34 elapsed; 12:30:45 local; 1:2:3:4:5:6" }),
+  storage_local: () => ({
+    name: "js .local",
+    text: "chrome.storage.local.get(['key']); this.local = true; settings.local.enabled",
+  }),
+};
+
+/** Builds `n` items per generator. */
+export function buildFpCorpus(seed = 99, n = 6): FpItem[] {
+  const r = new Rng(seed);
+  const out: FpItem[] = [];
+  for (const gen of Object.values(GENERATORS)) for (let i = 0; i < n; i++) out.push(gen(r));
+  return out;
+}

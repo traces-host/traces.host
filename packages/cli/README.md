@@ -1,0 +1,93 @@
+# traces
+
+`traces` finds your local coding-agent sessions (Claude Code, Codex CLI, Pi, OpenCode and
+Gemini CLI), converts them to the standard `traces.host/v1` format, **redacts them on your
+machine** and uploads them to [traces.host](https://traces.host) as private drafts.
+
+```sh
+npx @traces-host/cli          # open the picker
+npx @traces-host/cli login    # log in through the browser
+```
+
+Or install it globally: `npm install -g @traces-host/cli`, then run `traces`.
+Requires Node.js 22 or newer.
+
+## Commands
+
+| Command                                                                                                  | What it does                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `traces`                                                                                                 | Interactive picker → redaction review → upload.                                                                                   |
+| `traces upload <session…> [--publish] [--yes] [--title <t>] [--agent <a>] [--no-ner] [--json] [--force]` | Non-interactive upload. Without sessions it opens the picker.                                                                     |
+| `traces login [--no-browser]`                                                                            | Log in with a one-time code approved in the browser (works over SSH).                                                             |
+| `traces logout`                                                                                          | Revoke and delete the stored login.                                                                                               |
+| `traces whoami`                                                                                          | Show the logged-in account.                                                                                                       |
+| `traces list [--agent <a>] [--json] [--limit <n>]`                                                       | List local sessions, newest first.                                                                                                |
+| `traces preview <session> [--out <file>] [--no-ner]`                                                     | Print the exact redacted JSON that would be uploaded. No network, no login. Exit code 2 if the trace would be blocked.            |
+| `traces config [get\|set\|add\|remove\|edit\|path]`                                                      | Redaction settings in `~/.config/traces/redact.toml`.                                                                             |
+| `traces doctor`                                                                                          | Detected agents and session counts, paths, NER model status, CLI/redactor versions vs. the server, Claude Code retention warning. |
+| `traces pull <collection-url-or-id> [--format canonical\|openai-chat] [--out <file>]`                    | Download a collection as a zip dataset.                                                                                           |
+
+A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
+to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default
+`https://traces.host`) and `--debug`.
+
+### Picker keys
+
+`↑↓`/`j k` move · `PgUp/PgDn` page · `space` select · `a` select all visible · `/` fuzzy filter ·
+`tab` cycle agent · `p` preview redacted content · `enter` continue · `q`/`esc` quit.
+In the review screen: `v` page through the redacted content (placeholders highlighted),
+`x` exclude a trace, `enter` continue.
+
+### CI
+
+Create an API key at <https://traces.host/settings/tokens> and set `TRACES_TOKEN`. It takes
+precedence over any stored login:
+
+```sh
+TRACES_TOKEN=… npx @traces-host/cli upload 0199ab12 --yes
+```
+
+## Privacy model
+
+- **Raw sessions never leave your machine.** Only the redacted canonical JSON is uploaded
+  (gzipped, straight to storage through a presigned URL).
+- Redaction runs locally: identity hints (OS user, home directory, hostname, full name, git
+  identities and remotes, your GitHub username), sensitive-file suppression (`.env`, keys,
+  credentials…), ~500 secret rules ported from betterleaks, entropy detection, PII rules,
+  path and infrastructure rewriting (the project root becomes `/workspace/project`), metadata
+  scrubbing and an optional local NER model for person/organization/location names
+  (bert-base-NER, ~110 MB, downloaded once after asking; `--no-ner` or `ner = false` to skip).
+- A verification pass re-scans the output. If anything high-confidence survives, the trace is
+  **blocked** and never uploaded.
+- The server runs the redactor again (with a larger NER model) before a draft is shown, and
+  you review every redaction on the website before publishing.
+- Identity hints are used only locally and are never uploaded. Your login is stored in the OS
+  keychain (or `~/.config/traces/credentials.json` with mode 0600 when no keychain is
+  available).
+
+### `redact.toml`
+
+```toml
+deny = ["Acme Corp", "project-falcon"]   # always redact these
+allow = ["my-public-oss-name"]           # never redact these
+ner = true                               # local name detection
+keep_project_name = false                # true keeps the project folder name
+```
+
+Files: config `~/.config/traces`, state `~/.local/state/traces` (which sessions were
+uploaded), cache `~/.cache/traces` (session summaries, NER model). `XDG_*_HOME` is respected.
+
+## Use at your own risk
+
+Automated redaction can miss things. **You are responsible for what you upload and
+publish.** Uploads start as private drafts; review them on the website before publishing.
+Published traces are released under **CC0-1.0** (public domain) and may be copied, used and
+redistributed by anyone, including for AI training. Copies that others have already
+downloaded cannot be recalled.
+
+Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default). Raise it in
+`~/.claude/settings.json` if you want to keep older sessions available.
+
+## License
+
+MIT. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

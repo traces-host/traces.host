@@ -1,0 +1,361 @@
+{
+  "schema": "traces.host/v1",
+  "id": null,
+  "title": "Signup validation",
+  "source": {
+    "agent": "opencode",
+    "agent_version": "1.19.6",
+    "parser_version": "parsers@0.1.0"
+  },
+  "models": ["claude-sonnet-4-5", "claude-haiku-4-5"],
+  "usage": {
+    "input_tokens": 570,
+    "output_tokens": 195,
+    "cache_read_tokens": 1400,
+    "cache_write_tokens": 20,
+    "reasoning_tokens": 10,
+    "cost_usd": 0.037
+  },
+  "stats": {
+    "messages": 16,
+    "turns": 2,
+    "tool_calls": 5,
+    "duration_ms": 40000,
+    "languages": ["typescript"],
+    "tool_kinds": {
+      "read": 1,
+      "subagent": 1,
+      "edit": 1,
+      "shell": 1,
+      "search": 1
+    }
+  },
+  "started_at": "2026-11-20",
+  "tools": [
+    {
+      "name": "read",
+      "kind": "read"
+    },
+    {
+      "name": "task",
+      "kind": "subagent"
+    },
+    {
+      "name": "edit",
+      "kind": "edit"
+    },
+    {
+      "name": "bash",
+      "kind": "shell"
+    },
+    {
+      "name": "glob",
+      "kind": "search"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Add input validation to the signup form"
+        },
+        {
+          "type": "image",
+          "omitted": true,
+          "mime": "image/png"
+        }
+      ],
+      "t": 1000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 50,
+        "output_tokens": 40,
+        "cache_read_tokens": 500,
+        "cache_write_tokens": 20,
+        "reasoning_tokens": 10,
+        "cost_usd": 0.01
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "form": "raw",
+          "text": "Need to find the form component first."
+        },
+        {
+          "type": "tool_call",
+          "id": "call_r1",
+          "name": "read",
+          "kind": "read",
+          "arguments": {
+            "filePath": "/workspace/oc/src/Signup.tsx"
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "call_t1",
+          "name": "task",
+          "kind": "subagent",
+          "arguments": {
+            "description": "Find form",
+            "prompt": "Find the signup form",
+            "subagent_type": "explore"
+          }
+        }
+      ],
+      "t": 2000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_r1",
+      "name": "read",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "export function Signup() {}"
+        }
+      ],
+      "t": 4000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_t1",
+      "name": "task",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "Found src/Signup.tsx"
+        }
+      ],
+      "t": 9000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 30,
+        "output_tokens": 20,
+        "cache_read_tokens": 300,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.007
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Editing the component now."
+        },
+        {
+          "type": "tool_call",
+          "id": "call_e1",
+          "name": "edit",
+          "kind": "edit",
+          "arguments": {
+            "filePath": "/workspace/oc/src/Signup.tsx",
+            "oldString": "a",
+            "newString": "b"
+          }
+        }
+      ],
+      "t": 10000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_e1",
+      "name": "edit",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "Edit applied"
+        }
+      ],
+      "t": 12000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 30,
+        "output_tokens": 20,
+        "cache_read_tokens": 300,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.007
+      },
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "call_b1",
+          "name": "bash",
+          "kind": "shell",
+          "arguments": {
+            "command": "npm test"
+          }
+        }
+      ],
+      "t": 12000
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_b1",
+      "name": "bash",
+      "is_error": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "exit code 1"
+        }
+      ],
+      "t": 14000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 30,
+        "output_tokens": 20,
+        "cache_read_tokens": 300,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.006
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Validation added; one test still fails."
+        }
+      ],
+      "t": 14000
+    },
+    {
+      "role": "event",
+      "event": "compaction",
+      "content": [
+        {
+          "type": "compaction",
+          "text": "Summary: added validation to Signup.tsx."
+        }
+      ],
+      "t": 30000
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Also handle an empty email"
+        }
+      ],
+      "t": 40000
+    },
+    {
+      "role": "assistant",
+      "model": "claude-sonnet-4-5",
+      "usage": {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.001
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Starting on the email check"
+        }
+      ],
+      "t": 41000
+    },
+    {
+      "role": "event",
+      "event": "interrupted",
+      "content": [
+        {
+          "type": "text",
+          "text": "The operation was aborted."
+        }
+      ],
+      "t": 41000
+    }
+  ],
+  "subagents": [
+    {
+      "id": "ses_child",
+      "parent_tool_call_id": "call_t1",
+      "agent_type": "explore",
+      "models": ["claude-haiku-4-5"],
+      "usage": {
+        "input_tokens": 20,
+        "output_tokens": 10,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.001
+      },
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Find the signup form"
+            }
+          ],
+          "t": 5000
+        },
+        {
+          "role": "assistant",
+          "model": "claude-haiku-4-5",
+          "usage": {
+            "input_tokens": 20,
+            "output_tokens": 10,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+            "cost_usd": 0.001
+          },
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "call_g1",
+              "name": "glob",
+              "kind": "search",
+              "arguments": {
+                "pattern": "**/Signup*"
+              }
+            },
+            {
+              "type": "text",
+              "text": "Found src/Signup.tsx"
+            }
+          ],
+          "t": 6000
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_g1",
+          "name": "glob",
+          "is_error": false,
+          "content": [
+            {
+              "type": "text",
+              "text": "src/Signup.tsx"
+            }
+          ],
+          "t": 6000
+        }
+      ],
+      "subagents": []
+    }
+  ],
+  "redaction": null,
+  "license": "CC0-1.0"
+}

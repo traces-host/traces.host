@@ -1,0 +1,192 @@
+import { AGENT_IDS, type AgentId } from "@traces-host/format";
+import { Command, InvalidArgumentError, Option } from "commander";
+import { CliError } from "./api/errors.js";
+import { runLogin, runLogout, runWhoami } from "./commands/auth.js";
+import {
+  runConfigEdit,
+  runConfigEditList,
+  runConfigGet,
+  runConfigPath,
+  runConfigSet,
+  runConfigShow,
+} from "./commands/config.js";
+import { runDoctor } from "./commands/doctor.js";
+import { runList } from "./commands/list.js";
+import { runPreview } from "./commands/preview.js";
+import { runPull } from "./commands/pull.js";
+import { runUpload } from "./commands/upload.js";
+import { type CliContext, createContext, DEFAULT_API_URL } from "./core/context.js";
+import { setDebug } from "./util/log.js";
+import { CLI_VERSION } from "./version.js";
+
+interface GlobalOpts {
+  api?: string;
+  debug?: boolean;
+}
+
+function parseLimit(v: string): number {
+  const n = Number.parseInt(v, 10);
+  if (!Number.isFinite(n) || n <= 0) throw new InvalidArgumentError("must be a positive integer");
+  return n;
+}
+
+const agentOption = () =>
+  new Option("--agent <agent>", "only sessions from this agent").choices(AGENT_IDS);
+
+/** Builds the commander program. `onExitCode` receives non-zero exit codes from actions. */
+export function buildProgram(
+  opts: { onExitCode?: (code: number) => void; makeContext?: (g: GlobalOpts) => CliContext } = {},
+) {
+  const setExit = opts.onExitCode ?? ((code: number) => (process.exitCode = code));
+  const ctxFor = (cmd: Command): CliContext => {
+    const g = cmd.optsWithGlobals<GlobalOpts>();
+    if (g.debug) setDebug(true);
+    return opts.makeContext ? opts.makeContext(g) : createContext({ api: g.api });
+  };
+
+  const program = new Command("traces")
+    .description("Upload coding-agent traces to traces.host with thorough local redaction.")
+    .version(CLI_VERSION, "-v, --version")
+    .option("--api <url>", `traces.host server (env TRACES_API_URL, default ${DEFAULT_API_URL})`)
+    .option("--debug", "print debug information to stderr")
+    .showHelpAfterError("(run `traces --help` for usage)")
+    .addOption(agentOption().hideHelp())
+    .option("--no-ner", "skip local NER (names are still redacted by hints and the server)")
+    .allowExcessArguments(true)
+    .action(async (o: { agent?: AgentId; ner: boolean }, cmd: Command) => {
+      if (cmd.args.length > 0) {
+        throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
+      }
+      const { runTui } = await import("./tui/run.js");
+      await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner });
+    });
+
+  program
+    .command("upload")
+    .description("Upload sessions (opens the picker when no session is given)")
+    .argument("[sessions...]", "session ids, unique id prefixes or session file paths")
+    .option("--publish", "publish immediately (CC0-1.0) instead of creating private drafts")
+    .option("-y, --yes", "accept the disclaimer and confirmations (non-interactive)")
+    .option("--title <title>", "title for the trace (single session only)")
+    .addOption(agentOption())
+    .option("--no-ner", "skip local NER")
+    .option("--json", "print results as JSON")
+    .option("--force", "upload even if the session hasn't changed since the last upload")
+    .action(async (sessions: string[], o, cmd: Command) => {
+      const ctx = ctxFor(cmd);
+      if (sessions.length === 0) {
+        if (o.json || o.yes)
+          throw new CliError(
+            "Pass at least one session to upload non-interactively (see `traces list`).",
+          );
+        const { runTui } = await import("./tui/run.js");
+        await runTui(ctx, { agent: o.agent ?? null, publish: o.publish, ner: o.ner });
+        return;
+      }
+      const code = await runUpload(ctx, sessions, o);
+      if (code) setExit(code);
+    });
+
+  program
+    .command("login")
+    .description("Log in through the browser (OAuth device code)")
+    .option("--no-browser", "print the URL instead of opening a browser")
+    .action(async (o: { browser: boolean }, cmd: Command) => runLogin(ctxFor(cmd), o));
+
+  program
+    .command("logout")
+    .description("Revoke and delete the stored login")
+    .action(async (_o, cmd: Command) => runLogout(ctxFor(cmd)));
+
+  program
+    .command("whoami")
+    .description("Show the logged-in account")
+    .option("--json", "print as JSON")
+    .action(async (o: { json?: boolean }, cmd: Command) => runWhoami(ctxFor(cmd), o));
+
+  program
+    .command("list")
+    .description("List local sessions")
+    .addOption(agentOption())
+    .option("--json", "print as JSON")
+    .option("--limit <n>", "maximum sessions to show (default 50)", parseLimit)
+    .action(async (o, cmd: Command) => runList(ctxFor(cmd), o));
+
+  program
+    .command("preview")
+    .description("Print the exact redacted JSON that would be uploaded (offline, no login needed)")
+    .argument("<session>", "session id, unique id prefix or session file path")
+    .option("-o, --out <file>", "write the JSON to a file instead of stdout")
+    .addOption(agentOption())
+    .option("--no-ner", "skip local NER")
+    .action(async (session: string, o, cmd: Command) => {
+      const code = await runPreview(ctxFor(cmd), session, o);
+      if (code) setExit(code);
+    });
+
+  const config = program
+    .command("config")
+    .description("Show or edit redaction settings (~/.config/traces/redact.toml)")
+    .action(async (_o, cmd: Command) => runConfigShow(ctxFor(cmd)));
+  config
+    .command("get")
+    .description("Print a setting (deny, allow, ner, keep_project_name) or all settings")
+    .argument("[key]")
+    .action(async (key: string | undefined, _o, cmd: Command) => runConfigGet(ctxFor(cmd), key));
+  config
+    .command("set")
+    .description('Set a value, e.g. `set ner false` or `set deny "Acme Corp" falcon`')
+    .argument("<key>")
+    .argument("[values...]")
+    .action(async (key: string, values: string[], _o, cmd: Command) =>
+      runConfigSet(ctxFor(cmd), key, values),
+    );
+  config
+    .command("add")
+    .description("Add terms to deny or allow")
+    .argument("<key>")
+    .argument("<values...>")
+    .action(async (key: string, values: string[], _o, cmd: Command) =>
+      runConfigEditList(ctxFor(cmd), "add", key, values),
+    );
+  config
+    .command("remove")
+    .description("Remove terms from deny or allow")
+    .argument("<key>")
+    .argument("<values...>")
+    .action(async (key: string, values: string[], _o, cmd: Command) =>
+      runConfigEditList(ctxFor(cmd), "remove", key, values),
+    );
+  config
+    .command("edit")
+    .description("Open redact.toml in $EDITOR")
+    .action(async (_o, cmd: Command) => runConfigEdit(ctxFor(cmd)));
+  config
+    .command("path")
+    .description("Print the config file path")
+    .action((_o, cmd: Command) => runConfigPath(ctxFor(cmd)));
+
+  program
+    .command("doctor")
+    .description("Check agents, paths, NER model and server compatibility")
+    .action(async (_o, cmd: Command) => {
+      const code = await runDoctor(ctxFor(cmd));
+      if (code) setExit(code);
+    });
+
+  program
+    .command("pull")
+    .description("Download a collection export (zip dataset)")
+    .argument("<collection>", "collection URL (https://traces.host/c/<id>) or id")
+    .addOption(
+      new Option("--format <format>", "export format")
+        .choices(["canonical", "openai-chat"])
+        .default("canonical"),
+    )
+    .option("-o, --out <file>", "output zip path")
+    .action(async (target: string, o, cmd: Command) => {
+      await runPull(ctxFor(cmd), target, o);
+    });
+
+  return program;
+}
