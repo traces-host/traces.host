@@ -18,7 +18,7 @@ import {
   volume,
 } from "railway/iac";
 
-const REPO = "owenqwenstarsky/traces.host";
+const REPO = "traces-host/traces.host";
 
 /** Packages both app services build from; a change here redeploys both. */
 const SHARED_WATCH = [
@@ -36,7 +36,9 @@ export default defineRailway(() => {
   const db = postgres("Postgres");
   const storage = bucket("Bucket", { region: "iad" });
   // Privacy-filter model cache (~900 MB), so it is downloaded once rather than on every deploy.
-  const models = volume("worker-models");
+  // Size and region are pinned to what Railway provisioned (US East, where the services run):
+  // leaving them unset makes every plan propose resetting them, which Railway marks destructive.
+  const models = volume("worker-models", { sizeMB: 5000, region: "us-east4-eqdc4a" });
 
   // Variables both services read (packages/core-server/src/config.ts).
   const common = {
