@@ -34,7 +34,12 @@ const AdminForm = z.discriminatedUnion("op", [
   }),
   z.object({
     op: z.literal("resolve"),
-    reportId: z.string().min(1),
+    /** One report id, or several separated by commas (every pending report on a trace). */
+    reportIds: z
+      .string()
+      .min(1)
+      .transform((s) => [...new Set(s.split(",").map((x) => x.trim()))].filter(Boolean))
+      .pipe(z.array(z.string().min(1)).min(1).max(100)),
     resolution: z.enum(["actioned", "dismissed"]),
     note: z.string().max(500).optional(),
   }),
@@ -94,10 +99,14 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
         await m.quarantine(input.traceId, viewer, input.note);
         message = "Trace quarantined.";
         break;
-      case "resolve":
-        await m.resolveReport(input.reportId, viewer, input.resolution, input.note);
-        message = `Report ${input.resolution}.`;
+      case "resolve": {
+        for (const id of input.reportIds)
+          await m.resolveReport(id, viewer, input.resolution, input.note);
+        const n = input.reportIds.length;
+        const what = n === 1 ? "Report" : `${n} reports`;
+        message = `${what} ${input.resolution === "dismissed" ? "dismissed" : "marked actioned"}.`;
         break;
+      }
       case "ban": {
         const u = await userByName(input.username);
         await m.ban(u.id, viewer, input.note);
@@ -127,7 +136,8 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
         break;
       }
     }
-    revalidatePath("/admin");
+    // Every admin tab (and the counts in the layout) can change after any action.
+    revalidatePath("/admin", "layout");
     return { message };
   });
 }
