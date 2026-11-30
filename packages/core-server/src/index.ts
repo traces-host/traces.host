@@ -114,7 +114,22 @@ export {
 } from "./services/exports.js";
 // services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
-export type { ModerationService, RemovalReason, ReportResult } from "./services/moderation.js";
+export {
+  type AdminOverview,
+  type AdminUserFilter,
+  type AdminUserListItem,
+  type AdminUserPage,
+  type AdminUserRef,
+  AUDIT_CATEGORIES,
+  type AuditCategory,
+  type AuditEntry,
+  type AuditPage,
+  type ModerationService,
+  type QuarantinedTrace,
+  type RemovalReason,
+  type ReportDetail,
+  type ReportResult,
+} from "./services/moderation.js";
 export type { PricingService, RecomputeResult } from "./services/pricing.js";
 export {
   decideStatus,

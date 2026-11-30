@@ -1,7 +1,8 @@
 import type { ReportRequest } from "@traces-host/api-contract";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNotNull, like, lt, or, type SQL, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
+import { escapeLike } from "../db/helpers.js";
 import {
   type AuditRow,
   auditLog,
@@ -11,6 +12,7 @@ import {
   reports,
   type TraceRow,
   traces,
+  type UserRow,
   users,
 } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../errors.js";
@@ -32,6 +34,86 @@ import { canViewTrace } from "./traces.js";
 const LEAK_REASONS = new Set(["pii_leak", "secret_leak"]);
 
 export type RemovalReason = "spam" | "malicious" | "pii" | "copyright" | "other";
+
+/** The slice of a user the admin views need (never exposed outside admin-only methods). */
+export interface AdminUserRef {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  reputation: number;
+  role: UserRow["role"];
+  bannedAt: Date | null;
+}
+
+/** A report with its trace, the trace's author, the reporter and the resolver. */
+export interface ReportDetail {
+  report: ReportRow;
+  trace: TraceRow | null;
+  author: AdminUserRef | null;
+  reporter: AdminUserRef | null;
+  resolver: AdminUserRef | null;
+}
+
+export interface QuarantinedTrace {
+  trace: TraceRow;
+  author: AdminUserRef | null;
+  /** Reports still waiting on this trace (open or auto_quarantined). */
+  pendingReports: number;
+}
+
+export interface AdminOverview {
+  /** Unresolved reports (open + auto_quarantined). */
+  pendingReports: number;
+  quarantinedTraces: number;
+  bannedUsers: number;
+}
+
+export type AdminUserFilter = "all" | "banned" | "admins";
+
+export interface AdminUserListItem {
+  user: UserRow;
+  publishedTraces: number;
+}
+
+export interface AdminUserPage {
+  items: AdminUserListItem[];
+  /** Offset of the next page, or null when this is the last one. */
+  nextOffset: number | null;
+}
+
+/** Audit log categories (the action prefix before the dot). */
+export const AUDIT_CATEGORIES = ["trace", "report", "user", "votes", "pricing"] as const;
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
+
+export interface AuditEntry {
+  entry: AuditRow;
+  actor: AdminUserRef | null;
+  /** Set when the target is a trace that still exists. */
+  targetTrace: Pick<TraceRow, "id" | "title" | "status"> | null;
+  /** Set when the target is a user that still exists. */
+  targetUser: AdminUserRef | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  /** Pass as `before` for the next (older) page; null when there is none. */
+  nextBefore: number | null;
+}
+
+const PENDING_REPORT: ReportStatusValue[] = ["open", "auto_quarantined"];
+
+function toAdminUserRef(u: UserRow): AdminUserRef {
+  return {
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    avatarUrl: u.avatarUrl,
+    reputation: u.reputation,
+    role: u.role,
+    bannedAt: u.bannedAt,
+  };
+}
 
 export interface ReportResult {
   report: ReportRow;
@@ -390,7 +472,7 @@ export function createModerationService(
       .select()
       .from(reports)
       .where(inArray(reports.status, opts.status ?? ["open", "auto_quarantined"]))
-      .orderBy(desc(reports.createdAt))
+      .orderBy(desc(reports.createdAt), desc(reports.id))
       .limit(Math.min(opts.limit ?? 100, 500));
   }
 
@@ -417,6 +499,190 @@ export function createModerationService(
     return rows.orderBy(desc(auditLog.createdAt)).limit(Math.min(limit, 500));
   }
 
+  // ------------------------------------------------------------- admin reads
+
+  async function usersById(ids: Iterable<string | null>): Promise<Map<string, AdminUserRef>> {
+    const unique = [...new Set([...ids].filter((x): x is string => Boolean(x)))];
+    if (!unique.length) return new Map();
+    const rows = await db.select().from(users).where(inArray(users.id, unique));
+    return new Map(rows.map((u) => [u.id, toAdminUserRef(u)]));
+  }
+
+  async function tracesById(ids: Iterable<string | null>): Promise<Map<string, TraceRow>> {
+    const unique = [...new Set([...ids].filter((x): x is string => Boolean(x)))];
+    if (!unique.length) return new Map();
+    const rows = await db.select().from(traces).where(inArray(traces.id, unique));
+    return new Map(rows.map((t) => [t.id, t]));
+  }
+
+  /** Counters for the admin navigation. */
+  async function overview(viewer: Viewer): Promise<AdminOverview> {
+    requireAdmin(viewer);
+    const [[r], [q], [b]] = await Promise.all([
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(reports)
+        .where(inArray(reports.status, PENDING_REPORT)),
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(traces)
+        .where(eq(traces.status, "quarantined")),
+      db.select({ n: sql<number>`count(*)::int` }).from(users).where(isNotNull(users.bannedAt)),
+    ]);
+    return {
+      pendingReports: Number(r?.n ?? 0),
+      quarantinedTraces: Number(q?.n ?? 0),
+      bannedUsers: Number(b?.n ?? 0),
+    };
+  }
+
+  /** Reports (newest first) with their trace, author, reporter and resolver in three queries. */
+  async function listReportDetails(
+    viewer: Viewer,
+    opts: { status?: ReportStatusValue[]; limit?: number } = {},
+  ): Promise<ReportDetail[]> {
+    const rows = await listReports(viewer, opts);
+    const traceMap = await tracesById(rows.map((r) => r.traceId));
+    const userMap = await usersById([
+      ...rows.flatMap((r) => [r.reporterId, r.resolvedBy]),
+      ...[...traceMap.values()].map((t) => t.userId),
+    ]);
+    return rows.map((report) => {
+      const trace = report.traceId ? (traceMap.get(report.traceId) ?? null) : null;
+      return {
+        report,
+        trace,
+        author: trace ? (userMap.get(trace.userId) ?? null) : null,
+        reporter: report.reporterId ? (userMap.get(report.reporterId) ?? null) : null,
+        resolver: report.resolvedBy ? (userMap.get(report.resolvedBy) ?? null) : null,
+      };
+    });
+  }
+
+  /** Quarantined traces (most recent first) with their author and pending report count. */
+  async function listQuarantinedDetails(viewer: Viewer, limit = 100): Promise<QuarantinedTrace[]> {
+    const rows = await listQuarantined(viewer, limit);
+    if (!rows.length) return [];
+    const userMap = await usersById(rows.map((t) => t.userId));
+    const counts = await db
+      .select({ traceId: reports.traceId, n: sql<number>`count(*)::int` })
+      .from(reports)
+      .where(
+        and(
+          inArray(
+            reports.traceId,
+            rows.map((t) => t.id),
+          ),
+          inArray(reports.status, PENDING_REPORT),
+        ),
+      )
+      .groupBy(reports.traceId);
+    const countMap = new Map(counts.map((c) => [c.traceId, Number(c.n)]));
+    return rows.map((trace) => ({
+      trace,
+      author: userMap.get(trace.userId) ?? null,
+      pendingReports: countMap.get(trace.id) ?? 0,
+    }));
+  }
+
+  /**
+   * Admin user directory. `query` matches username, display name or GitHub login (substring,
+   * case-insensitive). Banned users sort by ban time, everyone else by join date.
+   */
+  async function listUsers(
+    viewer: Viewer,
+    opts: { query?: string; filter?: AdminUserFilter; limit?: number; offset?: number } = {},
+  ): Promise<AdminUserPage> {
+    requireAdmin(viewer);
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const offset = Math.max(opts.offset ?? 0, 0);
+    const filter = opts.filter ?? "all";
+    const conds: SQL[] = [];
+    const q = opts.query?.trim().replace(/^@/, "");
+    if (q) {
+      const pattern = `%${escapeLike(q)}%`;
+      conds.push(
+        or(
+          ilike(users.username, pattern),
+          ilike(users.displayName, pattern),
+          ilike(users.githubUsername, pattern),
+        )!,
+      );
+    }
+    if (filter === "banned") conds.push(isNotNull(users.bannedAt));
+    if (filter === "admins") conds.push(eq(users.role, "admin"));
+    const rows = await db
+      .select()
+      .from(users)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(
+        ...(filter === "banned" ? [desc(users.bannedAt)] : []),
+        desc(users.createdAt),
+        desc(users.id),
+      )
+      .limit(limit + 1)
+      .offset(offset);
+    const page = rows.slice(0, limit);
+    const counts = page.length
+      ? await db
+          .select({ userId: traces.userId, n: sql<number>`count(*)::int` })
+          .from(traces)
+          .where(
+            and(
+              inArray(
+                traces.userId,
+                page.map((u) => u.id),
+              ),
+              eq(traces.status, "published"),
+            ),
+          )
+          .groupBy(traces.userId)
+      : [];
+    const countMap = new Map(counts.map((c) => [c.userId, Number(c.n)]));
+    return {
+      items: page.map((user) => ({ user, publishedTraces: countMap.get(user.id) ?? 0 })),
+      nextOffset: rows.length > limit ? offset + limit : null,
+    };
+  }
+
+  /** The audit log, newest first, keyset-paginated by id, optionally narrowed to one category. */
+  async function auditLogPage(
+    viewer: Viewer,
+    opts: { category?: AuditCategory; before?: number; limit?: number } = {},
+  ): Promise<AuditPage> {
+    requireAdmin(viewer);
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const conds: SQL[] = [];
+    if (opts.category) conds.push(like(auditLog.action, `${opts.category}.%`));
+    if (opts.before !== undefined) conds.push(lt(auditLog.id, opts.before));
+    const rows = await db
+      .select()
+      .from(auditLog)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(desc(auditLog.id))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    const [people, traceMap] = await Promise.all([
+      usersById([
+        ...page.map((r) => r.actorId),
+        ...page.filter((r) => r.targetType === "user").map((r) => r.targetId),
+      ]),
+      tracesById(page.filter((r) => r.targetType === "trace").map((r) => r.targetId)),
+    ]);
+    return {
+      items: page.map((entry) => {
+        const t = entry.targetType === "trace" ? traceMap.get(entry.targetId) : undefined;
+        return {
+          entry,
+          actor: entry.actorId ? (people.get(entry.actorId) ?? null) : null,
+          targetTrace: t ? { id: t.id, title: t.title, status: t.status } : null,
+          targetUser: entry.targetType === "user" ? (people.get(entry.targetId) ?? null) : null,
+        };
+      }),
+      nextBefore: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+    };
+  }
+
   return {
     createReport,
     quarantine,
@@ -429,5 +695,10 @@ export function createModerationService(
     listReports,
     listQuarantined,
     auditTrail,
+    overview,
+    listReportDetails,
+    listQuarantinedDetails,
+    listUsers,
+    auditLogPage,
   };
 }

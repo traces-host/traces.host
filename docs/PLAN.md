@@ -269,7 +269,7 @@ The CLI sends `X-Traces-Client: cli/<ver> redact/<ver>`, and the server can reje
 | `/settings/{tokens,account}` | Connected CLI sessions (Clerk OAuth grants) + Clerk API keys for CI: create and revoke. Delete account (deletes all traces and collections). |
 | `/docs/*` | CLI guide, format spec (FORMAT.md), redaction details, API |
 | `/terms`, `/privacy`, `/disclaimer` | Legal: use at your own risk, CC0 grant, takedown/PII process |
-| `/admin` | Moderation queue (reports, quarantined traces, bans, vote voiding) |
+| `/admin/{reports,quarantine,users,audit,system}` | Moderation: report queue grouped by trace, quarantine review, user search with ban/unban and vote voiding, audit log, cost recompute |
 
 Security in the UI: trace content is **untrusted**. Markdown is rendered with `react-markdown` without raw HTML, there's a strict CSP, and nothing in trace content uses `dangerouslySetInnerHTML`.
 
