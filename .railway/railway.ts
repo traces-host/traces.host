@@ -73,7 +73,7 @@ export default defineRailway(() => {
       NEXT_PUBLIC_CLERK_SIGN_IN_URL: "/sign-in",
       NEXT_PUBLIC_CLERK_SIGN_UP_URL: "/sign-up",
       CLERK_DEVICE_GRANT: "false",
-      MIN_CLI_VERSION: "0.1.0",
+      MIN_CLI_VERSION: "0.2.1",
       MIN_REDACTOR_VERSION: "0.1.0",
       ADMIN_GITHUB_IDS: preserve(),
       TRUSTED_PROXY_HOPS: "1",
