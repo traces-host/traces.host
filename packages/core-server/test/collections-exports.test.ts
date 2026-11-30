@@ -67,7 +67,7 @@ describe("collections", () => {
       visibility: "private",
     });
     expect(c.collection.id).toMatch(/^c_/);
-    expect(c.collection.slug).toBe("best-retries");
+    expect(c.collection.name).toBe("best-retries");
     await t.services.collections.addItem(c.collection.id, as(jmarlow), pub.traceId, "great");
     await t.services.collections.addItem(c.collection.id, as(jmarlow), mine.traceId);
     await expect(

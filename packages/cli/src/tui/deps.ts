@@ -1,9 +1,15 @@
 import { Me, ROUTES } from "@traces-host/api-contract";
 import type { AgentId } from "@traces-host/format";
 import { detectAgents } from "@traces-host/parsers";
+import { CliError } from "../api/errors.js";
 import { openUrl } from "../commands/auth.js";
 import { claudeRetentionDays, retentionWarning } from "../commands/doctor.js";
 import { fetchMe, login } from "../core/auth.js";
+import {
+  type CollectionChoice,
+  listWritableCollections,
+  resolveWritableCollection,
+} from "../core/collections.js";
 import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { loadNer, nerModelInfo, prepareTrace, RedactionContext } from "../core/redaction.js";
@@ -18,6 +24,8 @@ export interface TuiOptions {
   ner: boolean;
   /** --ner-model; overrides `ner_model` from redact.toml. */
   nerModel?: NerModelChoice;
+  /** --collection (owner/name, URL or id); resolved before the picker opens. */
+  collection?: string;
 }
 
 /** Wires the TUI to the real filesystem, parsers, redactor and API. */
@@ -45,6 +53,13 @@ export async function createTuiDeps(
     } catch {}
   })();
 
+  let initialCollection: CollectionChoice | null = null;
+  if (opts.collection) {
+    if (!(await ctx.auth.getToken().catch(() => null)))
+      throw new CliError("--collection needs a login: run `traces login` first.");
+    initialCollection = await resolveWritableCollection(ctx.client, opts.collection);
+  }
+
   const display = new RedactionContext(config, githubUsername, null);
   const cache = new SummaryCache(ctx.paths.summaryCache, await display.displayRedactor());
   let rctx: RedactionContext | null = null;
@@ -68,6 +83,8 @@ export async function createTuiDeps(
     nerModel,
     initialAgent: opts.agent ?? null,
     initialPublish: opts.publish,
+    initialCollection,
+    listCollections: () => listWritableCollections(ctx.client),
     flush: () => cache.flush(),
     loadSessions: () => discover({}),
     summarize: (ref) => cache.summarize(ref),
@@ -131,7 +148,13 @@ export async function createTuiDeps(
         s.disclaimerAcceptedAt = new Date().toISOString();
       });
     },
-    upload: (p, publish, onProgress) =>
-      uploadPrepared(p, { client: ctx.client, state: ctx.state, publish, onProgress }),
+    upload: (p, publish, onProgress, collection) =>
+      uploadPrepared(p, {
+        client: ctx.client,
+        state: ctx.state,
+        publish,
+        collectionId: collection?.id ?? null,
+        onProgress,
+      }),
   };
 }

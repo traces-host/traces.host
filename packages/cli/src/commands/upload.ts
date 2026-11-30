@@ -1,6 +1,11 @@
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import { CliError, NotLoggedInError } from "../api/errors.js";
+import {
+  addToCollection,
+  type CollectionChoice,
+  resolveWritableCollection,
+} from "../core/collections.js";
 import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
@@ -28,6 +33,8 @@ export interface UploadOptions {
   nerModel?: NerModelChoice;
   json?: boolean;
   force?: boolean;
+  /** `owner/name`, a collection URL or id to upload into. */
+  collection?: string;
 }
 
 interface Outcome {
@@ -36,6 +43,8 @@ interface Outcome {
   traceId?: string;
   traceStatus?: string;
   url?: string;
+  /** `owner/name` the trace was uploaded into (when --collection was given). */
+  collection?: string;
   message?: string;
 }
 
@@ -117,7 +126,13 @@ export async function runUpload(
   if (opts.title && sessions.length > 1)
     throw new CliError("--title can only be used with a single session.");
   await ensureLoggedIn(ctx, Boolean(opts.json));
+  // Resolve the collection before any (slow) redaction work, so a typo fails fast.
+  const collection: CollectionChoice | null = opts.collection
+    ? await resolveWritableCollection(ctx.client, opts.collection)
+    : null;
   await ensureDisclaimer(ctx, opts.yes, opts.json);
+  if (collection && !opts.json)
+    process.stderr.write(err.dim(`Uploading into ${collection.ref} (${collection.title})\n`));
 
   const rctx = await setupRedaction(ctx, {
     ner: opts.ner,
@@ -203,6 +218,7 @@ export async function runUpload(
         client: ctx.client,
         state: ctx.state,
         publish: Boolean(opts.publish),
+        collectionId: collection?.id ?? null,
         onProgress: (pr) => block.set(rows[i]!, pr.fraction, pr.phase === "done" ? "" : pr.phase),
       });
       block.set(rows[i]!, 1, r.status);
@@ -212,6 +228,36 @@ export async function runUpload(
       return { p, r: null, error: e as Error };
     }
   });
+  // Unchanged sessions aren't re-uploaded; with --collection, add their existing traces instead.
+  if (collection) {
+    const unchanged = outcomes.filter((o) => o.status === "unchanged" && o.traceId);
+    if (unchanged.length) {
+      try {
+        const r = await addToCollection(
+          ctx,
+          collection.id,
+          unchanged.map((o) => o.traceId!),
+        );
+        const skipped = new Map(r.skipped.map((x) => [x.traceId, x.reason]));
+        for (const o of unchanged) {
+          const reason = skipped.get(o.traceId!);
+          o.message =
+            reason === undefined
+              ? `unchanged since the last upload · added to ${collection.ref}`
+              : reason === "already_added"
+                ? `unchanged since the last upload · already in ${collection.ref}`
+                : `unchanged since the last upload · not added to ${collection.ref} (${reason.replace("_", " ")})`;
+          if (reason === undefined || reason === "already_added") o.collection = collection.ref;
+        }
+      } catch (e) {
+        if (e instanceof Error && ["UpgradeRequiredError", "UnauthorizedError"].includes(e.name))
+          throw e;
+        for (const o of unchanged)
+          o.message = `unchanged since the last upload · could not add to ${collection.ref}: ${(e as Error).message}`;
+      }
+    }
+  }
+
   for (const { p, r, error } of results) {
     if (r) {
       outcomes.push({
@@ -220,7 +266,8 @@ export async function runUpload(
         traceId: r.traceId,
         traceStatus: r.status,
         url: r.url,
-        message: describeResult(r),
+        ...(collection && !r.collectionIgnored ? { collection: collection.ref } : {}),
+        message: describeResult(r, collection?.ref),
       });
     } else {
       // Version/auth problems apply to every upload: surface them as the command error.

@@ -15,7 +15,7 @@ export const POST = route<P>(async (req, { params }) => {
   const services = await getServices();
   await services.collections.addItem(id, viewer, body.traceId, body.note ?? null);
   const r = await services.collections.loadVisible(id, viewer);
-  return json(toCollectionSummary(r.collection, r.owner), { status: 201 });
+  return json(toCollectionSummary(r.collection, r.owner, r), { status: 201 });
 });
 
 /** Reorders items: listed trace ids first, in order; the rest keep their relative order. */

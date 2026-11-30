@@ -28,10 +28,13 @@ export function Uploading({
   items,
   width,
   onQuit,
+  collectionRef = null,
 }: {
   items: UploadItem[];
   width: number;
   onQuit(): void;
+  /** `owner/name` the uploads go into, if any. */
+  collectionRef?: string | null;
 }) {
   const { c } = useTheme();
   const finished = items.every((i) => i.result || i.error);
@@ -59,7 +62,7 @@ export function Uploading({
               {it.result ? (
                 <Text color={c(ok ? "green" : "red")} wrap="truncate-end">
                   {"   "}
-                  {ok ? "✓" : "✗"} {describeResult(it.result)}
+                  {ok ? "✓" : "✗"} {describeResult(it.result, collectionRef)}
                 </Text>
               ) : null}
               {it.error ? (

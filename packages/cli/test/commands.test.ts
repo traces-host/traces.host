@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runConfigEditList, runConfigGet, runConfigSet } from "../src/commands/config.js";
 import { claudeRetentionDays, retentionWarning } from "../src/commands/doctor.js";
 import { runPreview } from "../src/commands/preview.js";
-import { parseCollectionId, runPull } from "../src/commands/pull.js";
+import { parseCollectionTarget, runPull } from "../src/commands/pull.js";
 import { runUpload } from "../src/commands/upload.js";
+import { describeResult, type UploadResult } from "../src/core/upload.js";
 import { json, jsonBody, mockFetch, stageFixture, tempDir, testContext } from "./helpers.js";
 
 const SID = "11111111-1111-4111-8111-111111111111";
@@ -30,9 +31,32 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function server() {
+function collectionJson(over: Record<string, unknown> = {}) {
+  return {
+    id: "col_1",
+    name: "rust-evals",
+    title: "Rust evals",
+    description: null,
+    visibility: "public",
+    owner: { id: "u1", username: "jdoe", displayName: null, avatarUrl: null, reputation: 0 },
+    itemCount: 0,
+    publishedCount: null,
+    tags: [],
+    likeCount: 0,
+    downloadCount: 0,
+    role: "owner",
+    updatedAt: "2026-11-28",
+    ...over,
+  };
+}
+
+function server(
+  extra: Parameters<typeof mockFetch>[0] = {},
+  opts: { echoCollection?: boolean } = {},
+) {
   let n = 0;
   return mockFetch({
+    ...extra,
     [`GET ${API}/api/v1/me`]: () =>
       json(200, {
         id: "u1",
@@ -47,8 +71,11 @@ function server() {
     [`POST ${API}/api/v1/uploads/`]: () => json(200, { traceId: "t_1", status: "processing" }),
     [`POST ${API}/api/v1/uploads`]: (req) => {
       n++;
-      const b = jsonBody<{ sizeBytes: number }>(req);
+      const b = jsonBody<{ sizeBytes: number; collectionId?: string }>(req);
       return json(200, {
+        ...(opts.echoCollection !== false && b.collectionId
+          ? { collectionId: b.collectionId }
+          : {}),
         uploadId: `up_${n}`,
         traceId: "t_1",
         isUpdate: n > 1,
@@ -158,6 +185,123 @@ describe("traces upload (non-interactive)", () => {
   });
 });
 
+describe("traces upload --collection", () => {
+  const opts = {
+    yes: true,
+    json: true,
+    ner: false,
+    agent: "claude-code" as const,
+    collection: "jdoe/rust-evals",
+  };
+
+  it("resolves owner/name, uploads into it and bulk-adds unchanged sessions", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const srv = server({
+      [`GET ${API}/api/v1/collections/resolve`]: () => json(200, collectionJson()),
+      [`POST ${API}/api/v1/collections/col_1/items/bulk`]: [
+        () => json(200, { added: ["t_1"], skipped: [], collection: collectionJson() }),
+        () =>
+          json(200, {
+            added: [],
+            skipped: [{ traceId: "t_1", reason: "already_added" }],
+            collection: collectionJson(),
+          }),
+      ],
+    });
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+
+    expect(await runUpload(ctx, [SID], opts)).toBe(0);
+    expect(JSON.parse(stdout)[0]).toMatchObject({
+      status: "uploaded",
+      collection: "jdoe/rust-evals",
+      message: expect.stringContaining("added to jdoe/rust-evals"),
+    });
+    const resolve = srv.calls.find((c) => c.url.includes("/collections/resolve"))!;
+    expect(new URL(resolve.url).searchParams.get("owner")).toBe("jdoe");
+    expect(new URL(resolve.url).searchParams.get("name")).toBe("rust-evals");
+    const create = srv.calls.find((c) => c.method === "POST" && c.url.endsWith("/api/v1/uploads"))!;
+    expect(jsonBody(create)).toMatchObject({ collectionId: "col_1" });
+
+    // Unchanged: not re-uploaded, but added to the collection via the bulk endpoint.
+    stdout = "";
+    expect(await runUpload(ctx, [SID], opts)).toBe(0);
+    expect(JSON.parse(stdout)[0]).toMatchObject({
+      status: "unchanged",
+      collection: "jdoe/rust-evals",
+      message: "unchanged since the last upload · added to jdoe/rust-evals",
+    });
+    const bulk = srv.calls.filter((c) => c.url.endsWith("/items/bulk"));
+    expect(bulk.map((c) => jsonBody(c))).toEqual([{ traceIds: ["t_1"] }]);
+    expect(srv.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+
+    stdout = "";
+    await runUpload(ctx, [SID], opts);
+    expect(JSON.parse(stdout)[0].message).toBe(
+      "unchanged since the last upload · already in jdoe/rust-evals",
+    );
+  });
+
+  it("flags servers that ignore collectionId", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const srv = server(
+      { [`GET ${API}/api/v1/collections/resolve`]: () => json(200, collectionJson()) },
+      { echoCollection: false },
+    );
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+    expect(await runUpload(ctx, [SID], opts)).toBe(0);
+    const out = JSON.parse(stdout)[0];
+    expect(out.collection).toBeUndefined();
+    expect(out.message).toMatch(/doesn't support uploading into collections/);
+  });
+
+  it("fails fast on unknown or read-only collections", async () => {
+    const missing = await testContext({ fetch: server().fetch, env: { TRACES_TOKEN: "tok" } });
+    await expect(runUpload(missing, [SID], opts)).rejects.toThrow(/was not found/);
+
+    const readOnly = await testContext({
+      fetch: server({
+        [`GET ${API}/api/v1/collections/resolve`]: () => json(200, collectionJson({ role: null })),
+      }).fetch,
+      env: { TRACES_TOKEN: "tok" },
+    });
+    await expect(runUpload(readOnly, [SID], opts)).rejects.toThrow(
+      /only its owner and contributors/,
+    );
+
+    const bad = await testContext({ fetch: server().fetch, env: { TRACES_TOKEN: "tok" } });
+    await expect(runUpload(bad, [SID], { ...opts, collection: "not a ref" })).rejects.toThrow(
+      /Not a collection/,
+    );
+  });
+});
+
+describe("describeResult", () => {
+  const base: UploadResult = {
+    traceId: "t_1",
+    status: "draft",
+    url: "https://x/drafts/t_1",
+    isUpdate: false,
+    timedOut: false,
+    blocked: false,
+    lastError: null,
+    riskFlags: [],
+  };
+  it("appends where the trace went", () => {
+    expect(describeResult({ ...base })).toBe("draft ready for review: https://x/drafts/t_1");
+    expect(describeResult({ ...base, collectionId: "col_1" }, "a/b")).toBe(
+      "draft ready for review: https://x/drafts/t_1 · added to a/b",
+    );
+    expect(describeResult({ ...base, collectionId: "col_1", timedOut: true }, "a/b")).toBe(
+      "still processing; check https://x/drafts/t_1; it will be added to a/b",
+    );
+    expect(describeResult({ ...base, status: "failed", collectionId: "col_1" }, "a/b")).toBe(
+      "processing failed",
+    );
+  });
+});
+
 describe("traces preview", () => {
   it("writes the redacted JSON without any network access", async () => {
     const { root } = await stageFixture("claude-code", "claude");
@@ -252,10 +396,44 @@ describe("traces doctor helpers", () => {
 
 describe("traces pull", () => {
   it("parses collection URLs and ids", () => {
-    expect(parseCollectionId("https://traces.host/c/col_123")).toBe("col_123");
-    expect(parseCollectionId("https://traces.host/c/col_123/my-slug?x=1")).toBe("col_123");
-    expect(parseCollectionId("col_abc")).toBe("col_abc");
-    expect(() => parseCollectionId("https://traces.host/u/someone")).toThrow();
+    expect(parseCollectionTarget("https://traces.host/c/col_123")).toEqual({ id: "col_123" });
+    expect(parseCollectionTarget("https://traces.host/c/c_AbCdEfGh1234")).toEqual({
+      id: "c_AbCdEfGh1234",
+    });
+    expect(parseCollectionTarget("https://traces.host/c/ada/rust-evals/traces?x=1")).toEqual({
+      owner: "ada",
+      name: "rust-evals",
+    });
+    expect(parseCollectionTarget("ada/rust-evals")).toEqual({ owner: "ada", name: "rust-evals" });
+    expect(parseCollectionTarget("col_abc")).toEqual({ id: "col_abc" });
+    expect(() => parseCollectionTarget("https://traces.host/u/someone")).toThrow();
+  });
+
+  it("resolves owner/name before creating the export", async () => {
+    const srv = mockFetch({
+      [`GET ${API}/api/v1/collections/resolve`]: () => json(200, collectionJson()),
+      [`POST ${API}/api/v1/exports`]: () =>
+        json(200, {
+          id: "ex_1",
+          status: "ready",
+          format: "canonical",
+          collectionId: "col_1",
+          traceCount: 1,
+          excludedCount: 0,
+          excludedReasons: null,
+          sizeBytes: 2,
+          downloadUrl: "https://bucket.test/ex_1.zip",
+          error: null,
+          createdAt: "2026-11-28",
+          expiresAt: null,
+        }),
+      "GET https://bucket.test/ex_1.zip": () => new Response("PK", { status: 200 }),
+    });
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+    const out = join(await tempDir(), "c.zip");
+    expect(await runPull(ctx, "jdoe/rust-evals", { out, sleep: async () => {} })).toBe(out);
+    const exp = srv.calls.find((c) => c.url.endsWith("/api/v1/exports"))!;
+    expect(jsonBody(exp)).toMatchObject({ collectionId: "col_1" });
   });
 
   it("creates an export, polls until ready and downloads the zip without auth headers", async () => {

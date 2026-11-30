@@ -1,15 +1,14 @@
 "use client";
 
-import type { CollectionDetail, CollectionSummary } from "@traces-host/api-contract";
+import type { CollectionDetail } from "@traces-host/api-contract";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { Button, buttonClasses } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ArrowDownIcon, ArrowUpIcon, MoreIcon, PencilIcon, TrashIcon } from "@/components/ui/icons";
-import { FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Input, Label } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
 
@@ -23,135 +22,6 @@ export function moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T
   const [it] = next.splice(index, 1);
   next.splice(to, 0, it as T);
   return next;
-}
-
-/** Collection settings dialog (PATCH/DELETE /api/v1/collections/:id). */
-export function CollectionSettingsButton({ collection }: { collection: CollectionDetail }) {
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState(collection.title);
-  const [description, setDescription] = useState(collection.description ?? "");
-  const [visibility, setVisibility] = useState(collection.visibility);
-  const [busy, setBusy] = useState<"save" | "delete" | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const { toast } = useToast();
-  const router = useRouter();
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy("save");
-    try {
-      await api<CollectionSummary>(`/collections/${encodeURIComponent(collection.id)}`, {
-        method: "PATCH",
-        body: { title: title.trim(), description: description.trim() || null, visibility },
-      });
-      toast({ title: "Collection updated", tone: "success" });
-      setOpen(false);
-      router.refresh();
-    } catch (err) {
-      toast({ title: "Save failed", description: errorMessage(err), tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function remove() {
-    setBusy("delete");
-    try {
-      await api(`/collections/${encodeURIComponent(collection.id)}`, { method: "DELETE" });
-      toast({ title: "Collection deleted", tone: "success" });
-      router.push("/dashboard/collections");
-      router.refresh();
-    } catch (err) {
-      toast({ title: "Delete failed", description: errorMessage(err), tone: "error" });
-      setBusy(null);
-    }
-  }
-
-  return (
-    <>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        <PencilIcon />
-        Edit
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen} title="Edit collection">
-        <form onSubmit={save} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="col-title">Title</Label>
-            <Input
-              id="col-title"
-              required
-              maxLength={120}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="col-desc">Description</Label>
-            <Textarea
-              id="col-desc"
-              maxLength={2000}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="col-vis">Visibility</Label>
-            <Select
-              id="col-vis"
-              value={visibility}
-              onChange={(e) => setVisibility(e.target.value as typeof visibility)}
-            >
-              <option value="public">Public — listed on your profile</option>
-              <option value="private">Private — only you</option>
-            </Select>
-            <FieldHint>
-              Private collections can still contain only public traces (or your own drafts).
-            </FieldHint>
-          </div>
-          <div className="flex items-center gap-2 border-t border-border pt-4">
-            {confirmDelete ? (
-              <>
-                <span className="text-sm text-danger-text">Delete for good?</span>
-                <Button
-                  type="button"
-                  variant="danger"
-                  size="sm"
-                  onClick={remove}
-                  loading={busy === "delete"}
-                >
-                  Yes, delete
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  No
-                </Button>
-              </>
-            ) : (
-              <Button
-                type="button"
-                variant="danger-ghost"
-                size="sm"
-                onClick={() => setConfirmDelete(true)}
-              >
-                Delete collection
-              </Button>
-            )}
-            <span className="flex-1" />
-            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={busy === "save"}>
-              Save
-            </Button>
-          </div>
-        </form>
-      </Dialog>
-    </>
-  );
 }
 
 function NoteEditor({
@@ -213,8 +83,19 @@ function NoteEditor({
   );
 }
 
-/** Owner view of a collection: reorder (PUT /items), remove, notes, settings. */
-export function CollectionEditor({ collection }: { collection: CollectionDetail }) {
+/**
+ * Editable list for the owner (reorder, remove, notes) and contributors (remove and annotate only
+ * the traces they added).
+ */
+export function CollectionEditor({
+  collection,
+  viewerId,
+}: {
+  collection: CollectionDetail;
+  viewerId: string;
+}) {
+  const isOwner = collection.role === "owner";
+  const canTouch = (item: Item) => isOwner || item.addedBy === viewerId;
   const [items, setItems] = useState<Item[]>(collection.items);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -267,45 +148,51 @@ export function CollectionEditor({ collection }: { collection: CollectionDetail 
                     <span className="mr-1 w-6 text-right font-mono text-xs text-fg-subtle tabular-nums">
                       {i + 1}
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Move up"
-                      disabled={i === 0 || saving}
-                      onClick={() => persistOrder(moveItem(items, i, -1), items)}
-                    >
-                      <ArrowUpIcon />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Move down"
-                      disabled={i === items.length - 1 || saving}
-                      onClick={() => persistOrder(moveItem(items, i, 1), items)}
-                    >
-                      <ArrowDownIcon />
-                    </Button>
-                    <DropdownMenu
-                      label="Item actions"
-                      triggerClassName={buttonClasses({
-                        variant: "ghost",
-                        size: "icon-xs",
-                      })}
-                      trigger={<MoreIcon />}
-                      items={[
-                        {
-                          label: item.note ? "Edit note" : "Add note",
-                          icon: <PencilIcon />,
-                          onSelect: () => setEditing(item.trace.id),
-                        },
-                        {
-                          label: "Remove from collection",
-                          icon: <TrashIcon />,
-                          danger: true,
-                          onSelect: () => void removeItem(item.trace.id),
-                        },
-                      ]}
-                    />
+                    {isOwner ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Move up"
+                          disabled={i === 0 || saving}
+                          onClick={() => persistOrder(moveItem(items, i, -1), items)}
+                        >
+                          <ArrowUpIcon />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Move down"
+                          disabled={i === items.length - 1 || saving}
+                          onClick={() => persistOrder(moveItem(items, i, 1), items)}
+                        >
+                          <ArrowDownIcon />
+                        </Button>
+                      </>
+                    ) : null}
+                    {canTouch(item) ? (
+                      <DropdownMenu
+                        label="Item actions"
+                        triggerClassName={buttonClasses({
+                          variant: "ghost",
+                          size: "icon-xs",
+                        })}
+                        trigger={<MoreIcon />}
+                        items={[
+                          {
+                            label: item.note ? "Edit note" : "Add note",
+                            icon: <PencilIcon />,
+                            onSelect: () => setEditing(item.trace.id),
+                          },
+                          {
+                            label: "Remove from collection",
+                            icon: <TrashIcon />,
+                            danger: true,
+                            onSelect: () => void removeItem(item.trace.id),
+                          },
+                        ]}
+                      />
+                    ) : null}
                   </>
                 }
               />
@@ -327,7 +214,7 @@ export function CollectionEditor({ collection }: { collection: CollectionDetail 
         </TraceList>
       ) : (
         <EmptyState title="This collection is empty">
-          Use “Add to collection” on any trace in Explore.
+          Use “Add traces”, “Upload here”, or “Collect” on any trace in Explore.
         </EmptyState>
       )}
       <p className="h-5 text-xs text-fg-subtle" aria-live="polite">

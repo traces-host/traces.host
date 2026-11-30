@@ -12,13 +12,14 @@ export const GET = route<P>(async (_req, { params }) => {
   return json(toCollectionDetail(await services.collections.get(id, await getViewerOrNull())));
 });
 
+/** Owner-only update. A new `name` renames the collection; the old name keeps redirecting. */
 export const PATCH = route<P>(async (req, { params }) => {
   const { id } = await params;
   const { viewer } = await requireUser(req);
   const body = await parseBody(req, UpdateCollectionRequest);
   const services = await getServices();
   const r = await services.collections.update(id, viewer, body);
-  return json(toCollectionSummary(r.collection, r.owner));
+  return json(toCollectionSummary(r.collection, r.owner, r));
 });
 
 export const DELETE = route<P>(async (req, { params }) => {

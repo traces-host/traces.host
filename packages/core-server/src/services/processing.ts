@@ -2,11 +2,18 @@ import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates } from "@traces-host/pricing";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
-import { type TraceStatusValue, traceRevisions, traces, uploads } from "../db/schema.js";
+import {
+  collections,
+  type TraceStatusValue,
+  traceRevisions,
+  traces,
+  uploads,
+} from "../db/schema.js";
 import type { RankingService } from "../ranking/service.js";
 import { firstPrompt, reindexTrace } from "../search/indexing.js";
 import { BlobNotFoundError, blobKeys } from "../storage/blob-store.js";
 import { DecompressedTooLargeError, gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
+import { collectionRoleOf, insertCollectionItems } from "./collections.js";
 import { deleteBlobsQuietly, invalidateExportsForTraces } from "./shared.js";
 import { clientRiskFlags, extractTraceColumns, hasMinimumContent } from "./trace-content.js";
 
@@ -229,7 +236,24 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
         const invalidated = hadRevision
           ? await invalidateExportsForTraces(tx, [up.traceId], now)
           : [];
-        return { invalidated };
+        let collection: "added" | "skipped" | null = null;
+        if (up.collectionId && (status === "draft" || status === "published")) {
+          // Re-check membership: the uploader may have been removed since the upload started.
+          const [c] = await tx
+            .select({ id: collections.id, ownerId: collections.ownerId })
+            .from(collections)
+            .where(eq(collections.id, up.collectionId));
+          const role = c ? await collectionRoleOf(tx, c, up.userId) : null;
+          if (c && role) {
+            const r = await insertCollectionItems(tx, c.id, [up.traceId], {
+              addedBy: up.userId,
+              now,
+              maxItems: config.limits.collectionMaxItems,
+            });
+            collection = r.added.length ? "added" : "skipped";
+          } else collection = "skipped";
+        }
+        return { invalidated, collection };
       });
 
       if (!outcome) {
@@ -240,7 +264,16 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       writtenKey = null;
       await deleteBlobsQuietly(ctx, [up.blobKey, ...outcome.invalidated]);
       await purgeSupersededBlobs(up.traceId);
-      log?.info({ traceId: up.traceId, revision, status }, "trace processed");
+      log?.info(
+        {
+          traceId: up.traceId,
+          revision,
+          status,
+          collectionId: up.collectionId,
+          collection: outcome.collection,
+        },
+        "trace processed",
+      );
       return { result: "processed", status, traceId: up.traceId, revision };
     } catch (err) {
       if (writtenKey) await deleteBlobsQuietly(ctx, [writtenKey]);

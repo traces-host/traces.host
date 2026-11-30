@@ -6,18 +6,19 @@ import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
 
 export default async function DashboardCollectionsPage() {
-  const { viewer } = await requirePageUser("/dashboard/collections");
+  const { viewer, user } = await requirePageUser("/dashboard/collections");
   const services = await getServices();
-  const collections = (await services.collections.listByOwner(viewer.userId, viewer)).map((c) =>
-    toCollectionSummary(c.collection, c.owner),
+  const collections = (await services.collections.listWritable(viewer)).map((c) =>
+    toCollectionSummary(c.collection, c.owner, c),
   );
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
         <p className="text-sm text-fg-muted">
-          Curated sets of traces you can share or export as a dataset.
+          Collections you own or contribute to: curated sets of traces you can share or export as a
+          dataset.
         </p>
-        <NewCollectionButton />
+        <NewCollectionButton username={user.username} />
       </div>
       {collections.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">
@@ -29,7 +30,8 @@ export default async function DashboardCollectionsPage() {
         </ul>
       ) : (
         <EmptyState title="No collections yet">
-          Create one here, or use “Add to collection” on any trace.
+          Create one here or with the + menu, then upload into it with{" "}
+          <code className="font-mono text-[13px]">traces upload --collection</code>.
         </EmptyState>
       )}
     </div>

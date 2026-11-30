@@ -46,7 +46,7 @@ Clients may send `X-Traces-Client: cli/<version> redact/<version>`. Below `minCl
 
 ## Rate limits
 
-Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 200 votes/day, 20 reports/day, 10 exports/hour. Per IP the limits are roughly three times higher; CLI device logins are limited to 10 starts per hour per IP. Exceeding a limit returns `429` with `Retry-After` in seconds.
+Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 200 votes/day, 20 reports/day, 10 exports/hour, 30 new collections/hour, 200 collection likes/day. Per IP the limits are roughly three times higher; CLI device logins are limited to 10 starts per hour per IP. Exceeding a limit returns `429` with `Retry-After` in seconds.
 
 ## Endpoints
 
@@ -56,7 +56,7 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | GET | `/cli/config` | — | CLI bootstrap: Clerk Frontend API, OAuth client id, whether the device grant is enabled, minimum versions, `maxUploadBytes`. |
 | POST | `/cli/device/start` | — | Fallback device login: returns `deviceCode`, `userCode`, `verificationUri`, `verificationUriComplete`, `interval`, `expiresIn`. |
 | POST | `/cli/device/poll` | — | Body `{ deviceCode }` → `{ status: "pending" \| "slow_down" \| "denied" \| "expired" }` or `{ status: "approved", apiKey }` (returned once). |
-| POST | `/uploads` | required | Start an upload (`CreateUploadRequest`): returns a presigned `putUrl` and headers for the gzipped canonical JSON. Re-uploading the same session (`sourceKeyHash`) updates the same trace. |
+| POST | `/uploads` | required | Start an upload (`CreateUploadRequest`): returns a presigned `putUrl` and headers for the gzipped canonical JSON. Re-uploading the same session (`sourceKeyHash`) updates the same trace. Optional `collectionId` (a collection you own or contribute to; otherwise `404`, `409` if full) adds the trace to it once processed; the response echoes `collectionId`, so clients can tell when an older server ignored it. |
 | POST | `/uploads/:id/complete` | required | Mark the PUT complete; the server validates and indexes it (it does not redact: the body must already be redacted by the CLI and carry a `redaction` summary, or processing fails). Returns `{ traceId, status }`. |
 | GET | `/traces` | optional | Search (see below). Returns `{ items: TraceCard[], nextCursor, total }`. |
 | GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. `costUsd` is the cost the agent reported; `estimatedCostUsd` is the traces.host list-price estimate, which is partial when `costUnpricedModels` is non-empty. |
@@ -69,14 +69,22 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | PUT | `/traces/:id/vote` | required | Body `{ "value": 1 \| -1 }` → `{ upvotes, downvotes, quality, myVote }`. Not on your own traces; new accounts must meet the eligibility rules. |
 | DELETE | `/traces/:id/vote` | required | Remove your vote. |
 | POST | `/traces/:id/report` | required | Body `{ reason, details? }` with reason `pii_leak`, `secret_leak`, `low_quality`, `spam`, `malicious` or `other`. Returns `201 { id, status, quarantined }`. Leak reports from the owner or trusted users quarantine the trace immediately. |
-| GET | `/collections` | optional | `?owner=<username>` lists that user's public collections; without it, your own (auth required). |
-| POST | `/collections` | required | Body `{ title, description?, visibility }` → `201 CollectionSummary`. |
-| GET | `/collections/:id` | optional | `CollectionDetail` with items (private collections: owner only). |
-| PATCH | `/collections/:id` | owner | Update title, description or visibility. |
+| GET | `/me/traces` | required | Your own traces, drafts included (for pickers). `?status=draft,published&cursor&limit` (max 100) → `{ items: TraceCard[], nextCursor }`. |
+| GET | `/collections` | optional | `?owner=<username>` lists that user's public collections; without it, collections you own or contribute to (auth required; each item carries your `role`). |
+| POST | `/collections` | required | Body `{ title, name?, description?, visibility, readme?, tags? }` → `201 CollectionSummary`. Without `name` one is derived from the title (`-2`, `-3`… if taken); an explicit `name` that's taken is a `409`. 30 per hour. |
+| GET | `/collections/search` | — | Public collections for Explore: `?q&tag&owner&sort=trending\|likes\|traces\|updated&cursor&limit` (max 60) → `{ items: CollectionSummary[], nextCursor }`. Empty and hidden collections are left out. |
+| GET | `/collections/resolve` | optional | `?owner=&name=` or `?ref=` (`owner/name`, a `/c/…` URL or an id) → `CollectionSummary`. Follows renames. `400` for an unparsable ref, `404` if missing or not visible to you. |
+| GET | `/collections/:id` | optional | `CollectionDetail`: items (with `addedBy`), `readme`, `contributors`, `stats`, `likedByMe`, `role`. Private collections: owner and contributors only. |
+| PATCH | `/collections/:id` | owner | Update `title`, `name` (rename: the old `owner/name` keeps redirecting), `description`, `visibility`, `readme` (max 50,000 characters), `tags` (max 10). |
 | DELETE | `/collections/:id` | owner | Delete the collection. `204`. |
-| POST | `/collections/:id/items` | owner | Body `{ traceId, note? }`. Adding an existing item updates its note. `201`. |
+| POST | `/collections/:id/items` | owner, contributor | Body `{ traceId, note? }`. Adding an existing item updates its note. `201`. Contributors can add published traces and their own drafts. |
+| POST | `/collections/:id/items/bulk` | owner, contributor | Body `{ traceIds: [...] }` (max 500) → `{ added, skipped: [{ traceId, reason: already_added\|not_found\|full }], collection }`. |
 | PUT | `/collections/:id/items` | owner | Body `{ traceIds: [...] }`: listed ids first in that order, the rest keep their order. `204`. |
-| DELETE | `/collections/:id/items/:traceId` | owner | Remove an item. `204`. (`DELETE /collections/:id/items` with body `{ traceId }` also works.) |
+| DELETE | `/collections/:id/items/:traceId` | owner, contributor | Remove an item (contributors: only items they added). `204`. (`DELETE /collections/:id/items` with body `{ traceId }` also works.) |
+| PUT / DELETE | `/collections/:id/like` | required | Like or unlike → `{ likeCount, likedByMe }`. Not on your own collections. 200 per day. |
+| GET | `/collections/:id/members` | optional | Contributors → `{ items: [{ user, role, addedAt }] }`. |
+| POST | `/collections/:id/members` | owner | Body `{ username }` → `201 CollectionMember`. Takes effect immediately. |
+| DELETE | `/collections/:id/members/:userId` | owner, or the member themselves | Remove a contributor (or leave). `204`. |
 | POST | `/exports` | required | Body `{ collectionId?, filter?, format, includeReasoning, replacements }` (`replacements`: `surrogates` (default) or `placeholders`). Returns `ExportJob` (which echoes `replacements`): `200` if a cached export is ready, else `202`. |
 | GET | `/exports` | required | Your recent exports. |
 | GET | `/exports/:id` | optional | Poll an export; `downloadUrl` is set when `status` is `ready`. Exports of private collections are visible only to their creator. |

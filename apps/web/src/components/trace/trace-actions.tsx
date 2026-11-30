@@ -188,6 +188,7 @@ export function AddToCollection({
               >
                 {collections.map((c) => (
                   <option key={c.id} value={c.id}>
+                    {c.role === "contributor" ? `${c.owner.username}/${c.name} · ` : ""}
                     {c.title} ({c.itemCount}) {c.visibility === "private" ? "· private" : ""}
                   </option>
                 ))}

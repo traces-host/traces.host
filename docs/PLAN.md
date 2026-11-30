@@ -238,15 +238,15 @@ Each adapter also honors env/config overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`
 | `traces logout`, `traces whoami` | Revokes the OAuth token / shows the account |
 | `traces list [--agent] [--json]` | Lists local sessions without the TUI |
 | `traces preview <session> [--out file]` | Prints the exact redacted JSON that would be uploaded, with no network calls. Works **without logging in**. |
-| `traces upload <session…> [--publish] [--yes] [--title]` | Non-interactive upload |
+| `traces upload <session…> [--publish] [--yes] [--title] [--collection owner/name]` | Non-interactive upload, optionally into a collection |
 | `traces config` | Edit the denylist/allowlist, NER on/off |
 | `traces doctor` | Shows detected agents, paths, session counts, NER model status, CLI vs server redactor version |
-| `traces pull <collection-url> [--format]` | Downloads a collection export (for dataset builders) |
+| `traces pull <owner/name\|collection-url> [--format]` | Downloads a collection export (for dataset builders) |
 
 ### TUI (Ink)
 1. **Picker:** sessions from every agent in one list, newest first. Columns: ☐, agent badge, title (first prompt, redacted preview), project (redacted), date, messages, tokens, model, state (`new` / `uploaded` / `changed since upload` / `active now`). Keys: `↑↓` move, `space` toggle, `a` select all visible, `/` fuzzy filter, `tab` cycle agent filter, `p` preview, `enter` continue, `q` quit. Lists stay smooth with thousands of sessions (windowed rendering, lazy `summarize`).
 2. **Review:** for each selected trace, redaction counts per category, **risk flags** in red, and an option to page through the redacted content with placeholders highlighted. Any trace that failed verification is **blocked** and the reason is shown.
-3. **Confirm and upload:** a one-time disclaimer (use at your own risk, CC0 on publish), then per-trace progress bars. At the end it prints draft links (`traces.host/drafts`).
+3. **Confirm and upload:** a one-time disclaimer (use at your own risk, CC0 on publish), a draft/publish toggle and a collection picker (`c` cycles your collections; `--collection` preselects one), then per-trace progress bars. At the end it prints draft links (`traces.host/drafts`).
 
 **Retention warning:** Claude Code deletes transcripts after `cleanupPeriodDays` (default 30), so `traces doctor` and the TUI point this out and explain how to raise the setting.
 
@@ -261,10 +261,12 @@ The CLI sends `X-Traces-Client: cli/<ver> redact/<ver>`, and the server can reje
 | Route | Purpose |
 |---|---|
 | `/` | Landing: what it is, `npx @traces-host/cli login`, top traces this week, stats |
-| `/explore` | Search: query box plus filters (agent, model, language, tool kinds, token range, date, **min author rep**, **min quality**, quality preset), sort (relevance / top / hot / new), result cards (title, author + rep badge, chips, tokens, votes, add-to-collection) |
+| `/explore` | Tabs **Traces** and **Collections**. Traces search: query box plus filters (agent, model, language, tool kinds, token range, date, **min author rep**, **min quality**, quality preset), sort (relevance / top / hot / new), result cards (title, author + rep badge, chips, tokens, votes, add-to-collection) |
 | `/t/[id]` | Trace viewer: virtualized conversation, collapsible reasoning and tool I/O, Shiki highlighting, styled redaction chips, metadata sidebar, votes, download (canonical / openai-chat), add to collection, report |
-| `/u/[username]` | Profile: reputation, traces, public collections |
-| `/c/[id]` | Collection: items, export to zip, owner editing (reorder, notes, visibility) |
+| `/u/[username]` | Profile: reputation, traces, public collections, collections they contribute to |
+| `/explore/collections` | Public collections: search, tag filter, sort (trending / likes / traces / updated) |
+| `/c/[owner]/[name]` | Collection, like a Hugging Face repo: **Card** tab (README + stats sidebar: traces, tokens, agents, models, languages, contributors), **Traces** tab (items; owner and contributors add, remove, reorder (owner), bulk add), **Settings** (owner: details, README, tags, contributors, rename, delete). Header: like, "Upload here" (CLI command), export. Old names and `/c/[id]` links redirect. |
+| `/upload` | Upload instructions with a CLI command builder (optionally into one of your collections) |
 | `/drafts`, `/drafts/[id]` | Draft review: redactions highlighted, risk flags, **manual redact** (select text → redact), edit title/description/tags, Publish (CC0 checkbox) / Delete |
 | `/dashboard/{traces,collections,exports}` | Manage your own content |
 | `/settings/{tokens,account}` | Connected CLI sessions (Clerk OAuth grants) + Clerk API keys for CI: create and revoke. Delete account (deletes all traces and collections). |
@@ -300,8 +302,10 @@ Security in the UI: trace content is **untrusted**. Markdown is rendered with `r
 - `trace_search_chunks`: trace_id, ord, kind (prompt|assistant), vector tsvector (GIN)
 - `trace_revisions`: trace_id, revision, blob_key, created_at (re-uploads and manual redactions; old blobs deleted once superseded)
 - `trace_votes`: (trace_id, user_id) PK, value ±1, weight, created_at
-- `collections`: id, owner_id, title, slug, description, visibility (public|private), item_count, updated_at
-- `collection_items`: (collection_id, trace_id) PK, position, note, added_at
+- `collections`: id, owner_id, name (unique per owner, `^[a-z0-9][a-z0-9._-]{0,63}$`), title, description, readme, tags, visibility (public|private), item_count, like_count, download_count, hidden_at, hidden_reason, updated_at
+- `collection_items`: (collection_id, trace_id) PK, position, note, added_by, added_at
+- `collection_members`: (collection_id, user_id) PK, role (`contributor`), added_at · `collection_likes`: (collection_id, user_id) PK · `collection_redirects`: (owner_id, old_name) PK → collection_id
+- `uploads.collection_id`: collection to add the trace to once processed
 - `exports`: id, user_id, collection_id?, filter jsonb, format, status, blob_key, trace_count, size_bytes, expires_at
 - `reports`: id, trace_id, reporter_id, reason (pii_leak|secret_leak|low_quality|spam|malicious|other), details, status, resolved_by
 - `reputation_events`: id, user_id, delta, reason, trace_id?, vote_id?, created_at (an audit ledger, so reputation can always be recomputed)
@@ -355,10 +359,14 @@ Default listings hide traces with `quality < 0.3` once they have at least 5 weig
 ## 14. Collections and exports
 
 - Anyone can create collections, **public or private**. Collections can hold any published trace (including other people's) plus your own drafts (drafts are excluded from exports until published).
+- Collections work like Hugging Face repos: addressed as `/c/<owner>/<name>` (renames leave a redirect), with a README card, tags, likes, download counts and a stats sidebar. Public, non-empty collections are listed under **Explore → Collections** (trending = recent likes weighted against age since the last update).
+- **Contributors:** the owner adds users by username (effective immediately). Contributors can add published traces and their own drafts, and remove what they added; only the owner edits settings, reorders or deletes. Contributors can leave.
+- **Uploading into a collection:** `POST /uploads` takes `collectionId`. Write access is checked when the upload starts and again when processing finishes; the trace is added inside the same transaction. The web "Upload here" button and `/upload` page give the matching `traces upload --collection owner/name` command; the dashboard can bulk-add existing traces.
+- Admins can hide a collection (audited as `collection.hide` / `collection.unhide`); hidden collections are visible only to the owner and admins.
 - **Zip export** (worker job `export.build`, streamed straight from the bucket into a zip and back to the bucket with a multipart upload, link valid for 24 hours):
   ```
-  traces-host-<collection-slug>-<date>.zip
-  ├─ README.md          dataset card with HF-compatible YAML front-matter (license: cc0-1.0)
+  traces-host-<owner>-<name>-<date>.zip
+  ├─ README.md          dataset card with HF-compatible YAML front-matter (license: cc0-1.0, collection tags) and the collection README
   ├─ LICENSE            CC0-1.0 text
   ├─ manifest.json      collection info, filters applied, export time, schema version, counts, sha256 per shard
   ├─ schema.json        traces.host/v1 JSON Schema
@@ -372,7 +380,7 @@ Default listings hide traces with `quality < 0.3` once they have at least 5 weig
 
 ## 15. REST API (`/api/v1`, schemas in `packages/api-contract`)
 
-`GET /me` · `POST /uploads` · `POST /uploads/:id/complete` · `GET /traces` (search + filters) · `GET/PATCH/DELETE /traces/:id` · `POST /traces/:id/{publish,unpublish}` · `GET /traces/:id/download` · `PUT/DELETE /traces/:id/vote` · `POST /traces/:id/report` · `GET/POST /collections` · `GET/PATCH/DELETE /collections/:id` · `POST/DELETE /collections/:id/items` · `POST /exports` · `GET /exports/:id` · `POST /api/webhooks/clerk`. CLI auth goes through Clerk's OAuth endpoints, so there are no auth routes of our own unless we need the fallback.
+`GET /me` · `POST /uploads` · `POST /uploads/:id/complete` · `GET /traces` (search + filters) · `GET/PATCH/DELETE /traces/:id` · `POST /traces/:id/{publish,unpublish}` · `GET /traces/:id/download` · `PUT/DELETE /traces/:id/vote` · `POST /traces/:id/report` · `GET/POST /collections` · `GET /collections/{search,resolve}` · `GET/PATCH/DELETE /collections/:id` · `POST/DELETE /collections/:id/items` · `POST /collections/:id/items/bulk` · `PUT/DELETE /collections/:id/like` · `GET/POST /collections/:id/members` · `DELETE /collections/:id/members/:userId` · `GET /me/traces` · `POST /exports` · `GET /exports/:id` · `POST /api/webhooks/clerk`. CLI auth goes through Clerk's OAuth endpoints, so there are no auth routes of our own unless we need the fallback.
 
 Rate limiting is a Postgres token bucket per user and per IP on uploads, votes, reports and exports. Errors follow a consistent `{error:{code,message}}` shape.
 

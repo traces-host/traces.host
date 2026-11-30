@@ -90,6 +90,8 @@ export const CreateUploadRequest = z.object({
   /** sha256 hex of the gzipped body. */
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   publish: z.boolean().default(false),
+  /** Add the trace to this collection (id) once processed; you must own or contribute to it. */
+  collectionId: z.string().min(1).max(100).optional(),
 });
 export type CreateUploadRequest = z.infer<typeof CreateUploadRequest>;
 
@@ -98,6 +100,8 @@ export const CreateUploadResponse = z.object({
   traceId: z.string(),
   /** true when this upload updates an existing trace (same sourceKeyHash). */
   isUpdate: z.boolean(),
+  /** Echoes the accepted collectionId (older servers omit it: they ignore collectionId). */
+  collectionId: z.string().nullable().optional(),
   putUrl: z.string(),
   putHeaders: z.record(z.string(), z.string()),
   expiresAt: z.string(),
@@ -270,41 +274,229 @@ export type ReportRequest = z.infer<typeof ReportRequest>;
 
 // ---------- Collections ----------
 export const Visibility = z.enum(["public", "private"]);
+
+/**
+ * Repo-style collection name, unique per owner: `/c/<owner>/<name>`. Lowercase letters, digits,
+ * `.`, `_` and `-`; starts with a letter or digit; at most 64 characters.
+ */
+export const COLLECTION_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export const CollectionName = z
+  .string()
+  .regex(
+    COLLECTION_NAME_RE,
+    "Use 1-64 lowercase letters, digits, '.', '_' or '-' (starting with a letter or digit)",
+  );
+
+/** Suggests a valid collection name from a title (may be empty when nothing usable remains). */
+export function collectionNameFromTitle(title: string): string {
+  return title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .slice(0, 64)
+    .replace(/[-.]+$/g, "");
+}
+
+/** Web path of a collection page. */
+export function collectionPath(owner: string, name: string): string {
+  return `/c/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+}
+
+export type CollectionRef = { id: string } | { owner: string; name: string };
+
+/**
+ * Parses what users type to name a collection: `owner/name`, a `/c/owner/name` path or full URL
+ * (extra path segments such as `/traces` are ignored), `/c/<id>`, or a bare `c_…` id.
+ */
+export function parseCollectionRef(input: string): CollectionRef | null {
+  let s = input.trim();
+  if (!s) return null;
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      s = new URL(s).pathname;
+    } catch {
+      return null;
+    }
+  }
+  s = s.replace(/[?#].*$/, "");
+  const parts = s
+    .split("/")
+    .filter(Boolean)
+    .map((p) => {
+      try {
+        return decodeURIComponent(p);
+      } catch {
+        return p;
+      }
+    });
+  if (parts[0] === "c") parts.shift();
+  else if (s.startsWith("/")) return null;
+  const isId = (v: string) => /^c_[0-9A-Za-z]{12,16}$/.test(v);
+  if (parts.length === 1) return isId(parts[0]!) ? { id: parts[0]! } : null;
+  if (parts.length >= 2 && parts[0] && parts[1]) {
+    if (parts.length > 2 && !s.includes("/c/") && !s.startsWith("c/")) return null;
+    return { owner: parts[0], name: parts[1].toLowerCase() };
+  }
+  return null;
+}
+
+export const CollectionTag = z
+  .string()
+  .min(1)
+  .max(50)
+  .regex(/^[a-z0-9][a-z0-9-]*$/);
+
+/** Viewer's relation to a collection: owner, contributor (may add traces) or none. */
+export const CollectionRole = z.enum(["owner", "contributor"]);
+export type CollectionRole = z.infer<typeof CollectionRole>;
+
 export const CollectionSummary = z.object({
   id: z.string(),
+  /** Repo name, unique per owner. Older servers omit it. */
+  name: z.string().default(""),
   title: z.string(),
   description: z.string().nullable(),
   visibility: Visibility,
   owner: PublicUser,
+  /** All items, including drafts only their uploaders can see. */
   itemCount: z.number().int(),
+  /** Published items (set by search and detail; null when not computed). */
+  publishedCount: z.number().int().nullable().default(null),
+  tags: z.array(z.string()).default([]),
+  likeCount: z.number().int().default(0),
+  downloadCount: z.number().int().default(0),
+  /** The viewer's role, when they own or contribute to the collection. */
+  role: CollectionRole.nullable().default(null),
   updatedAt: z.string(),
 });
 export type CollectionSummary = z.infer<typeof CollectionSummary>;
 
+export const CollectionStats = z.object({
+  publishedCount: z.number().int(),
+  totalTokens: z.number(),
+  agents: z.array(z.object({ name: z.string(), count: z.number().int() })),
+  models: z.array(z.object({ name: z.string(), count: z.number().int() })),
+  languages: z.array(z.object({ name: z.string(), count: z.number().int() })),
+  lastPublishedAt: z.string().nullable(),
+});
+export type CollectionStats = z.infer<typeof CollectionStats>;
+
 export const CollectionDetail = CollectionSummary.extend({
   isOwner: z.boolean(),
+  readme: z.string().nullable().default(null),
+  likedByMe: z.boolean().default(false),
+  /** Hidden by a moderator (only the owner and admins can still see it). */
+  hidden: z.boolean().default(false),
+  contributors: z.array(PublicUser).default([]),
+  createdAt: z.string().optional(),
+  stats: CollectionStats.nullable().default(null),
   items: z.array(
     z.object({
       trace: TraceCard,
       note: z.string().nullable(),
       position: z.number().int(),
       addedAt: z.string(),
+      /** Who added it (null: unknown or deleted account). */
+      addedBy: z.string().nullable().default(null),
     }),
   ),
 });
 export type CollectionDetail = z.infer<typeof CollectionDetail>;
 
+export const COLLECTION_README_MAX = 50_000;
+
 export const CreateCollectionRequest = z.object({
   title: z.string().min(1).max(120),
+  /** Defaults to a name derived from the title. */
+  name: CollectionName.optional(),
   description: z.string().max(2000).nullable().optional(),
+  readme: z.string().max(COLLECTION_README_MAX).nullable().optional(),
+  tags: z.array(CollectionTag).max(10).optional(),
   visibility: Visibility.default("public"),
 });
-export const UpdateCollectionRequest = CreateCollectionRequest.partial();
+export type CreateCollectionRequest = z.infer<typeof CreateCollectionRequest>;
+/** Partial update (owner only). Changing `name` renames: the old name keeps redirecting. */
+export const UpdateCollectionRequest = z.object({
+  title: z.string().min(1).max(120).optional(),
+  name: CollectionName.optional(),
+  description: z.string().max(2000).nullable().optional(),
+  readme: z.string().max(COLLECTION_README_MAX).nullable().optional(),
+  tags: z.array(CollectionTag).max(10).optional(),
+  visibility: Visibility.optional(),
+});
+export type UpdateCollectionRequest = z.infer<typeof UpdateCollectionRequest>;
 export const AddCollectionItemRequest = z.object({
   traceId: z.string(),
   note: z.string().max(500).nullable().optional(),
 });
 export const ReorderCollectionRequest = z.object({ traceIds: z.array(z.string()).max(10_000) });
+
+export const BULK_ADD_MAX = 500;
+export const BulkAddItemsRequest = z.object({
+  traceIds: z.array(z.string().min(1).max(100)).min(1).max(BULK_ADD_MAX),
+});
+export const BULK_SKIP_REASONS = ["already_added", "not_found", "full"] as const;
+export const BulkAddItemsResponse = z.object({
+  added: z.array(z.string()),
+  skipped: z.array(z.object({ traceId: z.string(), reason: z.enum(BULK_SKIP_REASONS) })),
+  collection: CollectionSummary,
+});
+export type BulkAddItemsResponse = z.infer<typeof BulkAddItemsResponse>;
+
+export const CollectionMember = z.object({
+  user: PublicUser,
+  role: CollectionRole,
+  addedAt: z.string(),
+});
+export type CollectionMember = z.infer<typeof CollectionMember>;
+export const CollectionMembersResponse = z.object({ items: z.array(CollectionMember) });
+export const AddMemberRequest = z.object({ username: z.string().min(1).max(100) });
+
+export const LikeResponse = z.object({ likeCount: z.number().int(), likedByMe: z.boolean() });
+export type LikeResponse = z.infer<typeof LikeResponse>;
+
+export const COLLECTION_SORTS = ["trending", "likes", "traces", "updated"] as const;
+export type CollectionSort = (typeof COLLECTION_SORTS)[number];
+export const CollectionSearchQuery = z.object({
+  q: z.string().max(200).optional(),
+  tag: z.string().max(50).optional(),
+  owner: z.string().max(100).optional(),
+  sort: z.enum(COLLECTION_SORTS).default("trending"),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(60).default(24),
+});
+export type CollectionSearchQuery = z.infer<typeof CollectionSearchQuery>;
+export const CollectionSearchResponse = z.object({
+  items: z.array(CollectionSummary),
+  nextCursor: z.string().nullable(),
+});
+export type CollectionSearchResponse = z.infer<typeof CollectionSearchResponse>;
+
+/** `GET /collections/resolve`: `owner` + `name`, or `ref` (`owner/name`, a /c/ URL or an id). */
+export const ResolveCollectionQuery = z.object({
+  owner: z.string().max(100).optional(),
+  name: z.string().max(100).optional(),
+  ref: z.string().max(500).optional(),
+});
+
+/** Your own traces (drafts included) for pickers: `GET /me/traces`. */
+export const MyTracesQuery = z.object({
+  status: z
+    .preprocess(
+      (v) => (typeof v === "string" ? v.split(",").filter(Boolean) : v),
+      z.array(TraceStatus),
+    )
+    .optional(),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export const MyTracesResponse = z.object({
+  items: z.array(TraceCard),
+  nextCursor: z.string().nullable(),
+});
+export type MyTracesResponse = z.infer<typeof MyTracesResponse>;
 
 // ---------- Exports ----------
 export const ExportFormat = z.enum(EXPORT_FORMATS);
@@ -381,6 +573,13 @@ export const ROUTES = {
   collection: (id: string) => `/collections/${id}`,
   collectionItems: (id: string) => `/collections/${id}/items`,
   collectionItem: (id: string, traceId: string) => `/collections/${id}/items/${traceId}`,
+  collectionItemsBulk: (id: string) => `/collections/${id}/items/bulk`,
+  collectionLike: (id: string) => `/collections/${id}/like`,
+  collectionMembers: (id: string) => `/collections/${id}/members`,
+  collectionMember: (id: string, userId: string) => `/collections/${id}/members/${userId}`,
+  collectionSearch: "/collections/search",
+  collectionResolve: "/collections/resolve",
+  myTraces: "/me/traces",
   exports: "/exports",
   export: (id: string) => `/exports/${id}`,
 } as const;

@@ -25,6 +25,9 @@ export interface ExportManifest {
         type: "collection";
         collection: {
           id: string;
+          /** Repo name (`owner/name` on traces.host); older manifests omit it. */
+          name?: string;
+          tags?: string[];
           title: string;
           description: string | null;
           url: string;
@@ -129,7 +132,11 @@ function redactedValuesSection(m: ExportManifest): string[] {
   ];
 }
 
-export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
+export function renderDatasetCard(
+  m: ExportManifest,
+  appUrl: string,
+  extras: { readme?: string | null } = {},
+): string {
   const title =
     m.source.type === "collection"
       ? `${m.source.collection.title} (traces.host collection)`
@@ -145,6 +152,11 @@ export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
     "- coding-agents",
     "- tool-use",
     "- traces.host",
+    ...(m.source.type === "collection"
+      ? (m.source.collection.tags ?? [])
+          .filter((t) => /^[a-z0-9][a-z0-9-]*$/.test(t))
+          .map((t) => `- ${t}`)
+      : []),
     m.format === "openai-chat" ? "- chat" : `- ${y(SCHEMA_ID)}`,
     "size_categories:",
     `- ${sizeCategory(m.counts.traces)}`,
@@ -164,6 +176,8 @@ export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
       `Source: [${md(c.title)}](${c.url}) by \`${c.owner.replace(/`/g, "")}\` on traces.host.`,
       "",
     );
+    const readme = extras.readme?.trim();
+    if (readme) lines.push("## About this collection", "", readme, "");
   } else {
     lines.push(`Exported from a filtered search on [traces.host](${appUrl}).`, "");
   }

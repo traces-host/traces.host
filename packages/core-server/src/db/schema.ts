@@ -259,6 +259,13 @@ export const traceVotes = pgTable(
 );
 
 // ---------------------------------------------------------------- collections
+export type CollectionMemberRole = "contributor";
+
+/**
+ * Repo-style collections: addressed as `/c/<owner username>/<name>`. `name` is unique per owner
+ * (lowercase, see COLLECTION_NAME_RE in api-contract) and only changes through an explicit rename,
+ * which leaves a row in `collection_redirects` so old URLs keep working.
+ */
 export const collections = pgTable(
   "collections",
   {
@@ -266,17 +273,32 @@ export const collections = pgTable(
     ownerId: text("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
     title: text("title").notNull(),
-    slug: text("slug").notNull(),
     description: text("description"),
+    /** Markdown "card" shown on the collection page and included in exported datasets. */
+    readme: text("readme"),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     visibility: text("visibility").$type<"public" | "private">().notNull().default("public"),
     itemCount: integer("item_count").notNull().default(0),
+    likeCount: integer("like_count").notNull().default(0),
+    /** Export requests for this collection (cache hits included). */
+    downloadCount: integer("download_count").notNull().default(0),
+    /** Hidden by an admin: only the owner and admins can see it. */
+    hiddenAt: ts("hidden_at"),
+    hiddenReason: text("hidden_reason"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
     index("collections_owner_idx").on(t.ownerId, t.updatedAt.desc()),
+    uniqueIndex("collections_owner_name_uq").on(t.ownerId, t.name),
+    index("collections_visibility_updated_idx").on(t.visibility, t.updatedAt.desc()),
+    index("collections_title_trgm").using("gin", t.title.op("gin_trgm_ops")),
+    index("collections_name_trgm").using("gin", t.name.op("gin_trgm_ops")),
+    index("collections_tags_gin").using("gin", t.tags),
     check("collections_visibility_ck", sql`${t.visibility} in ('public', 'private')`),
+    check("collections_name_ck", sql`${t.name} ~ '^[a-z0-9][a-z0-9._-]{0,63}$'`),
   ],
 );
 
@@ -291,12 +313,72 @@ export const collectionItems = pgTable(
       .references(() => traces.id, { onDelete: "cascade" }),
     position: integer("position").notNull(),
     note: text("note"),
+    /** Who added the item (owner or a contributor); contributors may only remove their own. */
+    addedBy: text("added_by").references(() => users.id, { onDelete: "set null" }),
     addedAt: ts("added_at").notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.collectionId, t.traceId] }),
     index("collection_items_position_idx").on(t.collectionId, t.position),
     index("collection_items_trace_idx").on(t.traceId),
+  ],
+);
+
+/** Users other than the owner who may add (and upload) traces into a collection. */
+export const collectionMembers = pgTable(
+  "collection_members",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<CollectionMemberRole>().notNull().default("contributor"),
+    addedBy: text("added_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.collectionId, t.userId] }),
+    index("collection_members_user_idx").on(t.userId),
+    check("collection_members_role_ck", sql`${t.role} in ('contributor')`),
+  ],
+);
+
+export const collectionLikes = pgTable(
+  "collection_likes",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.collectionId, t.userId] }),
+    index("collection_likes_recent_idx").on(t.collectionId, t.createdAt),
+    index("collection_likes_user_idx").on(t.userId),
+  ],
+);
+
+/** Old names of renamed collections (`/c/<owner>/<old>` → the collection). */
+export const collectionRedirects = pgTable(
+  "collection_redirects",
+  {
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    oldName: text("old_name").notNull(),
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.oldName] }),
+    index("collection_redirects_collection_idx").on(t.collectionId),
   ],
 );
 
@@ -467,6 +549,8 @@ export const uploads = pgTable(
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
     sha256: text("sha256").notNull(),
     publish: boolean("publish").notNull().default(false),
+    /** Add the trace to this collection once processed (uploader must be owner or contributor). */
+    collectionId: text("collection_id").references(() => collections.id, { onDelete: "set null" }),
     isUpdate: boolean("is_update").notNull().default(false),
     blobKey: text("blob_key").notNull(),
     status: text("status").$type<UploadStatusValue>().notNull().default("pending"),
@@ -547,6 +631,7 @@ export type TraceRevisionRow = typeof traceRevisions.$inferSelect;
 export type VoteRow = typeof traceVotes.$inferSelect;
 export type CollectionRow = typeof collections.$inferSelect;
 export type CollectionItemRow = typeof collectionItems.$inferSelect;
+export type CollectionMemberRow = typeof collectionMembers.$inferSelect;
 export type ExportRow = typeof exportsTable.$inferSelect;
 export type ReportRow = typeof reports.$inferSelect;
 export type UploadRow = typeof uploads.$inferSelect;

@@ -65,7 +65,10 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     page = await services.traces.listByOwner(user.id, viewer, { limit: 20, status: ["published"] });
   }
   const collections = (await services.collections.listByOwner(user.id, viewer)).map((c) =>
-    toCollectionSummary(c.collection, c.owner),
+    toCollectionSummary(c.collection, c.owner, c),
+  );
+  const contributing = (await services.collections.listContributing(user.id, viewer)).map((c) =>
+    toCollectionSummary(c.collection, c.owner, c),
   );
   const pub = toPublicUser(user);
   const isSelf = viewer?.userId === user.id;
@@ -155,6 +158,18 @@ export default async function ProfilePage({ params, searchParams }: Props) {
           ) : (
             <p className="text-sm text-fg-subtle">No public collections.</p>
           )}
+          {contributing.length ? (
+            <>
+              <SectionHeader id="contributing-h" title="Contributes to" />
+              <ul aria-labelledby="contributing-h" className="flex flex-col gap-2">
+                {contributing.map((c) => (
+                  <li key={c.id}>
+                    <CollectionCard collection={c} showOwner />
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </section>
       </div>
     </div>

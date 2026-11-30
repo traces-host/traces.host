@@ -61,4 +61,6 @@ export const RATE_LIMITS = {
   vote: { capacity: 200, refillPerSec: 200 / 86_400 },
   report: { capacity: 20, refillPerSec: 20 / 86_400 },
   export: { capacity: 10, refillPerSec: 10 / 3600 },
+  collectionCreate: { capacity: 30, refillPerSec: 30 / 3600 },
+  collectionLike: { capacity: 200, refillPerSec: 200 / 86_400 },
 } as const;

@@ -5,12 +5,13 @@ import type {
 } from "@traces-host/api-contract";
 import { and, eq, inArray } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
-import { traces, type UploadRow, uploads } from "../db/schema.js";
+import { collections, traces, type UploadRow, uploads } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound, payloadTooLarge } from "../errors.js";
 import { newId } from "../ids.js";
 import { JOB_NAMES } from "../queue/jobs.js";
 import { RATE_LIMITS } from "../ranking/constants.js";
 import { blobKeys } from "../storage/blob-store.js";
+import { collectionRoleOf } from "./collections.js";
 import type { RateLimitService } from "./rate-limit.js";
 import { loadActiveUser } from "./shared.js";
 
@@ -56,6 +57,7 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
     if (!/^[a-f0-9]{64}$/.test(req.sha256) || !/^[a-f0-9]{64}$/.test(req.sourceKeyHash)) {
       throw badRequest("sha256 and sourceKeyHash must be lowercase hex sha256");
     }
+    const collectionId = req.collectionId ? await checkCollection(userId, req.collectionId) : null;
     await deps.rateLimit.consumeOrThrow(`upload:${userId}`, 1, RATE_LIMITS.upload);
 
     const uploadId = newId("upload");
@@ -109,6 +111,7 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
         sizeBytes: req.sizeBytes,
         sha256: req.sha256,
         publish: req.publish ?? false,
+        collectionId,
         isUpdate: update,
         blobKey: key,
         status: "pending",
@@ -130,10 +133,31 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
       uploadId,
       traceId,
       isUpdate,
+      collectionId,
       putUrl: put.url,
       putHeaders: put.headers,
       expiresAt: put.expiresAt.toISOString(),
     };
+  }
+
+  /**
+   * The uploader must own or contribute to the collection, and it must have room. (Membership is
+   * checked again when the processed trace is added.)
+   */
+  async function checkCollection(userId: string, collectionId: string): Promise<string> {
+    const [c] = await db
+      .select({
+        id: collections.id,
+        ownerId: collections.ownerId,
+        itemCount: collections.itemCount,
+      })
+      .from(collections)
+      .where(eq(collections.id, collectionId));
+    const role = c ? await collectionRoleOf(db, c, userId) : null;
+    if (!c || !role) throw notFound("Collection");
+    if (c.itemCount >= config.limits.collectionMaxItems)
+      throw conflict(`A collection can hold at most ${config.limits.collectionMaxItems} traces`);
+    return c.id;
   }
 
   /** Verifies the PUT landed with the declared size, marks processing and enqueues trace.process. */
