@@ -9,14 +9,52 @@ import {
 } from "@traces-host/redact";
 import { sha256Hex } from "../util/hash.js";
 import { debug } from "../util/log.js";
-import type { RedactConfig } from "./config.js";
+import type { NerModelChoice, RedactConfig } from "./config.js";
 import { DisplayRedactor } from "./display.js";
 import { sessionKey } from "./sessions.js";
 import { sourceKeyHash } from "./state.js";
 
-export const NER_MODEL = "bert-base-ner" as const;
-/** Approximate download size shown before asking (the exact size comes from the model spec). */
-export const NER_APPROX_MB = 110;
+export interface NerModelInfo {
+  choice: NerModelChoice;
+  /** Model id in @traces-host/redact-ner. */
+  id: "bert-base-ner" | "privacy-filter";
+  /** Display name, e.g. "bert-base-NER". */
+  name: string;
+  /** Approximate download size shown before asking (the exact size comes from the model spec). */
+  approxMb: number;
+  /** What it finds, for prompts. */
+  detects: string;
+  /** Extra resource warning shown before downloading, if any. */
+  resourceNote: string | null;
+}
+
+/**
+ * The local NER models. Redaction happens only on the user's machine, so the model chosen
+ * here is the only name/PII model a trace ever passes through.
+ */
+export const NER_MODELS: Record<NerModelChoice, NerModelInfo> = {
+  small: {
+    choice: "small",
+    id: "bert-base-ner",
+    name: "bert-base-NER",
+    approxMb: 110,
+    detects: "person, organization and location names",
+    resourceNote: null,
+  },
+  large: {
+    choice: "large",
+    id: "privacy-filter",
+    name: "openai/privacy-filter",
+    approxMb: 950,
+    detects:
+      "names, emails, phone numbers, addresses, account numbers, private URLs, dates and secrets",
+    resourceNote: "It is slower than the small model and can use about 4 GB of memory.",
+  },
+};
+
+export function nerModelInfo(choice: NerModelChoice): NerModelInfo {
+  return NER_MODELS[choice];
+}
 
 export interface PreparedTrace {
   ref: SessionRef;
@@ -110,10 +148,11 @@ export async function prepareTrace(
 
 export interface NerLoadOptions {
   enabled: boolean;
+  model: NerModelChoice;
   modelsDir: string;
   /**
-   * Asked before downloading the model (~110 MB). Omit to never download (non-interactive runs):
-   * the model is then used only when already cached.
+   * Asked before downloading the model. Omit to never download (non-interactive runs): the
+   * model is then used only when already cached.
    */
   confirmDownload?: (totalBytes: number | null) => Promise<boolean>;
   onProgress?: (downloaded: number, total: number | null) => void;
@@ -124,31 +163,35 @@ export interface NerLoadOptions {
 
 export type NerStatus = "disabled" | "loaded" | "unavailable" | "not-downloaded" | "declined";
 
+/** Said when NER can't run: nothing downstream catches what it would have found. */
+const WITHOUT_NER =
+  "names are then caught only by identity hints and your deny list (there is no server-side pass)";
+
 /**
  * Loads the optional local NER backend. Any failure (missing optional deps, unsupported
- * platform, download error) produces a warning and `null`: the server runs NER again anyway.
+ * platform, download error) produces a warning and `null`; redaction continues without NER and
+ * the trace carries a `ner_disabled` risk flag.
  */
 export async function loadNer(
   opts: NerLoadOptions,
 ): Promise<{ backend: NerBackend | null; status: NerStatus }> {
   if (!opts.enabled) return { backend: null, status: "disabled" };
+  const info = nerModelInfo(opts.model);
   let mod: typeof import("@traces-host/redact-ner");
   try {
     mod = await (opts.importNer ?? (() => import("@traces-host/redact-ner")))();
   } catch (err) {
     debug("redact-ner import failed:", (err as Error).message);
-    opts.warn(
-      "Local NER is unavailable on this system; continuing without it (the server runs NER too).",
-    );
+    opts.warn(`Local NER is unavailable on this system; continuing without it, so ${WITHOUT_NER}.`);
     return { backend: null, status: "unavailable" };
   }
   let cached = false;
   try {
-    cached = await mod.isNerModelCached(NER_MODEL, opts.modelsDir);
+    cached = await mod.isNerModelCached(info.id, opts.modelsDir);
   } catch {}
   if (!cached && !opts.confirmDownload) {
     opts.warn(
-      `The NER model (~${NER_APPROX_MB} MB) isn't downloaded, so person/org names are only caught by the server pass. ` +
+      `The ${opts.model} NER model (${info.name}, ~${info.approxMb} MB) isn't downloaded, so ${WITHOUT_NER}. ` +
         "Run `traces` or `traces preview` interactively once to download it, or pass --no-ner to silence this.",
     );
     return { backend: null, status: "not-downloaded" };
@@ -156,7 +199,7 @@ export async function loadNer(
   let declined = false;
   try {
     const backend = await mod.loadNerBackend({
-      model: NER_MODEL,
+      model: info.id,
       cacheDir: opts.modelsDir,
       confirmDownload: async (_spec, total) => {
         const ok = opts.confirmDownload ? await opts.confirmDownload(total) : false;
@@ -168,11 +211,13 @@ export async function loadNer(
     if (backend) return { backend, status: "loaded" };
     if (declined) return { backend: null, status: "declined" };
     opts.warn(
-      "Local NER could not start on this platform; continuing without it (the server runs NER too).",
+      `Local NER could not start on this platform; continuing without it, so ${WITHOUT_NER}.`,
     );
     return { backend: null, status: "unavailable" };
   } catch (err) {
-    opts.warn(`Local NER failed to load (${(err as Error).message}); continuing without it.`);
+    opts.warn(
+      `Local NER failed to load (${(err as Error).message}); continuing without it, so ${WITHOUT_NER}.`,
+    );
     return { backend: null, status: "unavailable" };
   }
 }

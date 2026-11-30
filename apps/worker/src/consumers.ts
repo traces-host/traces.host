@@ -31,7 +31,7 @@ export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
   { name: JOB_NAMES.pricingRecompute, cron: "0 4 * * *", data: {} },
 ];
 
-/** Per-queue local concurrency: processing is CPU/RAM heavy (NER), exports are IO heavy. */
+/** Per-queue local concurrency: processing is CPU bound (gunzip, validation, indexing), exports are IO heavy. */
 export function concurrencyFor(name: JobName, base: number): number {
   switch (name) {
     case "trace.process":
@@ -48,7 +48,7 @@ export function concurrencyFor(name: JobName, base: number): number {
 export async function registerConsumers(
   boss: BossLike,
   runner: JobRunner,
-  opts: { concurrency: number; logger: Logger; beforeJob?: (name: JobName) => Promise<void> },
+  opts: { concurrency: number; logger: Logger },
 ): Promise<void> {
   for (const name of Object.values(JOB_NAMES)) {
     const policy = JOB_POLICIES[name];
@@ -64,7 +64,6 @@ export async function registerConsumers(
           const started = Date.now();
           const finalAttempt = job.retryCount >= policy.retryLimit;
           try {
-            await opts.beforeJob?.(name);
             const result = await (
               runner[name] as (d: unknown, r: { finalAttempt: boolean }) => Promise<unknown>
             )(job.data, { finalAttempt });

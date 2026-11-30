@@ -17,14 +17,14 @@ Requires Node.js 22 or newer.
 | Command                                                                                                  | What it does                                                                                                                      |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `traces`                                                                                                 | Interactive picker → redaction review → upload.                                                                                   |
-| `traces upload <session…> [--publish] [--yes] [--title <t>] [--agent <a>] [--no-ner] [--json] [--force]` | Non-interactive upload. Without sessions it opens the picker.                                                                     |
+| `traces upload <session…> [--publish] [--yes] [--title <t>] [--agent <a>] [--no-ner] [--ner-model small\|large] [--json] [--force]` | Non-interactive upload. Without sessions it opens the picker.                                                                     |
 | `traces login [--no-browser]`                                                                            | Log in with a one-time code approved in the browser (works over SSH).                                                             |
 | `traces logout`                                                                                          | Revoke and delete the stored login.                                                                                               |
 | `traces whoami`                                                                                          | Show the logged-in account.                                                                                                       |
 | `traces list [--agent <a>] [--json] [--limit <n>]`                                                       | List local sessions, newest first.                                                                                                |
-| `traces preview <session> [--out <file>] [--no-ner] [--surrogates]`                                      | Print the exact redacted JSON that would be uploaded. No network, no login. Exit code 2 if the trace would be blocked. `--surrogates` shows the training-ready form (synthetic values instead of placeholders). |
+| `traces preview <session> [--out <file>] [--no-ner] [--ner-model small\|large] [--surrogates]`           | Print the exact redacted JSON that would be uploaded. No network, no login. Exit code 2 if the trace would be blocked. `--surrogates` shows the training-ready form (synthetic values instead of placeholders). |
 | `traces config [get\|set\|add\|remove\|edit\|path]`                                                      | Redaction settings in `~/.config/traces/redact.toml`.                                                                             |
-| `traces doctor`                                                                                          | Detected agents and session counts, paths, NER model status, CLI/redactor versions vs. the server, Claude Code retention warning. |
+| `traces doctor`                                                                                          | Detected agents and session counts, paths, NER model status (both models), CLI/redactor versions vs. the server, Claude Code retention warning. |
 | `traces pull <collection-url-or-id> [--format canonical\|openai-chat] [--replacements surrogates\|placeholders] [--out <file>]` | Download a collection as a zip dataset. Redacted values are realistic synthetic values unless `--replacements placeholders`. |
 
 A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
@@ -55,12 +55,17 @@ TRACES_TOKEN=… npx @traces-host/cli upload 0199ab12 --yes
   identities and remotes, your GitHub username), sensitive-file suppression (`.env`, keys,
   credentials…), ~500 secret rules ported from betterleaks, entropy detection, PII rules,
   path and infrastructure rewriting (the project root becomes `/workspace/project`), metadata
-  scrubbing and an optional local NER model for person/organization/location names
-  (bert-base-NER, ~110 MB, downloaded once after asking; `--no-ner` or `ner = false` to skip).
+  scrubbing and an optional local NER model, downloaded once after asking:
+  - `small` (default): bert-base-NER, ~110 MB, person/organization/location names.
+  - `large`: openai/privacy-filter, ~950 MB, slower and can use about 4 GB of memory; also finds
+    emails, phone numbers, addresses, account numbers, private URLs, dates and secrets.
+
+  Choose with `ner_model` in `redact.toml` or `--ner-model small|large`; skip with `--no-ner`
+  or `ner = false`.
 - A verification pass re-scans the output. If anything high-confidence survives, the trace is
   **blocked** and never uploaded.
-- The server runs the redactor again (with a larger NER model) before a draft is shown, and
-  you review every redaction on the website before publishing.
+- **This is the only redaction pass.** The server stores the trace as uploaded and does not
+  re-scan it. You review every redaction on the website before publishing.
 - Identity hints are used only locally and are never uploaded. Your login is stored in the OS
   keychain (or `~/.config/traces/credentials.json` with mode 0600 when no keychain is
   available).
@@ -71,6 +76,7 @@ TRACES_TOKEN=… npx @traces-host/cli upload 0199ab12 --yes
 deny = ["Acme Corp", "project-falcon"]   # always redact these
 allow = ["my-public-oss-name"]           # never redact these
 ner = true                               # local name detection
+ner_model = "small"                      # or "large" (more PII types, ~950 MB, ~4 GB RAM)
 keep_project_name = false                # true keeps the project folder name
 ```
 

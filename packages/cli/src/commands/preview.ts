@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { AgentId } from "@traces-host/format";
 import { applySurrogates } from "@traces-host/redact";
+import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { prepareTrace } from "../core/redaction.js";
 import { discover, resolveSession } from "../core/sessions.js";
@@ -13,6 +14,7 @@ import { blockedLines, reportLines, setupRedaction } from "./common.js";
 export interface PreviewOptions {
   out?: string;
   ner: boolean;
+  nerModel?: NerModelChoice;
   agent?: AgentId;
   /** Print the training-ready form (synthetic values) instead of the upload. */
   surrogates?: boolean;
@@ -29,6 +31,7 @@ export async function runPreview(
 ): Promise<number> {
   const rctx = await setupRedaction(ctx, {
     ner: opts.ner,
+    nerModel: opts.nerModel,
     allowDownloadPrompt: true,
     fetchGithub: false,
   });

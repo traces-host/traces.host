@@ -20,7 +20,7 @@ const PHASE_LABEL: Record<UploadItem["phase"], string> = {
   create: "starting",
   upload: "uploading",
   complete: "finishing",
-  processing: "server redaction",
+  processing: "processing",
   done: "done",
 };
 

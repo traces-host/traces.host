@@ -1,5 +1,4 @@
 import type { Trace } from "@traces-host/format";
-import type { NerBackend, RedactOptions, RedactResult } from "@traces-host/redact";
 import type { Clock } from "./clock.js";
 import type { ServiceConfig } from "./config.js";
 import type { Database } from "./db/client.js";
@@ -7,13 +6,13 @@ import type { Logger } from "./logger.js";
 import type { JobQueue } from "./queue/jobs.js";
 import type { BlobStore } from "./storage/blob-store.js";
 
-/** Redaction engine entry points, injected so tests can mock them. */
+/**
+ * Redaction entry points, injected so tests can mock them. Automatic redaction runs only in
+ * the CLI; the server applies the manual redactions an owner asks for on the review page.
+ */
 export interface RedactDeps {
-  redactTrace(trace: Trace, opts: RedactOptions): Promise<RedactResult>;
   /** Also adds `count` to the returned trace's `redaction.counts.manual`. */
   applyManualRedactions(trace: Trace, strings: string[]): { trace: Trace; count: number };
-  /** Server NER backend (privacy-filter). null → rules-only server pass. */
-  ner: NerBackend | null;
 }
 
 /** Everything a service needs. Build once per process and pass to `createServices`. */
@@ -29,8 +28,8 @@ export interface ServiceContext {
   fetch?: typeof fetch;
 }
 
-/** Real redaction engine from @traces-host/redact. */
-export async function defaultRedactDeps(ner: NerBackend | null = null): Promise<RedactDeps> {
+/** Real manual redaction from @traces-host/redact. */
+export async function defaultRedactDeps(): Promise<RedactDeps> {
   const mod = await import("@traces-host/redact");
-  return { redactTrace: mod.redactTrace, applyManualRedactions: mod.applyManualRedactions, ner };
+  return { applyManualRedactions: mod.applyManualRedactions };
 }

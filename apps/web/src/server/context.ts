@@ -87,8 +87,8 @@ async function build(): Promise<Services> {
   const queue = new SendOnlyQueue(config.databaseUrl, (err) =>
     logger.error({ err }, "pg-boss error"),
   );
-  // Web only needs manual redaction (applyManualRedactions); server NER runs in the worker.
-  const redact = await defaultRedactDeps(null);
+  // Web only needs manual redaction (applyManualRedactions); automatic redaction runs in the CLI.
+  const redact = await defaultRedactDeps();
   return createServices(
     { db, blobs, queue, clock: systemClock, config: config.service, redact, logger },
     { mintApiKey: clerkMintApiKey },

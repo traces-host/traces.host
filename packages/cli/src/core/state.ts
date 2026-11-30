@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { readJsonFile, writeFileAtomic } from "../util/fs.js";
 import { sha256Hex } from "../util/hash.js";
+import { NerModelChoice } from "./config.js";
 
 export const UploadRecord = z.object({
   traceId: z.string(),
@@ -18,17 +19,31 @@ export const UploadRecord = z.object({
 });
 export type UploadRecord = z.infer<typeof UploadRecord>;
 
-export const LocalState = z.object({
+const LocalStateObject = z.object({
   version: z.literal(1).default(1),
   uploads: z.record(z.string(), UploadRecord).default({}),
   /** ISO time the use-at-your-own-risk + CC0 disclaimer was accepted. */
   disclaimerAcceptedAt: z.string().nullable().default(null),
   /** Last GitHub username seen from /me (lets offline previews use it as a redaction hint). */
   githubUsername: z.string().nullable().default(null),
-  /** "declined" once the user said no to the NER model download (cleared by `config set ner true`). */
-  nerDownload: z.enum(["declined"]).nullable().default(null),
+  /**
+   * NER models whose download the user declined; they are not offered again. Cleared by
+   * `config set ner true`; `config set ner_model <m>` clears that model.
+   */
+  nerDeclined: z.array(NerModelChoice).default([]),
 });
-export type LocalState = z.infer<typeof LocalState>;
+
+/** Older CLIs stored `nerDownload: "declined"`; there was only the small model then. */
+function migrateLegacy(raw: unknown): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const { nerDownload, ...rest } = raw as Record<string, unknown>;
+  if (nerDownload === "declined" && !("nerDeclined" in rest))
+    return { ...rest, nerDeclined: ["small"] };
+  return rest;
+}
+
+export const LocalState = z.preprocess(migrateLegacy, LocalStateObject);
+export type LocalState = z.infer<typeof LocalStateObject>;
 
 export function emptyState(): LocalState {
   return LocalState.parse({});

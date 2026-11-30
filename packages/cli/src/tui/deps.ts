@@ -4,8 +4,9 @@ import { detectAgents } from "@traces-host/parsers";
 import { openUrl } from "../commands/auth.js";
 import { claudeRetentionDays, retentionWarning } from "../commands/doctor.js";
 import { fetchMe, login } from "../core/auth.js";
+import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
-import { loadNer, NER_MODEL, prepareTrace, RedactionContext } from "../core/redaction.js";
+import { loadNer, nerModelInfo, prepareTrace, RedactionContext } from "../core/redaction.js";
 import { discover, SummaryCache, sessionState } from "../core/sessions.js";
 import type { LocalState } from "../core/state.js";
 import { uploadPrepared } from "../core/upload.js";
@@ -15,6 +16,8 @@ export interface TuiOptions {
   agent?: AgentId | null;
   publish?: boolean;
   ner: boolean;
+  /** --ner-model; overrides `ner_model` from redact.toml. */
+  nerModel?: NerModelChoice;
 }
 
 /** Wires the TUI to the real filesystem, parsers, redactor and API. */
@@ -54,10 +57,15 @@ export async function createTuiDeps(
   }
 
   const nerEnabled = config.ner && opts.ner;
+  const model = opts.nerModel ?? config.ner_model;
+  const nerModel = nerModelInfo(model);
+  // Naming the model on the command line is an explicit ask, so it is offered even if declined before.
+  const declined = () => state.nerDeclined.includes(model) && opts.nerModel === undefined;
 
   return {
     warnings,
     notice,
+    nerModel,
     initialAgent: opts.agent ?? null,
     initialPublish: opts.publish,
     flush: () => cache.flush(),
@@ -65,10 +73,10 @@ export async function createTuiDeps(
     summarize: (ref) => cache.summarize(ref),
     sessionState: (ref) => sessionState(ref, state),
     async nerReadiness(): Promise<NerReadiness> {
-      if (!nerEnabled || state.nerDownload === "declined") return "off";
+      if (!nerEnabled || declined()) return "off";
       try {
         const mod = await import("@traces-host/redact-ner");
-        return (await mod.isNerModelCached(NER_MODEL, ctx.paths.modelsDir))
+        return (await mod.isNerModelCached(nerModel.id, ctx.paths.modelsDir))
           ? "ready"
           : "needs-download";
       } catch {
@@ -78,15 +86,19 @@ export async function createTuiDeps(
     async initRedaction(allowDownload, onProgress) {
       await mePromise;
       const { backend, status } = await loadNer({
-        enabled: nerEnabled && (allowDownload || state.nerDownload !== "declined"),
+        enabled: nerEnabled && (allowDownload || !declined()),
+        model,
         modelsDir: ctx.paths.modelsDir,
         warn: (m) => warnings.push(m),
         confirmDownload: async () => allowDownload,
         onProgress,
       });
-      if (status === "declined") {
+      if (status === "declined" || (status === "loaded" && state.nerDeclined.includes(model))) {
         state = await ctx.state.update((s) => {
-          s.nerDownload = "declined";
+          s.nerDeclined =
+            status === "declined"
+              ? [...new Set([...s.nerDeclined, model])]
+              : s.nerDeclined.filter((m) => m !== model);
         });
       }
       rctx = new RedactionContext(config, githubUsername, backend);

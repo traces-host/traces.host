@@ -219,13 +219,24 @@ describe("traces config", () => {
     expect((await ctx.loadConfig()).deny).toEqual(["falcon"]);
   });
 
-  it("re-enabling NER clears a declined download", async () => {
+  it("re-enabling NER clears every declined download", async () => {
     const ctx = await testContext();
     await ctx.state.update((s) => {
-      s.nerDownload = "declined";
+      s.nerDeclined = ["small", "large"];
     });
     await runConfigSet(ctx, "ner", ["true"]);
-    expect((await ctx.state.read()).nerDownload).toBeNull();
+    expect((await ctx.state.read()).nerDeclined).toEqual([]);
+  });
+
+  it("choosing a NER model clears only that model's declined download", async () => {
+    const ctx = await testContext();
+    await ctx.state.update((s) => {
+      s.nerDeclined = ["small", "large"];
+    });
+    await runConfigSet(ctx, "ner_model", ["large"]);
+    expect((await ctx.loadConfig()).ner_model).toBe("large");
+    expect((await ctx.state.read()).nerDeclined).toEqual(["small"]);
+    await expect(runConfigSet(ctx, "ner_model", ["xl"])).rejects.toThrow(/small, large/);
   });
 });
 

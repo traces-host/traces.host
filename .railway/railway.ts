@@ -15,7 +15,6 @@ import {
   project,
   ref,
   service,
-  volume,
 } from "railway/iac";
 
 const REPO = "traces-host/traces.host";
@@ -36,10 +35,6 @@ const SHARED_WATCH = [
 export default defineRailway(() => {
   const db = postgres("Postgres");
   const storage = bucket("Bucket", { region: "iad" });
-  // Privacy-filter model cache (~900 MB), so it is downloaded once rather than on every deploy.
-  // Size and region are pinned to what Railway provisioned (US East, where the services run):
-  // leaving them unset makes every plan propose resetting them, which Railway marks destructive.
-  const models = volume("worker-models", { sizeMB: 5000, region: "us-east4-eqdc4a" });
 
   // Variables both services read (packages/core-server/src/config.ts).
   const common = {
@@ -89,21 +84,18 @@ export default defineRailway(() => {
     source: github(REPO, { branch: "main" }),
     build: {
       buildCommand: "pnpm --filter @traces-host/worker build",
-      watchPatterns: ["/apps/worker/**", "/packages/redact-ner/**", ...SHARED_WATCH],
+      watchPatterns: ["/apps/worker/**", ...SHARED_WATCH],
     },
     start: "node apps/worker/dist/index.js",
     // On SIGTERM the worker stops taking jobs and gives active ones 60 s before SIGKILL.
     deploy: { drainingSeconds: 75 },
-    volumeMounts: { "/data": models },
     env: {
       ...common,
-      NER_ENABLED: "true",
-      NER_CACHE_DIR: "/data/models",
       WORKER_CONCURRENCY: "2",
     },
   });
 
   return project("traces.host", {
-    resources: [db, storage, models, web, worker],
+    resources: [db, storage, web, worker],
   });
 });

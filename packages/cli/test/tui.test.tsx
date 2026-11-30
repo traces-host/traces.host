@@ -403,7 +403,8 @@ describe("App flow", () => {
     await tick(200);
     expect(ui.lastFrame()).toContain("title of sess-0000");
     await type(ui.stdin, " ", "j", " ", KEYS.enter);
-    expect(ui.lastFrame()).toContain("Download the local name-detection model?");
+    expect(ui.lastFrame()).toContain("Download the small local NER model?");
+    expect(ui.lastFrame()).toContain("bert-base-NER");
     await type(ui.stdin, "n");
     expect(deps.initRedaction).toHaveBeenCalledWith(false, expect.any(Function));
     await tick(30);

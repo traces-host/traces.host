@@ -26,7 +26,7 @@ traces.host is a public library of high-quality coding-agent traces:
 | License | **CC0-1.0** for every published trace (accepted at publish time) |
 | Publish flow | Upload → private draft → review on web → Publish (`--publish` skips review) |
 | Agents (v1) | Claude Code, Codex CLI, Pi, OpenCode, Gemini CLI |
-| Redaction | Rules + entropy + local NER. Runs in the CLI **and** again on the server. Nothing is sent to third parties. |
+| Redaction | Rules + entropy + local NER. Runs **only in the CLI**, on the user's machine; the server does not re-scan uploads. Nothing is sent to third parties. |
 
 ---
 
@@ -65,7 +65,7 @@ traces.host is a public library of high-quality coding-agent traces:
 
 Principles:
 - **Raw sessions never leave the user's machine.** Only redacted canonical v1 JSON is uploaded. The server never stores or sees originals, which also means it cannot un-redact anything.
-- **Defense in depth.** The server re-runs the full redactor (it may be a newer version than the CLI's) and **fails closed**: new findings get redacted and flagged in the draft, and severe findings quarantine the trace.
+- **Client-only redaction.** The CLI is the only automatic redaction pass and **fails closed** (its verification pass blocks uploads with surviving high-confidence hits). The server rejects uploads without a client redaction summary and can refuse redactor versions with known bugs (`MIN_REDACTOR_VERSION`), but it does not scan content. Owners review every draft and can redact more on the web.
 - **One service layer.** Route handlers (CLI/REST) and server actions (web) both call `apps/web/src/server/services/*`.
 - **Postgres does everything at first**: data, full-text search, job queue (pg-boss), rate limits. No Redis, no separate search engine until scale requires one. Search sits behind an interface so it can be swapped later.
 
@@ -178,8 +178,9 @@ Export conversions (in `packages/format/convert/*`): **[DECISION]** v1 ships `ca
 5. **PII rules:** emails, phone numbers (libphonenumber-js), public IPv4/IPv6 (loopback and RFC1918 kept), MAC addresses, credit cards (Luhn), SSNs, IBANs, GPS coordinates, street-address heuristics.
 6. **Paths and infrastructure:** the session's project root becomes **`/workspace/project`** (decided: generalized by default, because folder names reveal clients and products; opt in with `keep_project_name = true`), other home paths become `~/…`, and usernames are stripped from all paths. Hostnames and internal domains are matched from hints plus `*.local`, `*.internal`, `*.corp`. Git remote URLs become `github.com/<owner>/<repo>` placeholders. **[DECISION]** Commit SHAs are replaced with consistent fake SHAs, because real ones can be looked up to find a public repo's author.
 7. **NER (local model):** runs on **natural-language text** (user messages, assistant text, reasoning, code comments in tool output, within a size limit). Loaded lazily from `packages/redact-ner`, with weights downloaded once to `~/.cache/traces/models` and checked against a checksum.
-   - **CLI:** `Xenova/bert-base-NER` (PER/ORG/LOC, about 108 MB int8), downloaded on first use after asking. `--no-ner` turns it off. **[DECISION]** NER runs `onnxruntime-node` directly (tokenizer from `@huggingface/tokenizers`) instead of transformers.js v4, because v4 needs Node ≥ 26.4 and that would raise the CLI's minimum Node version. If ONNX can't load (unsupported platform), the CLI warns and continues, and the server pass still covers it.
-   - **Server (worker):** additionally runs **`openai/privacy-filter`** (Apache-2.0, ONNX, spans: person, email, phone, address, account number, URL, date, secret; about 800–900 MB q4), so server coverage goes beyond the CLI's. A worker sized at about 4 GB RAM is needed. Tool output is processed within a byte budget per trace.
+   - **CLI:** `Xenova/bert-base-NER` (PER/ORG/LOC, about 108 MB int8), downloaded on first use after asking. `--no-ner` turns it off. **[DECISION]** NER runs `onnxruntime-node` directly (tokenizer from `@huggingface/tokenizers`) instead of transformers.js v4, because v4 needs Node ≥ 26.4 and that would raise the CLI's minimum Node version. If ONNX can't load (unsupported platform), the CLI warns, continues without NER and flags the trace `ner_disabled`.
+   - **CLI, large model (`ner_model = "large"` / `--ner-model large`):** **`openai/privacy-filter`** (Apache-2.0, ONNX, spans: person, email, phone, address, account number, URL, date, secret; about 950 MB q4 download, can use about 4 GB RAM). Opt-in because of its size. Tool output is processed within a byte budget per trace.
+   - **Server:** none. The worker no longer loads a model or redacts.
    - ai4privacy models are **excluded** (CC-BY-NC license).
 8. **Metadata scrubbing:** session ids, request ids and message UUIDs are re-keyed. Timestamps are reduced to day precision and per-message timestamps become offsets from the start (keeps durations, removes time-of-day). `gitBranch` is dropped. Agent versions are kept.
 9. **Verification pass:** the full detector stack runs again on the **output**. Any remaining high-confidence hit **blocks the upload** (fail closed) and is shown to the user.
@@ -315,7 +316,7 @@ Blobs: `traces/<id>/r<rev>.json.gz` and `exports/<id>.zip`. Incoming uploads go 
 1. CLI: `POST /api/v1/uploads {agent, source_key_hash, size, sha256, client versions}` → `{uploadId, presignedPutUrl}`. Size cap **[DECISION] 50 MB compressed / 200 MB decompressed**.
 2. CLI: `PUT` the gzipped redacted canonical JSON to the bucket.
 3. CLI: `POST /api/v1/uploads/:id/complete` → trace row in `processing`, `trace.process` job enqueued.
-4. Worker: stream-gunzip with a decompressed-size guard → zod-validate v1 → **server redaction pass** (same engine, current version, NER on) → compute metadata → build `header_vector` + search chunks → write the blob → status `draft` (or `published` if `--publish` and no new high-severity findings; otherwise held as a draft with flags).
+4. Worker: stream-gunzip with a decompressed-size guard → zod-validate v1 (a client redaction summary is required) → compute metadata → build `header_vector` + search chunks → write the blob exactly as redacted by the CLI → status `draft` (or `published` if `--publish`). Risk flags come from the CLI's summary.
 5. The CLI polls `GET /api/v1/traces/:id` until it's ready and prints the link.
 
 Minimum content gate: at least 1 user message and 1 assistant message. Anything trivially empty is rejected.
@@ -418,10 +419,10 @@ Rate limiting is a Postgres token bucket per user and per IP on uploads, votes, 
 | 0 | Scaffold | Monorepo, tooling, CI, empty packages |
 | 1 | Format | `packages/format` + FORMAT.md + JSON Schema |
 | 2 | Parsers | 5 adapters (incl. zstd, SQLite schema detection, Gemini replay, Codex cross-file subagents) + fixtures + discovery |
-| 3 | Redaction | Engine, betterleaks rule port, entropy, hints, bert-NER (CLI) + privacy-filter (server) backends, corpora + CI gates |
+| 3 | Redaction | Engine, betterleaks rule port, entropy, hints, bert-NER + privacy-filter backends (both CLI), corpora + CI gates |
 | 4 | Offline CLI | `list`, `preview`, `config`, `doctor`, TUI picker/review (useful before the server exists) |
 | 5 | Web foundation | Next.js + Clerk + Drizzle schema/migrations + storage + worker skeleton (Railway staging set up **after your approval**) |
-| 6 | Auth + upload | Device-code login, tokens, upload pipeline, server redaction, drafts review + publish |
+| 6 | Auth + upload | Device-code login, tokens, upload pipeline, drafts review + publish |
 | 7 | Viewing | Trace viewer, profiles, downloads |
 | 8 | Search | FTS, filters, sorting |
 | 9 | Reputation | Votes, weights, quality, ranking, presets |

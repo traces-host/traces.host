@@ -48,7 +48,7 @@ export default async function DraftPage({ params }: Props) {
     detail.status !== "draft"
       ? `Only drafts can be published (this one is ${detail.status})`
       : detail.blocked
-        ? "Server verification failed; this trace cannot be published"
+        ? "Blocked by server verification; a moderator must clear it before it can be published"
         : undefined;
 
   return (
@@ -98,8 +98,8 @@ export default async function DraftPage({ params }: Props) {
       {processing ? (
         <Callout tone="info" title="Processing" icon={<Spinner />}>
           <p>
-            The server is verifying the upload, re-running the secret scan and indexing it. This
-            page refreshes automatically.
+            The server is validating and indexing the upload (redaction already happened on your
+            machine). This page refreshes automatically.
           </p>
         </Callout>
       ) : null}
@@ -115,10 +115,11 @@ export default async function DraftPage({ params }: Props) {
       {detail.blocked ? (
         <Callout tone="danger" title="Blocked: server verification failed">
           <p>
-            After its own redaction pass, the server still found unredacted high-severity items (for
-            example API keys or private keys), so the trace was quarantined and cannot be published.
-            Redact the flagged text below and a moderator can clear it, or delete this trace, fix
-            your redaction settings and upload the session again.
+            When this trace was uploaded, the server verification pass (since retired: redaction now
+            happens only in the CLI) found unredacted high-severity items, for example API keys or
+            private keys, so the trace was quarantined and cannot be published. Redact the flagged
+            text below and a moderator can clear it, or delete this trace and upload the session
+            again with the latest CLI.
           </p>
         </Callout>
       ) : null}
@@ -136,6 +137,10 @@ export default async function DraftPage({ params }: Props) {
           tone="warn"
           title={`${highRisk.length} high-severity risk flag${highRisk.length === 1 ? "" : "s"}`}
         >
+          <p>
+            Reported by the CLI's redaction on your machine. Check the conversation before you
+            publish; the server does not scan it again.
+          </p>
           <ul className="list-disc pl-4">
             {highRisk.map((f) => (
               <li key={`${f.code}-${f.message}`}>{f.message}</li>

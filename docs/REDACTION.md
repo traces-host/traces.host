@@ -1,6 +1,6 @@
 # Redaction
 
-Coding-agent sessions are full of things that must not be published: API keys, tokens, passwords, emails, names, home directories, internal hostnames, client names. traces.host redacts them **on your machine, before upload**, runs a second pass on the server, and then shows you every redaction for review before anything becomes public.
+Coding-agent sessions are full of things that must not be published: API keys, tokens, passwords, emails, names, home directories, internal hostnames, client names. traces.host redacts them **only on your machine, before upload**, and then shows you every redaction for review before anything becomes public. The server never redacts or re-scans what you upload.
 
 > **Use at your own risk.** Redaction is automated. It is thorough, but it cannot be perfect. You are responsible for reviewing each draft before you publish it. See the [Disclaimer](/disclaimer).
 
@@ -8,7 +8,7 @@ Coding-agent sessions are full of things that must not be published: API keys, t
 
 1. **CLI (local).** The full pipeline below runs on the canonical trace in the CLI. The raw session never leaves your machine. `traces preview <session>` prints exactly what would be uploaded.
 2. **Verification (local).** The detectors run again on the redacted output. Any remaining high-confidence hit **blocks the upload** and is shown to you (fail closed).
-3. **Server pass.** After upload, the server re-runs the secret, PII and entropy detectors (and, when enabled on the worker, a larger NER model) and redacts anything new. If it finds new high-severity items (secrets, private keys, credentials in URLs, card numbers, SSNs, IBANs), the trace stays a private draft even if you asked to publish it, and a published trace that you re-uploaded goes back to draft. If a final verification still finds unredacted items, the trace is **blocked**: it is quarantined and cannot be published until a moderator clears it (or you delete it and upload again with an updated CLI).
+3. **Upload.** The server validates the format and stores the trace exactly as the CLI redacted it, together with the CLI's redaction counts and risk flags. It does not run any detectors, so what the CLI misses stays in the trace until you redact it yourself. Uploads without a client redaction summary (anything not redacted by the traces CLI) are rejected.
 4. **You.** The draft review page highlights every placeholder, lists the risk flags, and lets you select any text and **Redact selection**. Manual redactions replace every exact occurrence in the trace (messages, tool input and output, subagents) and save a new revision; older revisions are deleted.
 
 ## What is detected
@@ -21,7 +21,7 @@ Coding-agent sessions are full of things that must not be published: API keys, t
 | Entropy                  | Long random-looking tokens (base64, hex, alphanumeric), with a lower threshold next to words like `token` or `secret`. Known non-secrets (UUIDs, lockfile integrity hashes) are allowed.                                                                                                                                                                           |
 | PII                      | Emails, phone numbers, public IP addresses (loopback and private ranges kept), MAC addresses, credit cards (Luhn-checked), SSNs, IBANs, GPS coordinates, street addresses.                                                                                                                                                                                         |
 | Paths and infrastructure | Your project root becomes `/workspace/project` (set `keep_project_name = true` to keep it), other home paths become `~/…`, usernames are removed from paths, internal hostnames and domains are replaced, git remote URLs become placeholders, and commit SHAs become consistent fake SHAs.                                                                        |
-| Names (NER)              | A local named-entity model (BERT NER, about 108 MB, downloaded once after asking) finds person, organization and location names in natural-language text. `--no-ner` or `ner = false` turns it off.                                                                                                                                                                |
+| Names and PII (NER)      | A local named-entity model, downloaded once after asking, finds names in natural-language text. Pick it with `ner_model` or `--ner-model`: **small** (default, bert-base-NER, about 110 MB) finds person, organization and location names; **large** (openai/privacy-filter, about 950 MB, slower, can use about 4 GB of memory) also finds emails, phone numbers, addresses, account numbers, private URLs, dates and secrets. `--no-ner` or `ner = false` turns it off. |
 | Metadata                 | Session, request and message ids are re-keyed; timestamps keep the day only (message times become offsets); git branch names are dropped.                                                                                                                                                                                                                          |
 
 ## Placeholders
@@ -54,7 +54,7 @@ Limitations: traces uploaded by an older CLI have no shapes, so their replacemen
 
 ## Risk flags
 
-Each trace carries risk flags that explain what deserves a closer look, for example "read .env", "names found by NER", "high entropy near 'token'", or "server found new secrets". High-severity flags are shown prominently on the draft page and in the CLI review screen.
+Each trace carries risk flags that explain what deserves a closer look, for example "read .env", "names found by NER", "high entropy near 'token'", or "NER did not run". The CLI computes them and uploads them with the trace. High-severity flags are shown prominently on the draft page and in the CLI review screen.
 
 ## Configuring it
 
@@ -64,6 +64,7 @@ Each trace carries risk flags that explain what deserves a closer look, for exam
 deny = ["Acme Corp", "project-falcon", "internal.acme.dev"]
 allow = ["my-public-oss-name"]
 ner = true
+ner_model = "small"   # or "large"
 keep_project_name = false
 ```
 
@@ -72,7 +73,8 @@ Put your employer, clients, product code names and internal domains in `deny`. U
 ## Limitations
 
 - **Unusual secrets slip through.** Custom token formats, secrets split across lines or string concatenations, and encoded values (base64, hex dumps) can evade rules and entropy checks.
-- **NER is imperfect.** It misses some names (especially unusual or non-Western ones and names inside code) and sometimes redacts ordinary words. It does not understand context.
+- **NER is imperfect.** It misses some names (especially unusual or non-Western ones and names inside code) and sometimes redacts ordinary words. It does not understand context. The large model catches more kinds of personal data than the small one, but neither is complete.
+- **There is no second pass.** Redaction runs once, in the CLI. If NER is off or could not load, or the CLI is out of date, nothing on the server makes up for it.
 - **Code is not a secret.** Proprietary source code, business logic, database schemas and internal APIs are kept unless they match a rule or your `deny` list.
 - **Context leaks.** A trace can reveal who you are or what you work on without containing any single sensitive token (for example a distinctive bug in a known product).
 - **Truncation is not redaction.** Tool output over 64 KB is truncated, but the first 64 KB is kept and redacted like everything else.

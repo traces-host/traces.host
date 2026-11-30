@@ -5,7 +5,7 @@ schema `pgboss`) and calls services from `@traces-host/core-server`.
 
 | Queue                  | Trigger                      | What it does                                                                                                                              |
 | ---------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `trace.process`        | `POST /uploads/:id/complete` | gunzip (200 MB guard) → validate → server redaction (+ privacy-filter NER) → metadata → blob → search index → draft/published/quarantined |
+| `trace.process`        | `POST /uploads/:id/complete` | gunzip (200 MB guard) → validate (client redaction summary required) → metadata → blob → search index → draft/published                 |
 | `export.build`         | `POST /exports`              | streams traces into JSONL shards inside a zip, multipart-uploaded to the bucket                                                           |
 | `reputation.recompute` | daily 03:00 UTC              | re-weights votes and rebuilds counters, reputation and scores from the vote table + penalty ledger                                        |
 | `ranking.hot-refresh`  | every 15 min                 | recomputes `hot_score` for traces published in the last 30 days                                                                           |
@@ -23,20 +23,21 @@ pnpm --filter @traces-host/worker build   # tsdown → dist/index.js (workspace 
 pnpm --filter @traces-host/worker start   # node dist/index.js
 ```
 
-`onnxruntime-node`, `pg-boss`, `@huggingface/tokenizers` and `pino` stay external (native code or
-runtime-loaded) and are listed as worker dependencies so they resolve from `apps/worker/node_modules`.
+`pg-boss` and `pino` stay external (runtime-loaded) and are listed as worker dependencies so they
+resolve from `apps/worker/node_modules`.
+
+The worker does not redact. Traces are redacted only on the user's machine by the CLI; uploads
+without a client redaction summary fail processing.
 
 ## Railway service
 
-Same repo as `web`, separate service. Both are declared, with their variables and the volume, in
+Same repo as `web`, separate service. Both are declared, with their variables, in
 [`.railway/railway.ts`](../../.railway/railway.ts); setup steps are in
 [docs/DEPLOY.md](../../docs/DEPLOY.md).
 
 - **Build:** Railpack installs with pnpm, then `pnpm --filter @traces-host/worker build`.
 - **Start:** `node apps/worker/dist/index.js`, restart on failure (Railway's default). SIGTERM
   triggers a graceful stop (active jobs get 60 s; `drainingSeconds` is 75).
-- **Memory:** ~4 GB when the privacy-filter NER model is enabled.
-- **Volume:** mount at `/data` so the NER model in `NER_CACHE_DIR` survives deploys.
 - Migrations run in the `web` service's pre-deploy command, not in the worker.
 
 ## Environment
@@ -53,7 +54,5 @@ Every variable, with comments: [`.env.example`](.env.example).
 | `S3_PRESIGN_CHECKSUM`                          | no       | default `true`; sign `x-amz-checksum-sha256` into upload URLs                                |
 | `APP_URL`                                      | no       | public origin used in dataset cards                                                          |
 | `GITHUB_TOKEN`                                 | no       | raises the GitHub API rate limit for `github.refresh`                                        |
-| `NER_ENABLED`                                  | no       | default `true`; when the model can't load the worker logs a warning and continues rules-only |
-| `NER_CACHE_DIR`                                | no       | default `/data/models`                                                                       |
 | `WORKER_CONCURRENCY`                           | no       | default `2` (`trace.process` local concurrency)                                              |
 | `LOG_LEVEL`                                    | no       | default `info`                                                                               |

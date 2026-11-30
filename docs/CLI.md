@@ -33,10 +33,10 @@ Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (
 | `traces list`              | Lists local sessions (`--agent`, `--limit`, `--json`).                                                                                                                                                                                                                  |
 | `traces preview <session>` | Prints the exact redacted JSON that would be uploaded. Works offline and without logging in. `-o file` writes it to a file. `--surrogates` shows the training-ready form instead (placeholders replaced by synthetic values, as in downloads and exports).               |
 | `traces config …`          | Shows or edits redaction settings: `get`, `set`, `add`, `remove`, `edit`, `path`.                                                                                                                                                                                       |
-| `traces doctor`            | Checks detected agents, paths, the NER model and server compatibility.                                                                                                                                                                                                  |
+| `traces doctor`            | Checks detected agents, paths, both NER models and server compatibility.                                                                                                                                                                                                |
 | `traces pull <collection>` | Builds and downloads a collection export (zip). `--format canonical\|openai-chat`, `--replacements surrogates\|placeholders` (default `surrogates`: redacted values become realistic synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)), `-o file`. |
 
-Global options: `--api <url>` (or `TRACES_API_URL`) to point at another server, `--no-ner` to skip the local name detector, `--debug`.
+Global options: `--api <url>` (or `TRACES_API_URL`) to point at another server, `--no-ner` to skip the local name detector, `--ner-model small|large` to pick the NER model for this run, `--debug`.
 
 ## Picker keys
 
@@ -64,10 +64,22 @@ TRACES_TOKEN=<your-api-key> npx @traces-host/cli upload --yes ./session.jsonl
 deny = ["Acme Corp", "project-falcon"]   # always redacted (company, client, product names)
 allow = ["my-public-oss-name"]           # never redacted
 ner = true                               # local name/organization detector
+ner_model = "small"                      # "small" or "large" (see below)
 keep_project_name = false                # true keeps your project folder name instead of /workspace/project
 ```
 
-Change it with `traces config set ner false`, `traces config add deny "Acme Corp"`, or `traces config edit`. See [Redaction](REDACTION.md) for what is detected.
+Change it with `traces config set ner_model large`, `traces config set ner false`, `traces config add deny "Acme Corp"`, or `traces config edit`. See [Redaction](REDACTION.md) for what is detected.
+
+### NER models
+
+Redaction runs only on your machine; the server does not scan uploads again. The NER model is the part that finds names and other personal data in prose, and you can choose its size:
+
+| `ner_model`         | Model                 | Download | Finds                                                                                              |
+| ------------------- | --------------------- | -------- | -------------------------------------------------------------------------------------------------- |
+| `small` (default)   | bert-base-NER         | ~110 MB  | person, organization and location names                                                            |
+| `large`             | openai/privacy-filter | ~950 MB  | names, emails, phone numbers, addresses, account numbers, private URLs, dates and secrets          |
+
+The large model is slower and can use about 4 GB of memory while redacting. Each model is downloaded once, after asking, to `~/.cache/traces/models` and checksum-verified. If you decline a download it isn't offered again until you run `traces config set ner true`, choose that model with `traces config set ner_model …`, or pass `--ner-model` explicitly. Non-interactive runs (`--yes`, `--json`) never download; they use the model only if it is already cached.
 
 ## Updating the same trace
 

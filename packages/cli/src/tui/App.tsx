@@ -1,7 +1,7 @@
 import type { SessionRef } from "@traces-host/parsers";
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PreparedTrace } from "../core/redaction.js";
+import { NER_MODELS, type PreparedTrace } from "../core/redaction.js";
 import { type DisplaySummary, sessionKey } from "../core/sessions.js";
 import { UPLOAD_CONCURRENCY } from "../core/upload.js";
 import { formatBytes } from "../util/format.js";
@@ -360,22 +360,21 @@ export function App({ deps }: { deps: TuiDeps }) {
           onVisible={onVisible}
         />
       );
-    case "ner":
+    case "ner": {
+      const model = deps.nerModel ?? NER_MODELS.small;
       return (
         <Box flexDirection="column">
-          <Text bold>Download the local name-detection model?</Text>
+          <Text bold>Download the {model.choice} local NER model?</Text>
           <Box marginY={1} flexDirection="column">
             <Text>
-              traces can detect person, organization and location names locally with a small NER
-              model
-            </Text>
-            <Text>
-              (bert-base-NER, about 110 MB, downloaded once to ~/.cache/traces/models and
+              traces can detect {model.detects} on this machine with a NER model ({model.name},
+              about {model.approxMb} MB, downloaded once to ~/.cache/traces/models and
               checksum-verified).
             </Text>
+            {model.resourceNote ? <Text>{model.resourceNote}</Text> : null}
             <Text dimColor>
-              Without it, names are still caught by identity hints, your denylist and the server's
-              pass.
+              Redaction happens only on your machine. Without the model, names are caught only by
+              identity hints and your deny list.
             </Text>
           </Box>
           <Text>
@@ -384,6 +383,7 @@ export function App({ deps }: { deps: TuiDeps }) {
           </Text>
         </Box>
       );
+    }
     case "review":
       return (
         <Review

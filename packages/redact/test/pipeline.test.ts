@@ -40,6 +40,7 @@ describe("redactTrace", () => {
       redactor_version: REDACTOR_VERSION,
       counts: r.report.counts,
       passes: [`${REDACTOR_VERSION} (client)`],
+      risk_flags: r.report.riskFlags,
       shapes: { [ph]: { kind: "token", prefix: "ghp_", length: 40, charset: "b62" } },
     });
     expect(r.report.shapes).toEqual(r.trace.redaction?.shapes);

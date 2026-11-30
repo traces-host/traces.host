@@ -107,6 +107,9 @@ describe("NER stage", () => {
     const r = await redactTrace(trace([user("hi Ada")]), { hints: H, mode: "client", ner });
     expect(texts(r.trace)[0]).toBe("hi Ada");
     expect(r.report.riskFlags.some((f) => f.code === "ner_failed")).toBe(true);
+    // The error detail (may contain local paths) stays out of the uploaded summary.
+    const uploaded = r.trace.redaction?.risk_flags?.find((f) => f.code === "ner_failed");
+    expect(uploaded?.message).toBe("NER failed and was skipped");
   });
 
   it("finds comment blocks", () => {
