@@ -398,3 +398,27 @@
     opacity: 0.5;
   }
 }
+
+/* Draft review: the redaction the reviewer jumped to (components/trace/redaction-nav.tsx). */
+@layer components {
+  [data-redaction-current],
+  [data-redaction-current]:focus-visible {
+    outline: 2px solid var(--warn);
+    outline-offset: 2px;
+  }
+  [data-redaction-current][data-redaction-flash] {
+    animation: th-redaction-flash 0.9s ease-out;
+  }
+}
+
+@keyframes th-redaction-flash {
+  0%,
+  35% {
+    outline-width: 3px;
+    outline-offset: 5px;
+  }
+  100% {
+    outline-width: 2px;
+    outline-offset: 2px;
+  }
+}

@@ -13,8 +13,9 @@ import type { ThemedToken } from "shiki/core";
 import { CheckIcon, CopyIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { highlight, resolveLang } from "@/lib/highlighter";
-import { segmentTokens } from "@/lib/placeholders";
+import { hasPlaceholderOf, segmentTokens } from "@/lib/placeholders";
 import { RedactionChip, RichText } from "./redaction-chip";
+import { useReveal } from "./reveal";
 
 /** Number of lines in `text` (a trailing newline doesn't start a new line). */
 export function countLines(text: string): number {
@@ -79,6 +80,14 @@ export const CodeBlock = memo(function CodeBlock({
     () => (collapsed ? firstLines(code, previewLines!) : code),
     [code, collapsed, previewLines],
   );
+  // Redaction navigation: expand when a matching placeholder is past the preview.
+  useReveal((category) => {
+    if (
+      collapsible &&
+      hasPlaceholderOf(code.slice(firstLines(code, previewLines!).length), category)
+    )
+      setExpanded(true);
+  });
   // Collapsible blocks grow with their content; only very long expanded output scrolls.
   const height = collapsible ? (expanded && total > 400 ? "48rem" : undefined) : maxHeight;
 

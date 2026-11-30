@@ -1,7 +1,7 @@
 "use client";
 
 import type { ToolCallPart, ToolKind, ToolMessage } from "@traces-host/format";
-import { type ComponentType, type ReactNode, useContext, useMemo } from "react";
+import { type ComponentType, type ReactNode, useContext, useMemo, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   BotIcon,
@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { formatDuration } from "@/lib/format";
+import { containsPlaceholder } from "@/lib/redaction-index";
 import {
   describeToolCall,
   type EditModel,
@@ -48,6 +49,7 @@ import {
 import { guessLanguage } from "@/lib/trace-rows";
 import { CodeBlock } from "../code-block";
 import { RichText } from "../redaction-chip";
+import { useReveal } from "../reveal";
 import {
   Chevron,
   ClampedMarkdown,
@@ -100,12 +102,18 @@ export function ToolCallView({
   const prefs = useContext(ViewerPrefsContext);
   const d = useMemo(() => describeToolCall(call, result), [call, result]);
   const open = prefs.tools === "expanded" || (prefs.tools === "default" && d.defaultOpen);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  useReveal((category) => {
+    if (detailsRef.current && containsPlaceholder([call.arguments, result], category))
+      detailsRef.current.open = true;
+  });
   const duration =
     typeof startedAt === "number" && typeof result?.t === "number" ? result.t - startedAt : null;
   return (
     <div className="my-1.5">
       <details
         key={`${prefs.version}`}
+        ref={detailsRef}
         open={open}
         className={cn(
           "details-reset group rounded-md border bg-bg",
@@ -152,6 +160,8 @@ function ToolHeader({
       ) : null}
       {d.summary ? (
         <span
+          // The body shows the same text; redaction navigation stops there instead.
+          data-redaction-nav="skip"
           className={cn(
             "min-w-0 flex-1 truncate text-fg-muted",
             d.summaryMono ? "font-mono text-xs" : "text-[13px]",

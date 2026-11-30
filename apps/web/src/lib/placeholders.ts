@@ -55,6 +55,22 @@ export function countPlaceholders(text: string): number {
   return text.match(new RegExp(PLACEHOLDER_PATTERN.source, "g"))?.length ?? 0;
 }
 
+/** Category of each placeholder in `text`, in order ("UNKNOWN" when it can't be parsed). */
+export function placeholderCategories(text: string): string[] {
+  if (!text.includes("[REDACTED_")) return [];
+  const out: string[] = [];
+  for (const m of text.matchAll(new RegExp(PLACEHOLDER_PATTERN.source, "g")))
+    out.push(parsePlaceholder(m[0])?.category ?? "UNKNOWN");
+  return out;
+}
+
+/** True when `text` has a placeholder of `category` (any placeholder when `category` is null). */
+export function hasPlaceholderOf(text: string, category: string | null): boolean {
+  if (!text.includes("[REDACTED_")) return false;
+  if (category === null) return hasPlaceholder(text);
+  return placeholderCategories(text).includes(category);
+}
+
 /** Human label for a placeholder category: "SECRET_AWS_ACCESS_KEY" → "secret · aws access key". */
 export function categoryLabel(category: string): string {
   const lower = category.toLowerCase();
