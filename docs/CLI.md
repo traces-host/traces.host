@@ -34,7 +34,7 @@ Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (
 | `traces preview <session>` | Prints the exact redacted JSON that would be uploaded. Works offline and without logging in. `-o file` writes it to a file.                                                                                                                                             |
 | `traces config …`          | Shows or edits redaction settings: `get`, `set`, `add`, `remove`, `edit`, `path`.                                                                                                                                                                                       |
 | `traces doctor`            | Checks detected agents, paths, the NER model and server compatibility.                                                                                                                                                                                                  |
-| `traces pull <collection>` | Builds and downloads a collection export (zip). `--format canonical                                                                                                                                                                                                     | openai-chat`, `-o file`. |
+| `traces pull <collection>` | Builds and downloads a collection export (zip). `--format canonical\|openai-chat`, `-o file`.                                                                                                                                                                           |
 
 Global options: `--api <url>` (or `TRACES_API_URL`) to point at another server, `--no-ner` to skip the local name detector, `--debug`.
 
