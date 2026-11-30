@@ -33,3 +33,7 @@ pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.e
 ```
 
 Requires Node ≥ 22 (servers use Node 24) and pnpm 10.
+
+## License
+
+The source code is [MIT](LICENSE). Third-party code and data used in the project keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Published traces are CC0 1.0.
