@@ -39,7 +39,7 @@ export function DeviceDecision({ userCode }: { userCode: string }) {
         </Button>
       </div>
       {state.status === "error" ? (
-        <p role="alert" className="text-body-medium text-error">
+        <p role="alert" className="text-sm text-danger-text">
           {state.error}
         </p>
       ) : null}

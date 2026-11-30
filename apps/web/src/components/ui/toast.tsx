@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { XIcon } from "./icons";
+import { CircleCheckIcon, CircleXIcon, InfoIcon, XIcon } from "./icons";
 
 export type ToastTone = "default" | "success" | "error";
 interface ToastItem {
@@ -32,10 +32,7 @@ export function useToast(): ToastApi {
   return ctx ?? { toast: () => {} };
 }
 
-/**
- * Toast provider rendering M3 snackbars: a polite live region (errors use role="alert"),
- * bottom-center on compact windows and bottom-start from the small breakpoint up.
- */
+/** Toast provider with a polite live region (errors use role="alert"). */
 export function Toaster({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const seq = useRef(0);
@@ -57,7 +54,7 @@ export function Toaster({ children }: { children: ReactNode }) {
       <section
         aria-label="Notifications"
         aria-live="polite"
-        className="pointer-events-none fixed bottom-4 left-1/2 z-[100] flex w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-2 sm:left-6 sm:translate-x-0"
+        className="pointer-events-none fixed right-4 bottom-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       >
         {items.map((t) => (
           <ToastView key={t.id} item={t} onDismiss={() => dismiss(t.id)} />
@@ -75,21 +72,30 @@ function ToastView({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
   return (
     <div
       role={item.tone === "error" ? "alert" : "status"}
-      className="pointer-events-auto flex min-h-12 items-center gap-2 rounded-xs bg-inverse-surface py-2 pr-2 pl-4 text-inverse-on-surface shadow-elevation-3 animate-fade-in"
+      className="pointer-events-auto flex items-start gap-3 rounded-lg bg-bg py-3 pr-3 pl-3.5 shadow-overlay animate-fade-in"
     >
-      <div className="min-w-0 flex-1 py-1.5">
-        <p className="text-body-medium">{item.title}</p>
+      {item.tone === "error" ? (
+        <CircleXIcon className="mt-0.5 text-danger" />
+      ) : item.tone === "success" ? (
+        <CircleCheckIcon className="mt-0.5 text-success" />
+      ) : (
+        <InfoIcon className="mt-0.5 text-fg-subtle" />
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{item.title}</p>
         {item.description ? (
-          <p className="mt-0.5 text-body-medium break-words opacity-80">{item.description}</p>
+          <p className="mt-0.5 text-[13px] leading-5 break-words text-fg-muted">
+            {item.description}
+          </p>
         ) : null}
       </div>
       <button
         type="button"
         onClick={onDismiss}
-        className="state-layer inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+        className="-mt-0.5 rounded p-0.5 text-fg-subtle transition-colors hover:text-fg"
         aria-label="Dismiss notification"
       >
-        <XIcon className="h-5 w-5" />
+        <XIcon />
       </button>
     </div>
   );

@@ -6,7 +6,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ExploreResults } from "@/components/explore/explore-results";
 import { ExportButton } from "@/components/export-panel";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ChevronDownIcon, SearchIcon } from "@/components/ui/icons";
 import { Checkbox, Input, Label, Select } from "@/components/ui/input";
@@ -53,16 +53,16 @@ function FilterGroup({
   return (
     <details
       open={active > 0}
-      className="details-reset group border-t border-outline-variant first:border-t-0"
+      className="details-reset group border-t border-border first:border-t-0"
     >
-      <summary className="flex min-h-12 cursor-pointer items-center gap-2 py-3 text-title-small text-on-surface select-none">
+      <summary className="flex cursor-pointer items-center gap-2 py-3 text-[13px] font-medium text-fg select-none">
         <span className="flex-1">{legend}</span>
         {active ? (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-label-small text-on-primary tabular-nums">
+          <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-fg px-1 text-[11px] font-medium text-bg tabular-nums">
             {active}
           </span>
         ) : null}
-        <ChevronDownIcon className="h-5 w-5 text-on-surface-variant transition-transform group-open:rotate-180" />
+        <ChevronDownIcon className="h-3.5 w-3.5 text-fg-subtle transition-transform group-open:rotate-180" />
       </summary>
       <fieldset className="flex flex-col gap-3 pb-4">
         <legend className="sr-only">{legend}</legend>
@@ -84,7 +84,7 @@ function CheckRow({
   children: ReactNode;
 }) {
   return (
-    <label className="state-layer -mx-2 flex min-h-10 cursor-pointer items-center gap-3 rounded-full px-2 py-1 text-body-medium text-on-surface-variant has-[:checked]:text-on-surface">
+    <label className="-mx-1.5 flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1 text-sm text-fg-muted hover:bg-bg-muted hover:text-fg has-[:checked]:text-fg">
       <Checkbox name={name} value={value} defaultChecked={checked} />
       {children}
     </label>
@@ -94,7 +94,7 @@ function CheckRow({
 function SmallField({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id} className="text-body-small">
+      <Label htmlFor={id} className="text-xs font-normal text-fg-muted">
         {label}
       </Label>
       {children}
@@ -124,10 +124,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
     <div className="flex flex-col gap-8">
       <header className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
-          <h1 id="explore-title" className="text-headline-medium">
+          <h1 id="explore-title" className="text-2xl font-semibold tracking-tight">
             Explore
           </h1>
-          <p className="text-body-large text-on-surface-variant">
+          <p className="text-fg-muted">
             Search published traces by agent, model, language, tools and quality.
           </p>
         </div>
@@ -142,18 +142,18 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
               Search traces
             </Label>
             <div className="relative min-w-0 flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-on-surface-variant" />
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-subtle" />
               <Input
                 id="q"
                 name="q"
                 type="search"
                 placeholder="Search titles, prompts and tool output"
                 defaultValue={params.q ?? ""}
-                className="pl-10"
+                className="h-10 pl-9 text-[15px]"
                 maxLength={500}
               />
             </div>
-            <Button type="submit" variant="secondary">
+            <Button type="submit" size="lg" variant="secondary">
               Search
             </Button>
           </form>
@@ -168,12 +168,12 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
           <form method="get" action="/explore" className="flex flex-col">
             {params.q ? <input type="hidden" name="q" value={params.q} /> : null}
             {params.sort ? <input type="hidden" name="sort" value={params.sort} /> : null}
-            <div className="flex h-10 items-center justify-between">
-              <h2 className="text-title-medium">Filters</h2>
+            <div className="flex h-8 items-center justify-between">
+              <h2 className="text-sm font-semibold">Filters</h2>
               {filterCount ? (
                 <Link
                   href={exploreHref({ q: params.q ?? "", sort: params.sort ?? "" })}
-                  className={buttonClasses({ variant: "ghost", size: "sm", className: "-mr-3" })}
+                  className="text-[13px] text-fg-muted hover:text-fg"
                 >
                   Clear all
                 </Link>
@@ -351,7 +351,7 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
               }))}
             />
             {result.total !== null ? (
-              <span className="text-body-medium text-on-surface-subtle tabular-nums">
+              <span className="text-[13px] text-fg-subtle tabular-nums">
                 {formatInt(result.total)} {result.total === 1 ? "trace" : "traces"}
               </span>
             ) : null}
@@ -378,8 +378,8 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
             viewerId={authed?.user.id ?? null}
           />
           {!authed ? (
-            <p className="text-center text-body-medium text-on-surface-subtle">
-              <Link href="/sign-in" className="font-medium text-primary underline">
+            <p className="text-center text-sm text-fg-subtle">
+              <Link href="/sign-in" className="font-medium text-fg-muted underline hover:text-fg">
                 Sign in
               </Link>{" "}
               to vote, build collections and export datasets.

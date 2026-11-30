@@ -227,34 +227,6 @@ export const ListIcon = (p: IconProps) => (
   </Icon>
 );
 
-export const MenuIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <path d="M4 6.5h16M4 12h16M4 17.5h16" />
-  </Icon>
-);
-
-export const CompassIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" />
-  </Icon>
-);
-
-export const BookIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <path d="M5 18V6a2 2 0 0 1 2-2h12v13H7a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h12v-3" />
-  </Icon>
-);
-
-export const DashboardIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <rect x="3.5" y="3.5" width="7" height="9" rx="1.5" />
-    <rect x="13.5" y="3.5" width="7" height="5" rx="1.5" />
-    <rect x="13.5" y="11.5" width="7" height="9" rx="1.5" />
-    <rect x="3.5" y="15.5" width="7" height="5" rx="1.5" />
-  </Icon>
-);
-
 export const LockIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="5" y="10.5" width="14" height="10" rx="2" />

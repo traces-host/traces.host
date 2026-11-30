@@ -33,7 +33,7 @@ export function DownloadMenu({ traceId }: { traceId: string }) {
         <>
           <DownloadIcon />
           Download
-          <ChevronDownIcon className="-mr-1 h-3.5 w-3.5 text-on-surface-subtle" />
+          <ChevronDownIcon className="-mr-1 h-3.5 w-3.5 text-fg-subtle" />
         </>
       }
       items={[
@@ -159,7 +159,7 @@ export function AddToCollection({
         }
       >
         {!collections ? (
-          <p className="flex items-center gap-2 text-body-medium text-on-surface-variant">
+          <p className="flex items-center gap-2 text-sm text-fg-muted">
             <Spinner /> Loading collections…
           </p>
         ) : (
@@ -285,11 +285,11 @@ function ReportDialog({
     >
       <div className="grid gap-5">
         <fieldset className="grid gap-1">
-          <legend className="mb-2 text-title-small">Reason</legend>
+          <legend className="mb-2 text-[13px] font-medium">Reason</legend>
           {REPORT_REASONS.map((r) => (
             <label
               key={r}
-              className="state-layer flex min-h-10 cursor-pointer items-center gap-3 rounded-sm px-3 py-2 text-body-medium has-[:checked]:bg-secondary-container has-[:checked]:text-on-secondary-container"
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-bg-muted has-[:checked]:bg-bg-muted"
             >
               <input
                 type="radio"
@@ -297,7 +297,7 @@ function ReportDialog({
                 value={r}
                 checked={reason === r}
                 onChange={() => setReason(r)}
-                className="accent-[var(--md-primary)]"
+                className="accent-[var(--accent)]"
               />
               {REASON_LABELS[r]}
             </label>
@@ -514,8 +514,8 @@ export function PublishButton({
           </>
         }
       >
-        <div className="grid gap-4 text-body-medium">
-          <ul className="list-disc space-y-1.5 pl-5 text-on-surface-variant marker:text-on-surface-subtle">
+        <div className="grid gap-4 text-sm">
+          <ul className="list-disc space-y-1.5 pl-5 text-fg-muted marker:text-fg-subtle">
             <li>
               Check every highlighted redaction and the risk flags. Redaction is automated and can
               miss things.
@@ -525,7 +525,7 @@ export function PublishButton({
               cannot be recalled.
             </li>
           </ul>
-          <label className="state-layer flex cursor-pointer items-start gap-3 rounded-md border border-outline-variant p-4 leading-relaxed has-[:checked]:border-transparent has-[:checked]:bg-secondary-container has-[:checked]:text-on-secondary-container">
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}
               onChange={(e) => setAccepted(e.target.checked)}
@@ -534,7 +534,7 @@ export function PublishButton({
             <span>
               I dedicate this trace to the public domain under{" "}
               <a
-                className="font-medium text-on-surface underline decoration-outline hover:decoration-on-surface"
+                className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
                 href="https://creativecommons.org/publicdomain/zero/1.0/"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -543,7 +543,7 @@ export function PublishButton({
               </a>{" "}
               and confirm I have the right to share it. I have reviewed it and accept the{" "}
               <a
-                className="font-medium text-on-surface underline decoration-outline hover:decoration-on-surface"
+                className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
                 href="/disclaimer"
                 target="_blank"
                 rel="noopener noreferrer"

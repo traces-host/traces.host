@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 import { DeviceDecision } from "@/components/device-decision";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
-import { cardClasses } from "@/components/ui/card";
 import { TerminalIcon } from "@/components/ui/icons";
 import { Input, Label } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
@@ -29,7 +28,7 @@ function CodeForm({ defaultValue, error }: { defaultValue?: string; error?: stri
           spellCheck={false}
           placeholder="XXXX-XXXX"
           defaultValue={defaultValue}
-          className="h-12 font-mono text-title-medium tracking-[0.2em] uppercase"
+          className="h-10 font-mono text-[17px] tracking-[0.2em] uppercase"
           maxLength={12}
           aria-invalid={error ? true : undefined}
         />
@@ -38,7 +37,7 @@ function CodeForm({ defaultValue, error }: { defaultValue?: string; error?: stri
         </Button>
       </div>
       {error ? (
-        <p role="alert" className="text-body-medium text-error">
+        <p role="alert" className="text-sm text-danger-text">
           {error}
         </p>
       ) : null}
@@ -83,7 +82,7 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
             This request was already{" "}
             {request.status === "consumed" ? "approved and used" : request.status}. If that
             wasn&apos;t you, revoke the “traces CLI” key in{" "}
-            <a href="/settings/tokens" className="font-medium text-on-surface underline">
+            <a href="/settings/tokens" className="font-medium text-fg underline">
               settings
             </a>
             .
@@ -93,26 +92,20 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
     } else {
       body = (
         <div className="flex flex-col gap-5">
-          <dl
-            className={cardClasses({
-              className: "grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 p-4 text-body-medium",
-            })}
-          >
-            <dt className="text-on-surface-variant">Code</dt>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-lg border border-border p-4 text-sm">
+            <dt className="text-fg-muted">Code</dt>
             <dd className="font-mono font-semibold tracking-widest">{request.userCode}</dd>
-            <dt className="text-on-surface-variant">Client</dt>
+            <dt className="text-fg-muted">Client</dt>
             <dd className="font-mono break-all">{request.clientInfo.client ?? "unknown"}</dd>
             {request.clientInfo.userAgent ? (
               <>
-                <dt className="text-on-surface-variant">User agent</dt>
-                <dd className="font-mono text-body-small break-all">
-                  {request.clientInfo.userAgent}
-                </dd>
+                <dt className="text-fg-muted">User agent</dt>
+                <dd className="font-mono text-xs break-all">{request.clientInfo.userAgent}</dd>
               </>
             ) : null}
-            <dt className="text-on-surface-variant">Requested</dt>
+            <dt className="text-fg-muted">Requested</dt>
             <dd>{formatRelative(request.createdAt.toISOString())}</dd>
-            <dt className="text-on-surface-variant">Signing in as</dt>
+            <dt className="text-fg-muted">Signing in as</dt>
             <dd>@{user.username}</dd>
           </dl>
           <Callout tone="warn">
@@ -131,11 +124,11 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
   return (
     <div className="mx-auto flex max-w-md flex-col gap-8 py-4">
       <header className="flex flex-col gap-3">
-        <span className="flex h-12 w-12 items-center justify-center rounded-md bg-secondary-container text-on-secondary-container">
-          <TerminalIcon className="h-6 w-6" />
+        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-border text-fg-muted">
+          <TerminalIcon className="h-5 w-5" />
         </span>
-        <h1 className="text-headline-medium">Sign in the traces CLI</h1>
-        <p className="text-on-surface-variant">
+        <h1 className="text-2xl font-semibold tracking-tight">Sign in the traces CLI</h1>
+        <p className="text-fg-muted">
           Confirm the code from your terminal to connect the CLI to your traces.host account.
         </p>
       </header>

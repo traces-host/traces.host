@@ -7,7 +7,6 @@ import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { VoteButtons } from "@/components/trace/vote-buttons";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { SearchIcon } from "@/components/ui/icons";
 import { api, errorMessage } from "@/lib/api-client";
 
 /** Result cards + cursor "Load more" (GET /api/v1/traces with the same params). */
@@ -46,7 +45,7 @@ export function ExploreResults({
 
   if (!items.length) {
     return (
-      <EmptyState title="No traces match these filters" icon={<SearchIcon />}>
+      <EmptyState title="No traces match these filters">
         Try removing a few filters, or include hidden low-quality traces.
       </EmptyState>
     );
@@ -78,7 +77,7 @@ export function ExploreResults({
         ))}
       </TraceList>
       {error ? (
-        <p role="alert" className="text-center text-body-medium text-error">
+        <p role="alert" className="text-center text-sm text-danger-text">
           {error}
         </p>
       ) : null}
@@ -89,9 +88,7 @@ export function ExploreResults({
           </Button>
         </div>
       ) : items.length > 10 ? (
-        <p className="text-center text-body-medium text-on-surface-subtle">
-          You've reached the end.
-        </p>
+        <p className="text-center text-[13px] text-fg-subtle">You've reached the end.</p>
       ) : null}
     </div>
   );

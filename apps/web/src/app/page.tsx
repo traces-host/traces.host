@@ -4,7 +4,6 @@ import { CopyCommand } from "@/components/copy-command";
 import { HeroPreview } from "@/components/hero-preview";
 import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { buttonClasses } from "@/components/ui/button";
-import { cardClasses } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ArrowRightIcon } from "@/components/ui/icons";
 import { SectionHeader } from "@/components/ui/page-header";
@@ -52,10 +51,10 @@ export default async function HomePage() {
       <section className="flex flex-col gap-14">
         <div className="grid items-center gap-12 lg:grid-cols-[1fr_minmax(0,27rem)] lg:gap-16">
           <div className="flex flex-col gap-6">
-            <h1 className="max-w-xl text-display-small sm:text-[2.8125rem] sm:leading-[3.25rem]">
+            <h1 className="max-w-xl text-4xl leading-[1.08] font-semibold tracking-[-0.025em] sm:text-5xl">
               The open library of coding-agent traces
             </h1>
-            <p className="max-w-lg text-title-medium font-normal text-pretty text-on-surface-variant">
+            <p className="max-w-lg text-lg leading-relaxed text-pretty text-fg-muted">
               Share real sessions from Claude Code, Codex, Pi, OpenCode and Gemini CLI. Redacted on
               your machine, reviewed by you, and curated by the community into datasets anyone can
               use.
@@ -67,13 +66,13 @@ export default async function HomePage() {
                 <ArrowRightIcon />
               </Link>
             </div>
-            <p className="text-body-medium text-on-surface-subtle">
+            <p className="text-sm text-fg-subtle">
               Then run{" "}
-              <code className="font-mono text-on-surface-variant">npx @traces-host/cli</code> to
+              <code className="font-mono text-[13px] text-fg-muted">npx @traces-host/cli</code> to
               pick sessions.{" "}
               <Link
                 href="/docs/cli"
-                className="text-on-surface-variant underline decoration-outline hover:text-on-surface"
+                className="text-fg-muted underline decoration-border-strong hover:text-fg"
               >
                 Read the CLI guide
               </Link>
@@ -81,14 +80,11 @@ export default async function HomePage() {
           </div>
           <HeroPreview />
         </div>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-y-6 border-t border-border pt-8 sm:grid-cols-4">
           {statItems.map((s) => (
-            <div
-              key={s.label}
-              className="flex flex-col-reverse gap-1 rounded-md bg-surface-container-low px-4 py-4"
-            >
-              <dt className="text-body-medium text-on-surface-variant">{s.label}</dt>
-              <dd className="text-headline-small tabular-nums sm:text-headline-medium">
+            <div key={s.label} className="flex flex-col-reverse gap-1">
+              <dt className="text-sm text-fg-subtle">{s.label}</dt>
+              <dd className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">
                 {s.value}
               </dd>
             </div>
@@ -99,26 +95,23 @@ export default async function HomePage() {
       <section aria-labelledby="how" className="flex flex-col gap-8">
         <SectionHeader
           id="how"
-          title="How it works"
+          title={<span className="text-xl tracking-tight">How it works</span>}
           description="From a local session to a public, reviewed trace in four steps."
         />
         <ol className="grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
           {STEPS.map((s, i) => (
-            <li
-              key={s.title}
-              className={cardClasses({ variant: "filled", className: "flex flex-col gap-2 p-4" })}
-            >
-              <span className="font-mono text-label-medium text-primary tabular-nums">
+            <li key={s.title} className="flex flex-col gap-2 border-t border-border pt-4">
+              <span className="font-mono text-xs text-fg-subtle tabular-nums">
                 {String(i + 1).padStart(2, "0")}
               </span>
-              <h3 className="text-title-medium">{s.title}</h3>
-              <p className="text-body-medium text-on-surface-variant">{s.body}</p>
+              <h3 className="font-medium">{s.title}</h3>
+              <p className="text-sm leading-relaxed text-fg-muted">{s.body}</p>
             </li>
           ))}
         </ol>
-        <p className="text-body-medium text-on-surface-subtle">
+        <p className="text-sm text-fg-subtle">
           Redaction is thorough but automated, so review every draft. traces.host is provided as is;{" "}
-          <Link href="/disclaimer" className="underline decoration-outline hover:text-on-surface">
+          <Link href="/disclaimer" className="underline decoration-border-strong hover:text-fg">
             use it at your own risk
           </Link>
           .
@@ -128,13 +121,13 @@ export default async function HomePage() {
       <section aria-labelledby="top" className="flex flex-col gap-5">
         <SectionHeader
           id="top"
-          title="Top traces this week"
+          title={<span className="text-xl tracking-tight">Top traces this week</span>}
           actions={
             <Link
               href="/explore?sort=top"
-              className={buttonClasses({ variant: "ghost", size: "sm" })}
+              className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"
             >
-              View all <ArrowRightIcon />
+              View all <ArrowRightIcon className="h-3.5 w-3.5" />
             </Link>
           }
         />

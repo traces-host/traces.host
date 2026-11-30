@@ -5,15 +5,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-/** True when `pathname` is `prefix` or below it. */
-export function isCurrentSection(pathname: string, prefix: string): boolean {
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
-}
-
-/**
- * Top app bar destination. The current section gets the M3 active indicator (a
- * secondary-container pill, as in the navigation rail and drawer); every item has a state layer.
- */
+/** Header navigation link with an active state for the current section. */
 export function NavLink({
   href,
   match,
@@ -27,14 +19,15 @@ export function NavLink({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const current = isCurrentSection(pathname, match ?? href);
+  const prefix = match ?? href;
+  const current = pathname === prefix || pathname.startsWith(`${prefix}/`);
   return (
     <Link
       href={href}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "state-layer inline-flex h-10 items-center rounded-full px-4 text-label-large",
-        current ? "bg-secondary-container text-on-secondary-container" : "text-on-surface-variant",
+        "rounded-md px-2.5 py-1.5 text-sm transition-colors",
+        current ? "font-medium text-fg" : "text-fg-muted hover:text-fg",
         className,
       )}
     >

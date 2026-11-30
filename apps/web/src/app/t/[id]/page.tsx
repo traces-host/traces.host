@@ -94,10 +94,11 @@ export default async function TracePage({ params }: Props) {
 
       <header className="flex max-w-4xl flex-col gap-4">
         <MetaLine
+          className="text-sm"
           items={[
-            <AgentBadge key="a" agent={detail.agent} className="text-on-surface-variant" />,
+            <AgentBadge key="a" agent={detail.agent} className="text-fg-muted" />,
             detail.primaryModel ? (
-              <span key="m" className="font-mono text-body-small">
+              <span key="m" className="font-mono text-xs">
                 {detail.primaryModel}
               </span>
             ) : null,
@@ -109,15 +110,14 @@ export default async function TracePage({ params }: Props) {
             !published ? <StatusBadge key="s" status={detail.status} /> : null,
           ]}
         />
-        <h1 className="text-headline-small sm:text-headline-medium">
+        <h1 className="text-2xl leading-tight font-semibold tracking-tight sm:text-[28px]">
           {detail.title || "Untitled trace"}
         </h1>
         {detail.description ? (
-          <p className="max-w-3xl whitespace-pre-line text-on-surface-variant">
-            {detail.description}
-          </p>
+          <p className="max-w-3xl whitespace-pre-line text-fg-muted">{detail.description}</p>
         ) : null}
         <MetaLine
+          className="text-sm"
           items={[
             <AuthorLink key="u" user={detail.author} showRep size={20} />,
             <span key="t" className="tabular-nums">
@@ -137,7 +137,7 @@ export default async function TracePage({ params }: Props) {
               <li key={t}>
                 <Link
                   href={`/explore?tag=${encodeURIComponent(t)}`}
-                  className="state-layer inline-flex h-8 items-center rounded-sm border border-outline-variant px-3 text-label-large text-on-surface-variant"
+                  className="inline-flex h-6 items-center rounded-full border border-border px-2.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
                 >
                   {t}
                 </Link>
@@ -167,13 +167,13 @@ export default async function TracePage({ params }: Props) {
         </div>
       </header>
 
-      <div className="grid gap-10 border-t border-outline-variant pt-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid gap-10 border-t border-border pt-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
         <section aria-label="Conversation" className="min-w-0">
           <TraceViewer traceId={detail.id} initial={initial} revision={detail.revision} />
         </section>
         <aside
           aria-label="Trace details"
-          className="lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:self-start lg:overflow-y-auto"
+          className="lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto"
         >
           <MetadataSidebar trace={detail} />
         </aside>

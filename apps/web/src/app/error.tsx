@@ -10,9 +10,9 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
       : null;
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-24 text-center">
-      <p className="font-mono text-label-large text-primary">500</p>
-      <h1 className="text-headline-medium">Something went wrong</h1>
-      <p className="text-body-large text-on-surface-variant">
+      <p className="font-mono text-sm text-fg-subtle">500</p>
+      <h1 className="text-2xl font-semibold tracking-tight">Something went wrong</h1>
+      <p className="text-fg-muted">
         An unexpected error occurred. It has been logged{digest ? ` (ref ${digest})` : ""}.
       </p>
       <div className="mt-3 flex gap-2">

@@ -1,13 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { CheckIcon } from "./icons";
 
-/**
- * M3 segmented button (single select) built from links, so it works server-rendered: an
- * outlined pill split into segments, the current one filled with secondary-container and
- * marked with a check and aria-current. Dense height (32px).
- */
+/** Link-based segmented control (server-rendered; the current item has aria-current). */
 export function SegmentedNav({
   label,
   items,
@@ -21,7 +16,7 @@ export function SegmentedNav({
     <nav
       aria-label={label}
       className={cn(
-        "inline-flex max-w-full items-stretch overflow-x-auto rounded-full border border-outline",
+        "inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-bg-muted p-0.5",
         className,
       )}
     >
@@ -31,11 +26,12 @@ export function SegmentedNav({
           href={it.href}
           aria-current={it.current ? "page" : undefined}
           className={cn(
-            "state-layer flex h-8 shrink-0 items-center gap-1.5 border-l focus-visible:-outline-offset-3 border-outline px-3 text-label-large whitespace-nowrap first:border-l-0",
-            it.current ? "bg-secondary-container text-on-secondary-container" : "text-on-surface",
+            "rounded-md px-3 py-1 text-[13px] font-medium whitespace-nowrap transition-colors",
+            it.current
+              ? "bg-bg text-fg shadow-[0_1px_2px_rgb(0_0_0/0.08),0_0_0_1px_rgb(0_0_0/0.03)]"
+              : "text-fg-muted hover:text-fg",
           )}
         >
-          {it.current ? <CheckIcon className="h-[18px] w-[18px]" /> : null}
           {it.label}
         </Link>
       ))}

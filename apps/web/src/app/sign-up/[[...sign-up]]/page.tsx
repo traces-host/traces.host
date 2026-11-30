@@ -10,8 +10,8 @@ export default function SignUpPage() {
     <div className="flex flex-col items-center gap-8 py-8">
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
         <LogoMark className="h-9 w-9" />
-        <h1 className="text-headline-medium">Join traces.host</h1>
-        <p className="text-body-medium text-on-surface-variant">
+        <h1 className="text-2xl font-semibold tracking-tight">Join traces.host</h1>
+        <p className="text-sm text-fg-muted">
           Sign up with GitHub. By continuing you accept the{" "}
           <Link className="underline" href="/terms">
             terms

@@ -30,20 +30,20 @@ export function UserMenu({
     <DropdownMenu
       label="Account menu"
       items={items}
-      triggerClassName="state-layer inline-flex h-10 w-10 items-center justify-center rounded-full"
+      triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-full ring-1 ring-border transition-shadow hover:ring-border-strong"
       trigger={
         avatarUrl ? (
           // biome-ignore lint/performance/noImgElement: small avatar
           <img
             src={avatarUrl}
             alt=""
-            width={32}
-            height={32}
+            width={28}
+            height={28}
             referrerPolicy="no-referrer"
-            className="h-8 w-8 rounded-full bg-surface-container-highest"
+            className="h-7 w-7 rounded-full bg-bg-inset"
           />
         ) : (
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-container text-label-medium text-on-primary-container uppercase">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-bg-inset text-[11px] font-semibold text-fg-muted uppercase">
             {username.slice(0, 2)}
           </span>
         )
