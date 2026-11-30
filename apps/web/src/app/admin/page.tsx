@@ -4,7 +4,9 @@ import Link from "next/link";
 import { AdminForm } from "@/components/admin/admin-form";
 import { StatusBadge } from "@/components/trace/trace-card";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input, Select } from "@/components/ui/input";
+import { PageHeader, SectionHeader } from "@/components/ui/page-header";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
@@ -67,21 +69,16 @@ export default async function AdminPage() {
 
   return (
     <div className="flex flex-col gap-10">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Moderation</h1>
-        <p className="text-sm text-fg-muted">Every action is written to the audit log.</p>
-      </header>
+      <PageHeader title="Moderation" description="Every action is written to the audit log." />
 
       <section aria-labelledby="reports-h" className="flex flex-col gap-3">
-        <h2 id="reports-h" className="text-lg font-semibold">
-          Open reports ({reports.length})
-        </h2>
+        <SectionHeader id="reports-h" title={`Open reports (${reports.length})`} />
         {reports.length ? (
-          <ul className="flex flex-col gap-3">
+          <ul className="divide-y divide-border rounded-lg border border-border">
             {reports.map((r) => {
               const v = r.traceId ? views.get(r.traceId) : undefined;
               return (
-                <li key={r.id} className="flex flex-col gap-2 rounded-xl border border-border p-4">
+                <li key={r.id} className="flex flex-col gap-2.5 p-4">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <Badge tone={r.reason.endsWith("_leak") ? "danger" : "warn"}>{r.reason}</Badge>
                     {r.status === "auto_quarantined" ? (
@@ -104,7 +101,9 @@ export default async function AdminPage() {
                     <p className="text-sm text-fg-muted">Trace deleted.</p>
                   )}
                   {r.details ? (
-                    <p className="text-sm whitespace-pre-line text-fg-muted">“{r.details}”</p>
+                    <p className="border-l-2 border-border-strong pl-3 text-sm whitespace-pre-line text-fg-muted">
+                      {r.details}
+                    </p>
                   ) : null}
                   <div className="flex flex-wrap gap-2">
                     <AdminForm
@@ -132,20 +131,18 @@ export default async function AdminPage() {
             })}
           </ul>
         ) : (
-          <p className="text-sm text-fg-muted">No open reports.</p>
+          <EmptyState title="No open reports" className="py-8" />
         )}
       </section>
 
       <section aria-labelledby="q-h" className="flex flex-col gap-3">
-        <h2 id="q-h" className="text-lg font-semibold">
-          Quarantined traces ({quarantined.length})
-        </h2>
+        <SectionHeader id="q-h" title={`Quarantined traces (${quarantined.length})`} />
         {quarantined.length ? (
-          <ul className="flex flex-col gap-3">
+          <ul className="divide-y divide-border rounded-lg border border-border">
             {quarantined.map((t) => {
               const v = views.get(t.id);
               return (
-                <li key={t.id} className="flex flex-col gap-2 rounded-xl border border-border p-4">
+                <li key={t.id} className="flex flex-col gap-2.5 p-4">
                   <p className="text-sm">
                     <Link href={`/t/${t.id}`} className="font-medium hover:underline">
                       {t.title || "Untitled trace"}
@@ -167,16 +164,14 @@ export default async function AdminPage() {
             })}
           </ul>
         ) : (
-          <p className="text-sm text-fg-muted">Nothing in quarantine.</p>
+          <EmptyState title="Nothing in quarantine" className="py-8" />
         )}
       </section>
 
       <section aria-labelledby="users-h" className="grid gap-4 md:grid-cols-2">
-        <h2 id="users-h" className="text-lg font-semibold md:col-span-2">
-          Users and votes
-        </h2>
-        <div className="flex flex-col gap-2 rounded-xl border border-border p-4">
-          <h3 className="font-medium">Ban</h3>
+        <SectionHeader id="users-h" title="Users and votes" className="md:col-span-2" />
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <h3 className="text-sm font-medium">Ban</h3>
           <AdminForm
             op="ban"
             submitLabel="Ban"
@@ -208,8 +203,8 @@ export default async function AdminPage() {
             />
           </AdminForm>
         </div>
-        <div className="flex flex-col gap-2 rounded-xl border border-border p-4">
-          <h3 className="font-medium">Void votes</h3>
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+          <h3 className="text-sm font-medium">Void votes</h3>
           <AdminForm
             op="voidUserVotes"
             submitLabel="Void votes cast by user"
@@ -240,10 +235,8 @@ export default async function AdminPage() {
       </section>
 
       <section aria-labelledby="pricing-h" className="flex flex-col gap-3">
-        <h2 id="pricing-h" className="text-lg font-semibold">
-          Cost estimates
-        </h2>
-        <div className="flex flex-col gap-2 rounded-xl border border-border p-4">
+        <SectionHeader id="pricing-h" title="Cost estimates" />
+        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
           <p className="text-sm text-fg-muted">
             Price list from {PRICES_GENERATED_AT} (
             <span className="font-mono text-xs">{PRICING_VERSION}</span>). Traces estimated with an

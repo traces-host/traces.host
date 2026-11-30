@@ -6,16 +6,17 @@ import { useState } from "react";
 import { useExportJob } from "@/components/export-panel";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DownloadIcon } from "@/components/ui/icons";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
 import { formatBytes, formatInt, formatRelative } from "@/lib/format";
 
-const TONES: Record<ExportJob["status"], BadgeTone> = {
-  queued: "neutral",
-  building: "info",
-  ready: "success",
-  failed: "danger",
-  expired: "outline",
+const STATUS: Record<ExportJob["status"], { tone: BadgeTone; label: string }> = {
+  queued: { tone: "neutral", label: "Queued" },
+  building: { tone: "info", label: "Building" },
+  ready: { tone: "success", label: "Ready" },
+  failed: { tone: "danger", label: "Failed" },
+  expired: { tone: "outline", label: "Expired" },
 };
 
 /** One export in the dashboard; polls while building and fetches a fresh presigned link on demand. */
@@ -44,23 +45,23 @@ export function ExportRow({ initial }: { initial: ExportJob }) {
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-4">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={TONES[current.status]}>{current.status}</Badge>
-          <span className="font-mono text-xs text-fg-subtle">{current.format}</span>
           {current.collectionId ? (
             <Link
               href={`/c/${current.collectionId}`}
-              className="text-sm text-accent-text hover:underline"
+              className="text-sm font-medium hover:underline"
             >
-              collection
+              Collection export
             </Link>
           ) : (
-            <span className="text-sm text-fg-muted">search filter</span>
+            <span className="text-sm font-medium">Search export</span>
           )}
+          <Badge tone={STATUS[current.status].tone}>{STATUS[current.status].label}</Badge>
+          <span className="font-mono text-xs text-fg-subtle">{current.format}</span>
         </div>
-        <p className="text-sm text-fg-muted">
+        <p className="text-[13px] text-fg-subtle">
           {current.traceCount !== null ? `${formatInt(current.traceCount)} traces` : "counting…"}
           {current.excludedCount ? ` · ${formatInt(current.excludedCount)} excluded` : ""}
           {current.sizeBytes ? ` · ${formatBytes(current.sizeBytes)}` : ""} · created{" "}
@@ -72,7 +73,8 @@ export function ExportRow({ initial }: { initial: ExportJob }) {
         {current.error ? <p className="text-sm text-danger-text">{current.error}</p> : null}
       </div>
       {current.status === "ready" ? (
-        <Button size="sm" onClick={download} loading={busy}>
+        <Button size="sm" variant="outline" onClick={download} loading={busy}>
+          <DownloadIcon />
           Download
         </Button>
       ) : null}

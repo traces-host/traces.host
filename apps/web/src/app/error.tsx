@@ -9,13 +9,13 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
       ? error.digest
       : null;
   return (
-    <div className="mx-auto flex max-w-lg flex-col items-center gap-4 py-24 text-center">
-      <p className="font-mono text-sm text-danger-text">500</p>
-      <h1 className="text-3xl font-semibold tracking-tight">Something went wrong</h1>
+    <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-24 text-center">
+      <p className="font-mono text-sm text-fg-subtle">500</p>
+      <h1 className="text-2xl font-semibold tracking-tight">Something went wrong</h1>
       <p className="text-fg-muted">
         An unexpected error occurred. It has been logged{digest ? ` (ref ${digest})` : ""}.
       </p>
-      <div className="flex gap-2">
+      <div className="mt-3 flex gap-2">
         <Button onClick={() => retry()}>Try again</Button>
         <Link href="/" className={buttonClasses({ variant: "outline" })}>
           Home

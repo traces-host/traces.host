@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { createApiKeyAction, revokeApiKeyAction } from "@/app/settings/tokens/actions";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { FieldHint, Input, Label, Select } from "@/components/ui/input";
@@ -46,10 +47,10 @@ export function CreateApiKeyForm() {
     <>
       <form
         action={action}
-        className="flex flex-wrap items-end gap-2 rounded-xl border border-border p-4"
+        className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-bg-subtle p-4"
       >
         <div className="flex min-w-48 flex-1 flex-col gap-1.5">
-          <Label htmlFor="key-name">Token name</Label>
+          <Label htmlFor="key-name">New key name</Label>
           <Input id="key-name" name="name" required maxLength={60} placeholder="e.g. CI uploader" />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -62,7 +63,7 @@ export function CreateApiKeyForm() {
           </Select>
         </div>
         <Button type="submit" loading={pending}>
-          Create token
+          Create key
         </Button>
         {state.status === "error" ? (
           <p role="alert" className="w-full text-sm text-danger-text">
@@ -75,15 +76,15 @@ export function CreateApiKeyForm() {
         onOpenChange={(o) => {
           if (!o) setSecret(null);
         }}
-        title="Copy your new token"
+        title="Copy your new API key"
         description="This is the only time the secret is shown. Store it somewhere safe."
         footer={<Button onClick={() => setSecret(null)}>Done</Button>}
       >
         {secret ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-fg-muted">{secret.name}</p>
+            <p className="text-sm font-medium">{secret.name}</p>
             <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-border bg-code px-3 py-2 font-mono text-xs break-all">
+              <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-code px-3 py-2 font-mono text-xs break-all">
                 {secret.secret}
               </code>
               <Button
@@ -131,13 +132,7 @@ function RevokeButton({ id, name }: { id: string; name: string }) {
       }}
     >
       <input type="hidden" name="apiKeyId" value={id} />
-      <Button
-        type="submit"
-        variant="ghost"
-        size="sm"
-        className="text-danger-text"
-        loading={pending}
-      >
+      <Button type="submit" variant="danger-ghost" size="sm" loading={pending}>
         Revoke
       </Button>
     </form>
@@ -145,19 +140,17 @@ function RevokeButton({ id, name }: { id: string; name: string }) {
 }
 
 export function ApiKeyList({ keys }: { keys: ApiKeyRow[] }) {
-  if (!keys.length) return <p className="text-sm text-fg-muted">No API keys yet.</p>;
+  if (!keys.length) return <p className="text-sm text-fg-subtle">No API keys yet.</p>;
   return (
-    <ul className="divide-y divide-border rounded-xl border border-border">
+    <ul className="divide-y divide-border rounded-lg border border-border">
       {keys.map((k) => {
-        const state = k.revoked ? "revoked" : k.expired ? "expired" : null;
+        const state = k.revoked ? "Revoked" : k.expired ? "Expired" : null;
         return (
           <li key={k.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="font-medium">
-                {k.name}{" "}
-                {state ? (
-                  <span className="text-xs font-normal text-fg-subtle">({state})</span>
-                ) : null}
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                {k.name}
+                {state ? <Badge tone="outline">{state}</Badge> : null}
               </span>
               <span className="text-xs text-fg-subtle">
                 created {fmt(k.createdAt)} · last used {fmt(k.lastUsedAt)} · expires{" "}

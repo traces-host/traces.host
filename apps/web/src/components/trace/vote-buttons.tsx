@@ -2,6 +2,7 @@
 
 import type { VoteResponse } from "@traces-host/api-contract";
 import { useState, useTransition } from "react";
+import { TriangleDownIcon, TriangleUpIcon } from "@/components/ui/icons";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
@@ -70,19 +71,20 @@ export function VoteButtons({
   const title = !signedIn ? "Sign in to vote" : (disabledReason ?? undefined);
   const btn = (active: boolean, tone: "up" | "down") =>
     cn(
-      "inline-flex items-center gap-1.5 rounded-md border px-2.5 font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-      compact ? "h-7 text-xs" : "h-8 text-sm",
+      "inline-flex items-center gap-1 px-2 font-medium tabular-nums transition-colors disabled:cursor-not-allowed",
+      compact ? "h-7 text-xs" : "h-8 text-[13px]",
       active
         ? tone === "up"
-          ? "border-success/40 bg-success-subtle text-success-text"
-          : "border-danger/40 bg-danger-subtle text-danger-text"
-        : "border-border bg-bg text-fg-muted hover:bg-bg-muted hover:text-fg",
+          ? "bg-success-subtle text-success-text"
+          : "bg-danger-subtle text-danger-text"
+        : "text-fg-muted enabled:hover:bg-bg-muted enabled:hover:text-fg",
+      disabled && !active && "text-fg-subtle",
     );
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of two toggle buttons
     <div
-      className="inline-flex items-center gap-1.5"
+      className="inline-flex items-stretch divide-x divide-border overflow-hidden rounded-md border border-border bg-bg"
       role="group"
       aria-label="Vote on this trace"
       title={title}
@@ -95,9 +97,7 @@ export function VoteButtons({
         disabled={disabled}
         onClick={() => vote(1)}
       >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-          <path d="M10 3.5 3.5 11h4v5.5h5V11h4L10 3.5Z" />
-        </svg>
+        <TriangleUpIcon className="h-3.5 w-3.5" />
         {state.upvotes}
       </button>
       <button
@@ -108,9 +108,7 @@ export function VoteButtons({
         disabled={disabled}
         onClick={() => vote(-1)}
       >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-          <path d="M10 16.5 16.5 9h-4V3.5h-5V9h-4l6.5 7.5Z" />
-        </svg>
+        <TriangleDownIcon className="h-3.5 w-3.5" />
         {state.downvotes}
       </button>
     </div>

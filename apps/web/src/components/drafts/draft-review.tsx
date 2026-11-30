@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TraceViewer } from "@/components/trace/trace-viewer";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { PencilIcon, XIcon } from "@/components/ui/icons";
 import { FieldHint, Input, Label, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
@@ -96,7 +98,7 @@ export function DraftDetailsForm({ trace, disabled }: { trace: TraceDetail; disa
   }
 
   return (
-    <form onSubmit={save} className="flex flex-col gap-3">
+    <form onSubmit={save} className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="d-title">Title</Label>
         <Input
@@ -142,7 +144,7 @@ export function DraftDetailsForm({ trace, disabled }: { trace: TraceDetail; disa
       <div>
         <Button
           type="submit"
-          variant="secondary"
+          variant="outline"
           size="sm"
           loading={busy}
           disabled={disabled || parsed.invalid.length > 0}
@@ -242,11 +244,13 @@ export function RedactableConversation({
   return (
     <div className="flex flex-col gap-3">
       {editable ? (
-        <p className="rounded-lg border border-info/30 bg-info-subtle px-3 py-2 text-sm text-info-text">
-          Select any text in the conversation and choose <strong>Redact selection</strong>. Every
-          exact occurrence in the trace (messages, tool input and output, subagents) becomes{" "}
-          <code className="font-mono">[REDACTED_MANUAL_n]</code> (one number per distinct string).
-        </p>
+        <Callout tone="neutral" icon={<PencilIcon />}>
+          <p>
+            Select text anywhere in the conversation to redact it. Every exact occurrence (messages,
+            tool input and output, subagents) becomes{" "}
+            <code className="font-mono text-[13px] text-fg">[REDACTED_MANUAL_n]</code>.
+          </p>
+        </Callout>
       ) : null}
       <div ref={containerRef}>
         <TraceViewer traceId={trace.id} initial={initial} revision={trace.revision} />
@@ -254,19 +258,19 @@ export function RedactableConversation({
       {editable && (sel || pending.length) ? (
         <section
           aria-label="Manual redaction"
-          className="sticky bottom-3 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-border-strong bg-bg p-3 shadow-card"
+          className="sticky bottom-4 z-30 flex flex-wrap items-center gap-2 rounded-lg bg-bg p-3 shadow-overlay animate-fade-in"
         >
           {sel ? (
             <>
               <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">
-                Selected:{" "}
-                <span className="font-mono text-fg">
+                Selected{" "}
+                <span className="font-mono text-[13px] text-fg">
                   {sel.length > 80 ? `${sel.slice(0, 80)}…` : sel}
                 </span>
               </span>
               <Button
                 size="sm"
-                variant="secondary"
+                variant="outline"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={addSelection}
               >
@@ -284,16 +288,16 @@ export function RedactableConversation({
                 {pending.map((p) => (
                   <li
                     key={p}
-                    className="inline-flex max-w-full items-center gap-1 rounded-md bg-danger-subtle px-2 py-0.5 font-mono text-xs text-danger-text"
+                    className="inline-flex h-6 max-w-full items-center gap-1 rounded-[5px] bg-danger-subtle pr-1 pl-2 font-mono text-xs text-danger-text"
                   >
                     <span className="truncate">{p.length > 40 ? `${p.slice(0, 40)}…` : p}</span>
                     <button
                       type="button"
                       aria-label={`Remove pending redaction ${p.slice(0, 40)}`}
-                      className="hover:opacity-70"
+                      className="rounded p-0.5 hover:bg-danger/10"
                       onClick={() => setPending((cur) => cur.filter((x) => x !== p))}
                     >
-                      ×
+                      <XIcon className="h-3 w-3" />
                     </button>
                   </li>
                 ))}

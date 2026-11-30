@@ -1,6 +1,7 @@
 import type { TraceDetail } from "@traces-host/api-contract";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/cn";
 import {
   formatBytes,
   formatCost,
@@ -16,21 +17,107 @@ import { AgentBadge } from "./trace-card";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5">
-      <dt className="text-sm text-fg-muted">{label}</dt>
-      <dd className="min-w-0 text-right text-sm font-medium tabular-nums">{children}</dd>
+    <div className="flex items-baseline justify-between gap-4 py-1">
+      <dt className="shrink-0 text-fg-subtle">{label}</dt>
+      <dd className="min-w-0 text-right text-fg tabular-nums">{children}</dd>
     </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  aside,
+  children,
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <section className="border-t border-border pt-3 first:border-t-0 first:pt-0">
-      <h2 className="mb-1 text-xs font-semibold tracking-wide text-fg-subtle uppercase">{title}</h2>
+    <section className="border-t border-border pt-4 first:border-t-0 first:pt-0">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h2 className="text-[13px] font-medium text-fg">{title}</h2>
+        {aside ? <span className="text-xs text-fg-subtle tabular-nums">{aside}</span> : null}
+      </div>
       {children}
     </section>
   );
 }
+
+const TOKEN_PARTS = [
+  { key: "inputTokens", label: "Input", color: "bg-fg/70" },
+  { key: "outputTokens", label: "Output", color: "bg-accent" },
+  { key: "cacheReadTokens", label: "Cache read", color: "bg-fg/20" },
+  { key: "cacheWriteTokens", label: "Cache write", color: "bg-fg/40" },
+] as const;
+
+function TokenBreakdown({ trace }: { trace: TraceDetail }) {
+  const parts = TOKEN_PARTS.map((p) => ({ ...p, value: trace[p.key] })).filter(
+    (p): p is typeof p & { value: number } => p.value !== null && p.value > 0,
+  );
+  const sum = parts.reduce((s, p) => s + p.value, 0);
+  return (
+    <div className="flex flex-col gap-3">
+      {sum > 0 ? (
+        <div
+          className="flex h-1.5 gap-px overflow-hidden rounded-full bg-bg-muted"
+          aria-hidden="true"
+        >
+          {parts.map((p) => (
+            <span
+              key={p.key}
+              className={p.color}
+              style={{ width: `${Math.max(1, (p.value / sum) * 100)}%` }}
+            />
+          ))}
+        </div>
+      ) : null}
+      <dl>
+        {parts.map((p) => (
+          <div key={p.key} className="flex items-center justify-between gap-4 py-1">
+            <dt className="flex items-center gap-2 text-fg-subtle">
+              <span aria-hidden="true" className={cn("h-2 w-2 rounded-[2px]", p.color)} />
+              {p.label}
+            </dt>
+            <dd className="tabular-nums">{formatTokens(p.value)}</dd>
+          </div>
+        ))}
+        {trace.reasoningTokens ? (
+          <Row label="of which reasoning">{formatTokens(trace.reasoningTokens)}</Row>
+        ) : null}
+        {trace.costUsd !== null ? (
+          <Row label="Cost (reported)">{formatCost(trace.costUsd)}</Row>
+        ) : null}
+        {trace.estimatedCostUsd !== null ? (
+          <Row label="Cost (estimated)">{formatEstimatedCost(trace.estimatedCostUsd)}</Row>
+        ) : null}
+      </dl>
+      {trace.estimatedCostUsd !== null || trace.costUnpricedModels.length ? (
+        <div className="flex flex-col gap-1 text-xs text-fg-subtle">
+          {trace.estimatedCostUsd !== null ? (
+            <p>
+              Estimated from token counts at API list prices; subscriptions, discounts and batch or
+              priority tiers are not reflected.
+            </p>
+          ) : null}
+          {trace.costUnpricedModels.length ? (
+            <p>
+              {trace.estimatedCostUsd !== null ? "Estimate excludes" : "No price found for"}:{" "}
+              <span className="font-mono break-all">{trace.costUnpricedModels.join(", ")}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const TONE_DOT = {
+  danger: "bg-danger",
+  warn: "bg-warn",
+  info: "bg-info",
+  neutral: "bg-fg-subtle",
+} as const;
 
 /** Trace facts: agent, models, tokens (incl. cache/reasoning), cost, tools, redactions, risk flags. */
 export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
@@ -39,92 +126,66 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
     .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
   const totalRedactions = redactions.reduce((s, [, n]) => s + (n ?? 0), 0);
   const toolKinds = Object.entries(trace.toolKinds).sort((a, b) => b[1] - a[1]);
+  const maxTool = toolKinds[0]?.[1] ?? 0;
+  const published = trace.status === "published";
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5 text-[13px] leading-5">
       <Section title="Session">
         <dl>
           <Row label="Agent">
             <span className="inline-flex items-center gap-1.5">
               <AgentBadge agent={trace.agent} />
               {trace.agentVersion ? (
-                <span className="font-mono text-xs text-fg-subtle">v{trace.agentVersion}</span>
+                <span className="font-mono text-xs text-fg-subtle">{trace.agentVersion}</span>
               ) : null}
             </span>
           </Row>
-          <Row label="Models">
-            <span className="flex flex-col items-end gap-0.5">
-              {trace.models.length
-                ? trace.models.map((m) => (
-                    <span key={m} className="font-mono text-xs break-all">
-                      {m}
-                    </span>
-                  ))
-                : "—"}
-            </span>
-          </Row>
+          {trace.models.length ? (
+            <Row label={trace.models.length === 1 ? "Model" : "Models"}>
+              <span className="flex flex-col items-end gap-0.5">
+                {trace.models.map((m) => (
+                  <span key={m} className="font-mono text-xs break-all">
+                    {m}
+                  </span>
+                ))}
+              </span>
+            </Row>
+          ) : null}
           <Row label="Duration">{formatDuration(trace.durationMs)}</Row>
-          <Row label="Messages">{formatInt(trace.messageCount)}</Row>
           <Row label="Turns">{formatInt(trace.turnCount)}</Row>
           <Row label="Tool calls">{formatInt(trace.toolCallCount)}</Row>
+          {published ? <Row label="Quality">{formatQuality(trace.quality)}</Row> : null}
+          {published ? <Row label="Downloads">{formatInt(trace.downloadCount)}</Row> : null}
           {trace.publishedAt ? <Row label="Published">{formatDate(trace.publishedAt)}</Row> : null}
           <Row label="Size">{formatBytes(trace.sizeBytes)}</Row>
         </dl>
       </Section>
 
-      <Section title="Tokens">
-        <dl>
-          <Row label="Input (uncached)">{formatTokens(trace.inputTokens)}</Row>
-          <Row label="Output">{formatTokens(trace.outputTokens)}</Row>
-          <Row label="Cache read">{formatTokens(trace.cacheReadTokens)}</Row>
-          <Row label="Cache write">{formatTokens(trace.cacheWriteTokens)}</Row>
-          <Row label="Reasoning">{formatTokens(trace.reasoningTokens)}</Row>
-          <Row label="Total">{formatTokens(trace.totalTokens)}</Row>
-          {trace.costUsd !== null ? (
-            <Row label="Cost (reported)">{formatCost(trace.costUsd)}</Row>
-          ) : null}
-          {trace.estimatedCostUsd !== null ? (
-            <Row label="Cost (estimated)">{formatEstimatedCost(trace.estimatedCostUsd)}</Row>
-          ) : null}
-        </dl>
-        {trace.estimatedCostUsd !== null ? (
-          <p className="mt-1 text-xs text-fg-subtle">
-            Estimated from token counts at API list prices; subscriptions, discounts and batch or
-            priority tiers are not reflected.
-          </p>
-        ) : null}
-        {trace.costUnpricedModels.length ? (
-          <p className="mt-1 text-xs text-fg-subtle">
-            {trace.estimatedCostUsd !== null ? "Estimate excludes" : "No price found for"}:{" "}
-            <span className="font-mono break-all">{trace.costUnpricedModels.join(", ")}</span>
-          </p>
-        ) : null}
+      <Section title="Tokens" aside={formatTokens(trace.totalTokens)}>
+        <TokenBreakdown trace={trace} />
       </Section>
 
-      {trace.status === "published" ? (
-        <Section title="Community">
-          <dl>
-            <Row label="Votes">
-              ▲ {trace.upvotes} · ▼ {trace.downvotes}
-            </Row>
-            <Row label="Quality">{formatQuality(trace.quality)}</Row>
-            <Row label="Downloads">{formatInt(trace.downloadCount)}</Row>
-          </dl>
-        </Section>
-      ) : null}
-
       {toolKinds.length || trace.languages.length ? (
-        <Section title="Tools & languages">
+        <Section title="Tools">
           {toolKinds.length ? (
-            <div className="mb-2 flex flex-wrap gap-1">
+            <ul className="flex flex-col gap-1.5">
               {toolKinds.map(([k, n]) => (
-                <Badge key={k} tone="info">
-                  {k} <span className="tabular-nums opacity-70">{n}</span>
-                </Badge>
+                <li key={k} className="grid grid-cols-[5rem_1fr_auto] items-center gap-3">
+                  <span className="truncate text-fg-subtle">{k}</span>
+                  <span className="h-1 overflow-hidden rounded-full bg-bg-muted" aria-hidden="true">
+                    <span
+                      className="block h-full rounded-full bg-fg/35"
+                      style={{ width: `${maxTool ? (n / maxTool) * 100 : 0}%` }}
+                    />
+                  </span>
+                  <span className="text-right tabular-nums">{formatInt(n)}</span>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : null}
           {trace.languages.length ? (
-            <div className="flex flex-wrap gap-1">
+            <div className="mt-3 flex flex-wrap gap-1">
               {trace.languages.map((l) => (
                 <Badge key={l} tone="outline">
                   {l}
@@ -135,20 +196,27 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
         </Section>
       ) : null}
 
-      <Section title={`Redactions (${formatInt(totalRedactions)})`}>
+      <Section title="Redactions" aside={formatInt(totalRedactions)}>
         {redactions.length ? (
-          <div className="flex flex-wrap gap-1">
-            {redactions.map(([cat, n]) => {
-              const tone = categoryTone(cat.toUpperCase());
-              return (
-                <Badge key={cat} tone={tone === "neutral" ? "neutral" : tone}>
-                  {cat.replace(/_/g, " ")} <span className="tabular-nums opacity-70">{n}</span>
-                </Badge>
-              );
-            })}
-          </div>
+          <ul className="flex flex-col">
+            {redactions.map(([cat, n]) => (
+              <li key={cat} className="flex items-center justify-between gap-3 py-1">
+                <span className="flex min-w-0 items-center gap-2 text-fg-subtle">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      TONE_DOT[categoryTone(cat.toUpperCase())],
+                    )}
+                  />
+                  <span className="truncate">{cat.replace(/_/g, " ")}</span>
+                </span>
+                <span className="tabular-nums">{formatInt(n ?? 0)}</span>
+              </li>
+            ))}
+          </ul>
         ) : (
-          <p className="text-sm text-fg-muted">None reported.</p>
+          <p className="text-fg-subtle">None reported.</p>
         )}
         {trace.redactorVersions.length ? (
           <p className="mt-2 text-xs text-fg-subtle">Passes: {trace.redactorVersions.join(", ")}</p>
@@ -156,29 +224,35 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
       </Section>
 
       {trace.riskFlags.length ? (
-        <Section title="Risk flags">
-          <ul className="flex flex-col gap-1.5">
+        <Section title="Risk flags" aside={trace.riskFlags.length}>
+          <ul className="flex flex-col gap-2">
             {trace.riskFlags.map((f) => (
-              <li key={`${f.code}-${f.message}`} className="flex items-start gap-2 text-sm">
-                <Badge
-                  tone={
-                    f.severity === "high" ? "danger" : f.severity === "warn" ? "warn" : "neutral"
-                  }
-                >
-                  {f.severity}
-                </Badge>
-                <span className="text-fg-muted">{f.message}</span>
+              <li key={`${f.code}-${f.message}`} className="flex items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full",
+                    f.severity === "high"
+                      ? "bg-danger"
+                      : f.severity === "warn"
+                        ? "bg-warn"
+                        : "bg-fg-subtle",
+                  )}
+                />
+                <span className="text-fg-muted">
+                  <span className="sr-only">{f.severity}: </span>
+                  {f.message}
+                </span>
               </li>
             ))}
           </ul>
         </Section>
       ) : null}
 
-      <p className="text-xs text-fg-subtle">
-        License:{" "}
+      <p className="border-t border-border pt-4 text-xs text-fg-subtle">
         <a
           href="https://creativecommons.org/publicdomain/zero/1.0/"
-          className="underline"
+          className="underline decoration-border-strong hover:text-fg"
           rel="noopener noreferrer"
           target="_blank"
         >

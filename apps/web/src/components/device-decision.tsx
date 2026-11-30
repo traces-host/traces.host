@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { decideDeviceAction } from "@/app/cli/device/actions";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import type { ActionState } from "@/server/actions";
 
 /** Approve / Deny buttons for a CLI device request (server action). */
@@ -13,21 +14,16 @@ export function DeviceDecision({ userCode }: { userCode: string }) {
 
   if (state.status === "ok") {
     return state.message === "approved" ? (
-      <div
-        role="status"
-        className="rounded-xl border border-success/40 bg-success-subtle p-4 text-success-text"
-      >
-        <p className="font-semibold">CLI approved</p>
-        <p className="text-sm">
+      <Callout tone="success" title="CLI approved">
+        <p>
           Return to your terminal; it finishes signing in within a few seconds. You can close this
           tab.
         </p>
-      </div>
+      </Callout>
     ) : (
-      <div role="status" className="rounded-xl border border-border bg-bg-subtle p-4">
-        <p className="font-semibold">Request denied</p>
-        <p className="text-sm text-fg-muted">The CLI will not be signed in.</p>
-      </div>
+      <Callout tone="neutral" title="Request denied">
+        <p>The CLI will not be signed in.</p>
+      </Callout>
     );
   }
 

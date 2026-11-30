@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { cn } from "@/lib/cn";
+import { XIcon } from "./icons";
 
 export interface DialogProps {
   open: boolean;
@@ -50,7 +51,7 @@ export function Dialog({
         if (e.target === e.currentTarget) onOpenChange(false);
       }}
       className={cn(
-        "m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-border bg-bg p-0 text-fg shadow-card backdrop:bg-black/50 backdrop:backdrop-blur-[2px] open:animate-[th-fade-in_120ms_ease-out]",
+        "m-auto w-[min(30rem,calc(100vw-2rem))] rounded-xl border-0 bg-bg p-0 text-fg shadow-overlay backdrop:bg-black/40 open:animate-fade-in",
         className,
       )}
     >
@@ -58,11 +59,11 @@ export function Dialog({
         <div className="flex max-h-[85dvh] flex-col">
           <div className="flex items-start justify-between gap-4 px-5 pt-5">
             <div className="flex flex-col gap-1">
-              <h2 id={titleId} className="text-base font-semibold tracking-tight">
+              <h2 id={titleId} className="text-base font-semibold">
                 {title}
               </h2>
               {description ? (
-                <p id={descId} className="text-sm text-fg-muted">
+                <p id={descId} className="text-sm leading-relaxed text-fg-muted">
                   {description}
                 </p>
               ) : null}
@@ -70,17 +71,15 @@ export function Dialog({
             <button
               type="button"
               onClick={() => onOpenChange(false)}
-              className="-mt-1 -mr-2 rounded-md p-1.5 text-fg-subtle hover:bg-bg-muted hover:text-fg"
+              className="-mt-1 -mr-2 rounded-md p-1.5 text-fg-subtle transition-colors hover:bg-bg-muted hover:text-fg"
               aria-label="Close dialog"
             >
-              <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-                <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
-              </svg>
+              <XIcon />
             </button>
           </div>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
+          <div className="overflow-y-auto px-5 pt-4 pb-5">{children}</div>
           {footer ? (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border bg-bg-subtle px-5 py-3">
               {footer}
             </div>
           ) : null}

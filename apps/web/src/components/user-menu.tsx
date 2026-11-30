@@ -14,7 +14,7 @@ export function UserMenu({
 }) {
   const { signOut } = useClerk();
   const items: MenuItem[] = [
-    { type: "label", label: `Signed in as ${username}` },
+    { type: "label", label: `@${username}` },
     { label: "Your profile", href: `/u/${encodeURIComponent(username)}` },
     { label: "Drafts", href: "/drafts" },
     { label: "Dashboard", href: "/dashboard/traces" },
@@ -30,7 +30,7 @@ export function UserMenu({
     <DropdownMenu
       label="Account menu"
       items={items}
-      triggerClassName="inline-flex h-9 items-center gap-2 rounded-lg px-1.5 hover:bg-bg-muted"
+      triggerClassName="inline-flex h-8 w-8 items-center justify-center rounded-full ring-1 ring-border transition-shadow hover:ring-border-strong"
       trigger={
         avatarUrl ? (
           // biome-ignore lint/performance/noImgElement: small avatar
@@ -43,7 +43,7 @@ export function UserMenu({
             className="h-7 w-7 rounded-full bg-bg-inset"
           />
         ) : (
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-bg-inset text-xs font-semibold uppercase">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-bg-inset text-[11px] font-semibold text-fg-muted uppercase">
             {username.slice(0, 2)}
           </span>
         )

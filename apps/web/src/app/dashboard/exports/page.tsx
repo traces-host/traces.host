@@ -1,6 +1,7 @@
 import { toExportJob } from "@traces-host/core-server";
 import Link from "next/link";
 import { ExportRow } from "@/components/dashboard/export-row";
+import { EmptyState } from "@/components/ui/empty-state";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
 
@@ -12,28 +13,30 @@ export default async function DashboardExportsPage() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-fg-muted">
-        Exports are zips of JSONL shards with a dataset card, manifest and CC0 license. Links
-        expire; build again for a fresh copy. Downloaded files cannot be recalled if a trace is
-        later removed.
+        Zips of JSONL shards with a dataset card, manifest and CC0 license. Links expire; build
+        again for a fresh copy. Downloaded files can&apos;t be recalled if a trace is later removed.
       </p>
       {jobs.length ? (
-        <ul className="flex flex-col gap-3">
+        <ul className="divide-y divide-border rounded-lg border border-border">
           {jobs.map((j) => (
             <ExportRow key={j.id} initial={j} />
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl border border-dashed border-border-strong p-8 text-center text-fg-muted">
-          No exports yet. Export a{" "}
-          <Link href="/dashboard/collections" className="text-accent-text underline">
+        <EmptyState title="No exports yet">
+          Export a{" "}
+          <Link
+            href="/dashboard/collections"
+            className="text-fg underline decoration-border-strong"
+          >
             collection
           </Link>{" "}
-          or{" "}
-          <Link href="/explore" className="text-accent-text underline">
+          or a set of{" "}
+          <Link href="/explore" className="text-fg underline decoration-border-strong">
             search results
-          </Link>
-          .
-        </p>
+          </Link>{" "}
+          as a dataset.
+        </EmptyState>
       )}
     </div>
   );

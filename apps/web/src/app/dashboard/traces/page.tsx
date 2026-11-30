@@ -1,9 +1,12 @@
 import { TRACE_STATUSES, type TraceStatus } from "@traces-host/api-contract";
 import { toTraceCard } from "@traces-host/core-server";
 import Link from "next/link";
-import { TraceCardView } from "@/components/trace/trace-card";
+import { CopyCommand } from "@/components/copy-command";
+import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { buttonClasses } from "@/components/ui/button";
-import { cn } from "@/lib/cn";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
+import { SegmentedNav } from "@/components/ui/segmented";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
 
@@ -44,54 +47,59 @@ export default async function DashboardTracesPage({ searchParams }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-1">
-        {FILTERS.map((f) => (
-          <Link
-            key={f.key}
-            href={hrefFor({ status: f.key })}
-            aria-current={f.key === filter.key ? "true" : undefined}
-            className={cn(
-              "rounded-full border px-3 py-1 text-sm",
-              f.key === filter.key
-                ? "border-accent bg-accent-subtle text-accent-text"
-                : "border-border text-fg-muted hover:text-fg",
-            )}
-          >
-            {f.label}
-          </Link>
-        ))}
-      </div>
+      <SegmentedNav
+        label="Filter by status"
+        className="self-start"
+        items={FILTERS.map((f) => ({
+          key: f.key,
+          href: hrefFor({ status: f.key }),
+          label: f.label,
+          current: f.key === filter.key,
+        }))}
+      />
       {page.items.length ? (
-        <ul className="flex flex-col gap-3">
+        <TraceList>
           {page.items.map((t) => (
             <li key={t.trace.id}>
               <TraceCardView trace={toTraceCard(t)} showStatus />
             </li>
           ))}
-        </ul>
+        </TraceList>
       ) : (
-        <p className="rounded-xl border border-dashed border-border-strong p-8 text-center text-fg-muted">
-          Nothing here yet. Upload sessions with{" "}
-          <code className="font-mono">npx @traces-host/cli</code>.
-        </p>
+        <EmptyState
+          title={filter.key === "all" ? "No traces yet" : "Nothing here"}
+          action={
+            filter.key === "all" ? (
+              <CopyCommand command="npx @traces-host/cli" className="w-full max-w-xs" />
+            ) : undefined
+          }
+        >
+          {filter.key === "all"
+            ? "Upload sessions with the CLI; they show up here as drafts."
+            : "No traces match this filter."}
+        </EmptyState>
       )}
-      <nav aria-label="Pagination" className="flex justify-between">
-        {cursor ? (
-          <Link href={hrefFor({})} className={buttonClasses({ variant: "ghost", size: "sm" })}>
-            ← Newest
-          </Link>
-        ) : (
-          <span />
-        )}
-        {page.nextCursor ? (
-          <Link
-            href={hrefFor({ cursor: page.nextCursor })}
-            className={buttonClasses({ variant: "outline", size: "sm" })}
-          >
-            Older →
-          </Link>
-        ) : null}
-      </nav>
+      {cursor || page.nextCursor ? (
+        <nav aria-label="Pagination" className="flex justify-between">
+          {cursor ? (
+            <Link href={hrefFor({})} className={buttonClasses({ variant: "ghost", size: "sm" })}>
+              <ChevronLeftIcon />
+              Newest
+            </Link>
+          ) : (
+            <span />
+          )}
+          {page.nextCursor ? (
+            <Link
+              href={hrefFor({ cursor: page.nextCursor })}
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+            >
+              Older
+              <ChevronRightIcon />
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { toCollectionSummary } from "@traces-host/core-server";
 import { CollectionCard } from "@/components/collection-card";
-import { NewCollectionForm } from "@/components/dashboard/new-collection";
+import { NewCollectionButton } from "@/components/dashboard/new-collection";
+import { EmptyState } from "@/components/ui/empty-state";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
 
@@ -12,7 +13,12 @@ export default async function DashboardCollectionsPage() {
   );
   return (
     <div className="flex flex-col gap-4">
-      <NewCollectionForm />
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm text-fg-muted">
+          Curated sets of traces you can share or export as a dataset.
+        </p>
+        <NewCollectionButton />
+      </div>
       {collections.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">
           {collections.map((c) => (
@@ -22,9 +28,9 @@ export default async function DashboardCollectionsPage() {
           ))}
         </ul>
       ) : (
-        <p className="rounded-xl border border-dashed border-border-strong p-8 text-center text-fg-muted">
-          Collections group traces into curated datasets you can export as a zip.
-        </p>
+        <EmptyState title="No collections yet">
+          Create one here, or use “Add to collection” on any trace.
+        </EmptyState>
       )}
     </div>
   );
