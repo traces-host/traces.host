@@ -61,6 +61,12 @@ export function formatCost(usd: number | null | undefined): string {
   return `$${usd.toFixed(usd < 10 ? 2 : 0)}`;
 }
 
+/** An estimate: "≈ $1.23"; "≈ <$0.01"; "$0" stays exact. */
+export function formatEstimatedCost(usd: number | null | undefined): string {
+  const s = formatCost(usd);
+  return s === "—" || s === "$0" ? s : `≈ ${s}`;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const toDate = (v: string | Date) => (typeof v === "string" ? new Date(v) : v);

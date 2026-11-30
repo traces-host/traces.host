@@ -18,6 +18,7 @@ const USAGE_KEYS = [
   "cache_write_tokens",
   "reasoning_tokens",
   "cost_usd",
+  "estimated_cost_usd",
 ] as const;
 
 /** Adds two usage records. null + null = null; null + n = n. */
@@ -29,6 +30,8 @@ export function addUsage(a: Usage | null, b: Usage | null): Usage {
     out[k] = x === null && y === null ? null : (x ?? 0) + (y ?? 0);
   }
   if (out.cost_usd !== null) out.cost_usd = Math.round(out.cost_usd * 1e6) / 1e6;
+  if (out.estimated_cost_usd !== null)
+    out.estimated_cost_usd = Math.round(out.estimated_cost_usd * 1e6) / 1e6;
   return out;
 }
 

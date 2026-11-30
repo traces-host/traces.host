@@ -1,4 +1,5 @@
 import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
+import { applyCostEstimates } from "@traces-host/pricing";
 import { emptyHints, type RedactResult } from "@traces-host/redact";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
@@ -172,13 +173,16 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
 
       // On updates the owner may have edited the title on the web; the stored blob must agree with it.
       const title = hadRevision && current.title ? current.title : result.trace.title;
-      const canonical: Trace = refreshDerived({
-        ...result.trace,
-        id: up.traceId,
-        title,
-        redaction: mergeRedaction(input.redaction, report),
-      });
-      const columns = extractTraceColumns(canonical);
+      const priced = applyCostEstimates(
+        refreshDerived({
+          ...result.trace,
+          id: up.traceId,
+          title,
+          redaction: mergeRedaction(input.redaction, report),
+        }),
+      );
+      const canonical: Trace = priced.trace;
+      const columns = extractTraceColumns(canonical, priced);
       const { gz, json, jsonBytes } = gzipJson(canonical);
       const blobKey = blobKeys.traceRevision(up.traceId, revision);
       await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });

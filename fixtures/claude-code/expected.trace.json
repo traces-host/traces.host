@@ -14,7 +14,8 @@
     "cache_read_tokens": 1300,
     "cache_write_tokens": 30,
     "reasoning_tokens": 12,
-    "cost_usd": null
+    "cost_usd": null,
+    "estimated_cost_usd": null
   },
   "stats": {
     "messages": 19,
@@ -73,7 +74,8 @@
         "cache_read_tokens": 100,
         "cache_write_tokens": 20,
         "reasoning_tokens": 12,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -152,7 +154,8 @@
         "cache_read_tokens": 300,
         "cache_write_tokens": 0,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -227,7 +230,8 @@
         "cache_read_tokens": 400,
         "cache_write_tokens": 0,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -287,7 +291,8 @@
         "cache_read_tokens": 500,
         "cache_write_tokens": 10,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -310,7 +315,8 @@
         "cache_read_tokens": 0,
         "cache_write_tokens": 0,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "messages": [
         {
@@ -332,7 +338,8 @@
             "cache_read_tokens": 0,
             "cache_write_tokens": 0,
             "reasoning_tokens": null,
-            "cost_usd": null
+            "cost_usd": null,
+            "estimated_cost_usd": null
           },
           "content": [
             {
@@ -370,7 +377,8 @@
             "cache_read_tokens": 0,
             "cache_write_tokens": 0,
             "reasoning_tokens": null,
-            "cost_usd": null
+            "cost_usd": null,
+            "estimated_cost_usd": null
           },
           "content": [
             {

@@ -14,7 +14,8 @@
     "cache_read_tokens": 1500,
     "cache_write_tokens": null,
     "reasoning_tokens": 30,
-    "cost_usd": null
+    "cost_usd": null,
+    "estimated_cost_usd": null
   },
   "stats": {
     "messages": 11,
@@ -63,7 +64,8 @@
         "cache_read_tokens": 600,
         "cache_write_tokens": null,
         "reasoning_tokens": 30,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -105,7 +107,8 @@
         "cache_read_tokens": 900,
         "cache_write_tokens": null,
         "reasoning_tokens": 0,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -167,7 +170,8 @@
         "cache_read_tokens": 0,
         "cache_write_tokens": null,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "content": [
         {
@@ -212,7 +216,8 @@
         "cache_read_tokens": 0,
         "cache_write_tokens": null,
         "reasoning_tokens": null,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": null
       },
       "messages": [
         {
@@ -234,7 +239,8 @@
             "cache_read_tokens": 0,
             "cache_write_tokens": null,
             "reasoning_tokens": null,
-            "cost_usd": null
+            "cost_usd": null,
+            "estimated_cost_usd": null
           },
           "content": [
             {

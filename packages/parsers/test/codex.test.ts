@@ -102,6 +102,7 @@ describe("codex adapter", () => {
       cache_write_tokens: 0,
       reasoning_tokens: 20,
       cost_usd: null,
+      estimated_cost_usd: null,
     });
     expect(allText(result.trace.messages)).not.toContain("ENCRYPTED");
   });

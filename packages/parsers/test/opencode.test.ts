@@ -207,6 +207,7 @@ describe("opencode adapter", () => {
       cache_write_tokens: 1,
       reasoning_tokens: 2,
       cost_usd: 0.5,
+      estimated_cost_usd: null,
     });
     expect(toolKind("webfetch", OPENCODE_TOOL_KINDS)).toBe("web");
     expect(toolKind("todowrite", OPENCODE_TOOL_KINDS)).toBe("todo");

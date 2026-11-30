@@ -77,6 +77,7 @@ describe("gemini-cli adapter", () => {
       cache_write_tokens: null,
       reasoning_tokens: 30,
       cost_usd: null,
+      estimated_cost_usd: null,
     });
   });
 

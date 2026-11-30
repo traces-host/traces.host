@@ -28,6 +28,7 @@
     "@aws-sdk/s3-request-presigner": "3.1179.0",
     "@traces-host/api-contract": "workspace:*",
     "@traces-host/format": "workspace:*",
+    "@traces-host/pricing": "workspace:*",
     "@traces-host/redact": "workspace:*",
     "drizzle-orm": "0.45.4",
     "nanoid": "6.0.2",

@@ -124,6 +124,8 @@ export function finalizeTrace(input: FinalizeInput): Trace {
       if (add !== null) u[k] = (u[k] ?? 0) + add;
     }
     if (u.cost_usd !== null) u.cost_usd = Math.round(u.cost_usd * 1e6) / 1e6;
+    if (u.estimated_cost_usd !== null)
+      u.estimated_cost_usd = Math.round(u.estimated_cost_usd * 1e6) / 1e6;
     trace = { ...trace, usage: u };
   }
   return truncateToolResults(trace);

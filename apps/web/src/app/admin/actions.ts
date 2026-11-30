@@ -54,6 +54,7 @@ const AdminForm = z.discriminatedUnion("op", [
     traceId: z.string().min(1),
     note: z.string().max(500).optional(),
   }),
+  z.object({ op: z.literal("recomputePricing") }),
 ]);
 
 function formObject(form: FormData): Record<string, string> {
@@ -118,6 +119,11 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
       case "voidTraceVotes": {
         const r = await m.voidVotes(viewer, { traceId: input.traceId }, input.note);
         message = `Voided votes on the trace (${r.traces} re-scored).`;
+        break;
+      }
+      case "recomputePricing": {
+        const r = await services.pricing.requestRecompute(viewer);
+        message = r.jobId ? "Cost recompute queued." : "A cost recompute is already queued.";
         break;
       }
     }

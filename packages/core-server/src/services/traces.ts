@@ -1,11 +1,6 @@
 import type { TraceDetail, TraceStatus, UpdateTraceRequest } from "@traces-host/api-contract";
-import {
-  type ExportFormat,
-  parseTrace,
-  refreshDerived,
-  type Trace,
-  toOpenAIChat,
-} from "@traces-host/format";
+import { type ExportFormat, refreshDerived, type Trace, toOpenAIChat } from "@traces-host/format";
+import { applyCostEstimates } from "@traces-host/pricing";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import { type TraceRow, traceRevisions, traces, traceVotes, uploads, users } from "../db/schema.js";
@@ -15,12 +10,13 @@ import type { RankingService } from "../ranking/service.js";
 import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
+import { gzipJson, sha256Hex } from "../util/gzip.js";
 import {
   deleteBlobsQuietly,
   invalidateExportsForTraces,
   isAdmin,
   loadActiveUser,
+  readCanonical as readCanonicalBlob,
   requireViewer,
   type Viewer,
 } from "./shared.js";
@@ -101,17 +97,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     return t;
   }
 
-  async function readCanonical(t: Pick<TraceRow, "blobKey" | "sizeBytes">): Promise<Trace> {
-    if (!t.blobKey) throw conflict("This trace has not been processed yet");
-    const stream = await ctx.blobs.getStream(t.blobKey);
-    const { data } = await gunzipGuarded(
-      stream,
-      Math.max(config.limits.maxDecompressedBytes, t.sizeBytes + 1),
-    );
-    const parsed = parseTrace(JSON.parse(data.toString("utf8")));
-    if (!parsed.ok) throw new Error(`stored trace failed validation: ${parsed.issues[0]}`);
-    return parsed.trace;
-  }
+  const readCanonical = (t: Pick<TraceRow, "blobKey" | "sizeBytes">) => readCanonicalBlob(ctx, t);
 
   /** Trace metadata with visibility rules applied (removed → 404 except for admins). */
   async function get(id: string, viewer: Viewer): Promise<TraceView> {
@@ -217,15 +203,19 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     }
     const counts: Record<string, number> = { ...(canonical.redaction?.counts ?? {}) };
     if (manualCount > 0) counts.manual = (counts.manual ?? 0) + manualCount;
-    canonical = refreshDerived({
-      ...canonical,
-      id: t.id,
-      redaction: canonical.redaction
-        ? { ...canonical.redaction, counts }
-        : manualCount > 0
-          ? { redactor_version: "manual", counts, passes: ["manual"] }
-          : null,
-    });
+    // Re-estimated so a new revision always carries current prices.
+    const priced = applyCostEstimates(
+      refreshDerived({
+        ...canonical,
+        id: t.id,
+        redaction: canonical.redaction
+          ? { ...canonical.redaction, counts }
+          : manualCount > 0
+            ? { redactor_version: "manual", counts, passes: ["manual"] }
+            : null,
+      }),
+    );
+    canonical = priced.trace;
     const revision = t.revision + 1;
     const { gz, json, jsonBytes } = gzipJson(canonical);
     const blobKey = blobKeys.traceRevision(t.id, revision);
@@ -244,7 +234,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
         await tx
           .update(traces)
           .set({
-            ...extractTraceColumns(canonical),
+            ...extractTraceColumns(canonical, priced),
             title: canonical.title,
             description,
             tags,

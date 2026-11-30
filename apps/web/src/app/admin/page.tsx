@@ -1,3 +1,4 @@
+import { PRICES_GENERATED_AT, PRICING_VERSION } from "@traces-host/pricing";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AdminForm } from "@/components/admin/admin-form";
@@ -235,6 +236,25 @@ export default async function AdminPage() {
               className="w-44"
             />
           </AdminForm>
+        </div>
+      </section>
+
+      <section aria-labelledby="pricing-h" className="flex flex-col gap-3">
+        <h2 id="pricing-h" className="text-lg font-semibold">
+          Cost estimates
+        </h2>
+        <div className="flex flex-col gap-2 rounded-xl border border-border p-4">
+          <p className="text-sm text-fg-muted">
+            Price list from {PRICES_GENERATED_AT} (
+            <span className="font-mono text-xs">{PRICING_VERSION}</span>). Traces estimated with an
+            older price list are re-estimated daily; run it now after a deploy that refreshed
+            prices.
+          </p>
+          <AdminForm
+            op="recomputePricing"
+            submitLabel="Recompute stale estimates"
+            confirm="Re-estimate every trace priced with an older price list?"
+          />
         </div>
       </section>
     </div>

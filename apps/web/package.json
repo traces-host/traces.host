@@ -25,6 +25,7 @@
     "@traces-host/api-contract": "workspace:*",
     "@traces-host/core-server": "workspace:*",
     "@traces-host/format": "workspace:*",
+    "@traces-host/pricing": "workspace:*",
     "next": "16.4.6",
     "pg-boss": "12.40.0",
     "pino": "10.4.0",

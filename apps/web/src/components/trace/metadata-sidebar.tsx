@@ -6,6 +6,7 @@ import {
   formatCost,
   formatDate,
   formatDuration,
+  formatEstimatedCost,
   formatInt,
   formatQuality,
   formatTokens,
@@ -81,7 +82,22 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
           {trace.costUsd !== null ? (
             <Row label="Cost (reported)">{formatCost(trace.costUsd)}</Row>
           ) : null}
+          {trace.estimatedCostUsd !== null ? (
+            <Row label="Cost (estimated)">{formatEstimatedCost(trace.estimatedCostUsd)}</Row>
+          ) : null}
         </dl>
+        {trace.estimatedCostUsd !== null ? (
+          <p className="mt-1 text-xs text-fg-subtle">
+            Estimated from token counts at API list prices; subscriptions, discounts and batch or
+            priority tiers are not reflected.
+          </p>
+        ) : null}
+        {trace.costUnpricedModels.length ? (
+          <p className="mt-1 text-xs text-fg-subtle">
+            {trace.estimatedCostUsd !== null ? "Estimate excludes" : "No price found for"}:{" "}
+            <span className="font-mono break-all">{trace.costUnpricedModels.join(", ")}</span>
+          </p>
+        ) : null}
       </Section>
 
       {trace.status === "published" ? (

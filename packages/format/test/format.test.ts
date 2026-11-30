@@ -116,6 +116,27 @@ describe("usage", () => {
     expect(u.input_tokens).toBeNull();
     expect(u.output_tokens).toBe(3);
   });
+
+  it("sums estimated costs like reported costs, rounded to 1e-6", () => {
+    const u = addUsage(
+      { ...emptyUsage(), estimated_cost_usd: 0.1000004 },
+      { ...emptyUsage(), estimated_cost_usd: 0.2 },
+    );
+    expect(u.estimated_cost_usd).toBe(0.3);
+    expect(u.cost_usd).toBeNull();
+  });
+
+  it("accepts traces written before estimated_cost_usd existed (defaults to null)", () => {
+    const old = JSON.parse(JSON.stringify(trace));
+    delete old.usage.estimated_cost_usd;
+    for (const m of old.messages) if (m.usage) delete m.usage.estimated_cost_usd;
+    const r = parseTrace(old);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.trace.usage.estimated_cost_usd).toBeNull();
+    const a = r.trace.messages.find((m) => m.role === "assistant");
+    expect(a?.role === "assistant" && a.usage?.estimated_cost_usd).toBeNull();
+  });
 });
 
 describe("walkers", () => {

@@ -27,6 +27,8 @@ export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
   { name: JOB_NAMES.reputationRecompute, cron: "0 3 * * *", data: { reweight: true } },
   { name: JOB_NAMES.cleanup, cron: "0 * * * *", data: {} },
   { name: JOB_NAMES.hotRefresh, cron: "*/15 * * * *", data: {} },
+  // Re-estimates traces priced with an older price list (a no-op query when none are stale).
+  { name: JOB_NAMES.pricingRecompute, cron: "0 4 * * *", data: {} },
 ];
 
 /** Per-queue local concurrency: processing is CPU/RAM heavy (NER), exports are IO heavy. */

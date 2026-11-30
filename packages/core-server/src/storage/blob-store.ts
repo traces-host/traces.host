@@ -84,7 +84,15 @@ export function attachmentDisposition(filename: string): string {
 /** Bucket key layout (PLAN §10). */
 export const blobKeys = {
   incoming: (uploadId: string) => `incoming/${uploadId}.json.gz`,
-  traceRevision: (traceId: string, revision: number) => `traces/${traceId}/r${revision}.json.gz`,
+  /**
+   * Canonical blob of a revision. `tag` gives background writers (pricing) a key no concurrent
+   * upload or edit of the same revision number can collide with; the stored key is always read
+   * back from the row, never recomputed.
+   */
+  traceRevision: (traceId: string, revision: number, tag?: string) =>
+    tag
+      ? `traces/${traceId}/r${revision}-${tag}.json.gz`
+      : `traces/${traceId}/r${revision}.json.gz`,
   traceConverted: (traceId: string, revision: number, format: string) =>
     `traces/${traceId}/r${revision}.${format}.json.gz`,
   tracePrefix: (traceId: string) => `traces/${traceId}/`,

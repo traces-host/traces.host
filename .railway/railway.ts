@@ -25,6 +25,7 @@ const SHARED_WATCH = [
   "/packages/api-contract/**",
   "/packages/core-server/**",
   "/packages/format/**",
+  "/packages/pricing/**",
   "/packages/redact/**",
   "/package.json",
   "/pnpm-lock.yaml",

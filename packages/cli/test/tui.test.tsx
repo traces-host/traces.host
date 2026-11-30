@@ -200,6 +200,7 @@ function prepared(
         cache_write_tokens: null,
         reasoning_tokens: null,
         cost_usd: null,
+        estimated_cost_usd: null,
       },
       stats: {
         messages: 2,

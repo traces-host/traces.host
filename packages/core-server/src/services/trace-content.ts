@@ -1,5 +1,6 @@
 /** Pure helpers that turn a canonical trace into database columns. */
 import type { Message, RedactionSummary, Subagent, Trace } from "@traces-host/format";
+import type { CostEstimateResult } from "@traces-host/pricing";
 import type { RedactionReport } from "@traces-host/redact";
 import type { RiskFlagValue } from "../db/schema.js";
 import { HIGH_SEVERITY_CATEGORIES } from "../limits.js";
@@ -43,8 +44,14 @@ function sumNullable(...vals: (number | null)[]): number | null {
   return present.length === 0 ? null : present.reduce((a, b) => a + b, 0);
 }
 
-/** Column values extracted from a canonical trace (everything except ids/status/ranking). */
-export function extractTraceColumns(trace: Trace) {
+/**
+ * Column values extracted from a canonical trace (everything except ids/status/ranking).
+ * `pricing` is the result of applyCostEstimates() on this trace.
+ */
+export function extractTraceColumns(
+  trace: Trace,
+  pricing: Pick<CostEstimateResult, "unpricedModels" | "pricingVersion">,
+) {
   const u = trace.usage;
   const reasoning = reasoningPresence(trace);
   return {
@@ -65,6 +72,9 @@ export function extractTraceColumns(trace: Trace) {
       u.cache_write_tokens,
     ),
     costUsd: u.cost_usd,
+    estimatedCostUsd: u.estimated_cost_usd,
+    costUnpricedModels: pricing.unpricedModels,
+    pricingVersion: pricing.pricingVersion,
     messageCount: trace.stats.messages,
     turnCount: trace.stats.turns,
     toolCallCount: trace.stats.tool_calls,
