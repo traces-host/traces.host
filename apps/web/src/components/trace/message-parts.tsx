@@ -8,12 +8,15 @@ import {
   type ToolMessage,
   type UserMessage,
 } from "@traces-host/format";
-import { memo, type ReactNode, useContext, useMemo, useState } from "react";
+import { memo, type ReactNode, useContext, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { formatTokens } from "@/lib/format";
+import { hasPlaceholderOf } from "@/lib/placeholders";
+import { containsPlaceholder, rowHasPlaceholder } from "@/lib/redaction-index";
 import { buildRows, type TraceRow } from "@/lib/trace-rows";
 import { Markdown } from "./markdown";
 import { RichText } from "./redaction-chip";
+import { useReveal } from "./reveal";
 import { Chevron, clip, Offset, OmittedImage, ViewerPrefsContext } from "./shared";
 import { ToolCallView, ToolOutput } from "./tools/tool-call";
 
@@ -79,8 +82,17 @@ export const UserMessageView = memo(function UserMessageView({
 function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" }) {
   const prefs = useContext(ViewerPrefsContext);
   const preview = text.replace(/\s+/g, " ").slice(0, 160);
+  const ref = useRef<HTMLDetailsElement>(null);
+  useReveal((category) => {
+    if (ref.current && hasPlaceholderOf(text, category)) ref.current.open = true;
+  });
   return (
-    <details key={prefs.version} open={prefs.expandReasoning} className="details-reset group my-2">
+    <details
+      key={prefs.version}
+      ref={ref}
+      open={prefs.expandReasoning}
+      className="details-reset group my-2"
+    >
       <summary
         className="-mx-1.5 flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-fg-subtle select-none hover:bg-bg-muted hover:text-fg-muted"
         title={
@@ -191,6 +203,10 @@ const EVENT_LABELS: Record<EventMessage["event"], string> = {
 export function EventView({ message }: { message: EventMessage }) {
   const text = message.content.map((p) => p.text).join("\n");
   const long = message.event === "compaction" && text.length > 0;
+  const ref = useRef<HTMLDetailsElement>(null);
+  useReveal((category) => {
+    if (ref.current && hasPlaceholderOf(text, category)) ref.current.open = true;
+  });
   return (
     <div className="flex items-start gap-3 py-1">
       <div className="mt-2.5 h-px min-w-6 flex-1 bg-border" aria-hidden="true" />
@@ -202,7 +218,7 @@ export function EventView({ message }: { message: EventMessage }) {
       >
         <span className="font-medium">{EVENT_LABELS[message.event]}</span>
         {long ? (
-          <details className="mt-1 text-left">
+          <details ref={ref} className="mt-1 text-left">
             <summary className="cursor-pointer text-center hover:text-fg">Show summary</summary>
             <div className="mt-2 rounded-md border border-border bg-bg-subtle p-3 text-fg-muted">
               <Markdown text={clip(text).text} />
@@ -227,9 +243,22 @@ export function SubagentView({ subagent, depth = 1 }: { subagent: Subagent; dept
     [subagent],
   );
   const [limit, setLimit] = useState(40);
+  const ref = useRef<HTMLDetailsElement>(null);
+  useReveal((category) => {
+    if (!ref.current || !containsPlaceholder(subagent, category)) return;
+    ref.current.open = true;
+    let last = -1;
+    rows.forEach((r, i) => {
+      if (rowHasPlaceholder(r, category)) last = i;
+    });
+    if (last >= 0) setLimit((l) => Math.max(l, last + 1));
+  });
   const u = subagent.usage;
   return (
-    <details className="details-reset group mt-1.5 ml-3 rounded-md border border-border bg-bg-subtle sm:ml-5">
+    <details
+      ref={ref}
+      className="details-reset group mt-1.5 ml-3 rounded-md border border-border bg-bg-subtle sm:ml-5"
+    >
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] select-none hover:bg-bg-muted group-open:rounded-b-none">
         <Chevron />
         <span className="font-medium">Subagent</span>

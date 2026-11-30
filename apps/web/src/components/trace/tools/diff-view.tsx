@@ -4,13 +4,48 @@ import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { type DiffLine, diffToText, type FoldedLine, foldContext } from "@/lib/diff";
+import { hasPlaceholderOf } from "@/lib/placeholders";
 import type { FileDiff } from "@/lib/tool-view";
 import { guessLanguage } from "@/lib/trace-rows";
 import { CodeBlock, CopyButton } from "../code-block";
 import { RichText } from "../redaction-chip";
+import { useReveal } from "../reveal";
 
 /** Rows rendered before a long diff collapses behind "Show all". */
 const PREVIEW_ROWS = 60;
+/** Extra rows allowed before a diff collapses (collapsing to hide a handful isn't worth it). */
+const PREVIEW_SLACK = 10;
+
+/**
+ * What to open so every placeholder of `category` in a diff is on the page: the folds holding
+ * one, and "Show all" when one sits past the preview (exported for tests).
+ */
+export function diffReveal(
+  folded: readonly FoldedLine[],
+  openFolds: ReadonlySet<number>,
+  category: string | null,
+): { folds: Set<number>; showAll: boolean } {
+  const matches = (l: DiffLine) => l.type !== "hunk" && hasPlaceholderOf(l.text, category);
+  const folds = new Set(openFolds);
+  let row = 0;
+  let lastMatch = -1;
+  folded.forEach((l, i) => {
+    if (l.type === "fold") {
+      if (l.lines.some(matches)) folds.add(i);
+      if (folds.has(i)) {
+        for (const inner of l.lines) {
+          if (matches(inner)) lastMatch = row;
+          row++;
+        }
+      } else row++;
+    } else {
+      if (matches(l)) lastMatch = row;
+      row++;
+    }
+  });
+  const collapsible = row > PREVIEW_ROWS + PREVIEW_SLACK;
+  return { folds, showAll: collapsible && lastMatch >= PREVIEW_ROWS };
+}
 
 /** `+12 −4` in the diff colors (used in tool headers and file headers). */
 export function DiffStat({ added, removed }: { added: number; removed: number }) {
@@ -120,7 +155,12 @@ function DiffBody({ lines, wrap }: { lines: DiffLine[]; wrap: boolean }) {
     for (const l of lines) max = Math.max(max, l.oldNo ?? 0, l.newNo ?? 0);
     return `${String(max).length}ch`;
   }, [lines]);
-  const collapsible = rows.length > PREVIEW_ROWS + 10;
+  useReveal((category) => {
+    const r = diffReveal(folded, openFolds, category);
+    if (r.folds.size !== openFolds.size) setOpenFolds(r.folds);
+    if (r.showAll) setShowAll(true);
+  });
+  const collapsible = rows.length > PREVIEW_ROWS + PREVIEW_SLACK;
   const visible = collapsible && !showAll ? rows.slice(0, PREVIEW_ROWS) : rows;
 
   return (

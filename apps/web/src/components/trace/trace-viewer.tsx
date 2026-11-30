@@ -9,6 +9,8 @@ import { ApiClientError, api, errorMessage } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { buildRows, estimateRowHeight, type TraceRow } from "@/lib/trace-rows";
 import { RowView, type ViewerPrefs, ViewerPrefsContext } from "./message-parts";
+import { RedactionNavigator, useRedactionNav } from "./redaction-nav";
+import { RevealContext } from "./reveal";
 import { WINDOWING_THRESHOLD, WindowedList, type WindowedListHandle } from "./windowed-list";
 
 /**
@@ -19,11 +21,14 @@ export function TraceViewer({
   traceId,
   initial,
   revision,
+  redactionNav = false,
 }: {
   traceId: string;
   initial: Trace | null;
   /** Changes when the trace is re-processed or manually redacted → refetch. */
   revision: number;
+  /** Prev/next redaction stepper in the toolbar (draft review). */
+  redactionNav?: boolean;
 }) {
   const [trace, setTrace] = useState<Trace | null>(initial);
   const [error, setError] = useState<string | null>(null);
@@ -78,10 +83,10 @@ export function TraceViewer({
       </div>
     );
   }
-  return <Conversation trace={trace} />;
+  return <Conversation trace={trace} redactionNav={redactionNav} />;
 }
 
-function Conversation({ trace }: { trace: Trace }) {
+function Conversation({ trace, redactionNav }: { trace: Trace; redactionNav: boolean }) {
   const { rows, turns, turnStarts } = useMemo(
     () => buildRows(trace.messages, trace.subagents),
     [trace],
@@ -95,6 +100,9 @@ function Conversation({ trace }: { trace: Trace }) {
   const onReady = useCallback((h: WindowedListHandle) => {
     handle.current = h;
   }, []);
+  const listRef = useRef<HTMLDivElement>(null);
+  const nav = useRedactionNav({ rows, enabled: redactionNav, listRef, handle });
+  const reveal = nav.reveal;
 
   // Deep links: #turn-3 jumps to the third user turn.
   useEffect(() => {
@@ -110,7 +118,15 @@ function Conversation({ trace }: { trace: Trace }) {
   }, [turnStarts]);
 
   const getKey = useCallback((r: TraceRow) => r.key, []);
-  const render = useCallback((r: TraceRow) => <RowView row={r} />, []);
+  // Always wrapped (null when not targeted) so a row doesn't remount when a jump targets it.
+  const render = useCallback(
+    (r: TraceRow, i: number) => (
+      <RevealContext.Provider value={reveal?.row === i ? reveal.request : null}>
+        <RowView row={r} />
+      </RevealContext.Provider>
+    ),
+    [reveal],
+  );
   // A continued assistant message sits closer to the one before it (they read as one reply).
   const gapAfter = useCallback(
     (i: number) => {
@@ -130,6 +146,7 @@ function Conversation({ trace }: { trace: Trace }) {
           ) : null}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {redactionNav ? <RedactionNavigator nav={nav} /> : null}
           {turns > 1 ? (
             <label className="relative">
               <span className="sr-only">Jump to turn</span>
@@ -186,14 +203,16 @@ function Conversation({ trace }: { trace: Trace }) {
       {rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-fg-muted">This trace has no messages.</p>
       ) : (
-        <WindowedList
-          items={rows}
-          getKey={getKey}
-          estimate={estimateRowHeight}
-          renderItem={render}
-          gapAfter={gapAfter}
-          onReady={onReady}
-        />
+        <div ref={listRef}>
+          <WindowedList
+            items={rows}
+            getKey={getKey}
+            estimate={estimateRowHeight}
+            renderItem={render}
+            gapAfter={gapAfter}
+            onReady={onReady}
+          />
+        </div>
       )}
     </ViewerPrefsContext.Provider>
   );

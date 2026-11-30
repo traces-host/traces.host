@@ -4,7 +4,9 @@ import { createContext, type ReactNode, useState } from "react";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { formatDuration } from "@/lib/format";
+import { hasPlaceholderOf } from "@/lib/placeholders";
 import { Markdown } from "./markdown";
+import { useReveal } from "./reveal";
 
 /**
  * How tool calls open:
@@ -85,6 +87,9 @@ export function ClampedMarkdown({ text, className }: { text: string; className?:
   const long =
     shown.length > CLAMP_CHARS || shown.split("\n", CLAMP_LINES + 1).length > CLAMP_LINES;
   const [open, setOpen] = useState(false);
+  useReveal((category) => {
+    if (long && hasPlaceholderOf(shown, category)) setOpen(true);
+  });
   const clamped = long && !open;
   return (
     <div className={cn("overflow-hidden rounded-md border border-border bg-bg", className)}>

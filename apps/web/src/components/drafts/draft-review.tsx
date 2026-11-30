@@ -253,7 +253,7 @@ export function RedactableConversation({
         </Callout>
       ) : null}
       <div ref={containerRef}>
-        <TraceViewer traceId={trace.id} initial={initial} revision={trace.revision} />
+        <TraceViewer traceId={trace.id} initial={initial} revision={trace.revision} redactionNav />
       </div>
       {editable && (sel || pending.length) ? (
         <section
