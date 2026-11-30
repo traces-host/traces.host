@@ -8,10 +8,12 @@ import {
   RedactableConversation,
 } from "@/components/drafts/draft-review";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
-import { OwnerActions, PublishButton } from "@/components/trace/trace-actions";
-import { AgentBadge, StatusBadge } from "@/components/trace/trace-card";
+import { DeleteTraceButton, PublishButton } from "@/components/trace/trace-actions";
+import { AgentBadge, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
 import { loadTrace } from "@/server/loaders";
@@ -22,28 +24,6 @@ const INLINE_CONTENT_MAX_BYTES = 400_000;
 export const metadata: Metadata = { title: "Review draft", robots: { index: false } };
 
 type Props = { params: Promise<{ id: string }> };
-
-function Notice({
-  tone,
-  title,
-  children,
-}: {
-  tone: "warn" | "danger" | "info";
-  title: string;
-  children: React.ReactNode;
-}) {
-  const cls = {
-    warn: "border-warn/40 bg-warn-subtle text-warn-text",
-    danger: "border-danger/40 bg-danger-subtle text-danger-text",
-    info: "border-info/30 bg-info-subtle text-info-text",
-  }[tone];
-  return (
-    <div role="status" className={`rounded-xl border p-4 text-sm ${cls}`}>
-      <p className="font-semibold">{title}</p>
-      <div className="mt-1 flex flex-col gap-1">{children}</div>
-    </div>
-  );
-}
 
 export default async function DraftPage({ params }: Props) {
   const { id } = await params;
@@ -72,93 +52,104 @@ export default async function DraftPage({ params }: Props) {
         : undefined;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-8">
       {processing ? <AutoRefresh /> : null}
-      <nav aria-label="Breadcrumb" className="text-sm text-fg-muted">
-        <Link href="/drafts" className="hover:text-fg">
-          Drafts
-        </Link>{" "}
-        / <span className="text-fg">{detail.title || "Untitled trace"}</span>
-      </nav>
-
-      <header className="flex flex-wrap items-start gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-            <AgentBadge agent={detail.agent} />
-            <StatusBadge status={detail.status} />
-            {detail.blocked ? <Badge tone="danger">blocked</Badge> : null}
-            <span>uploaded {formatRelative(detail.createdAt)}</span>
-            <span>· revision {detail.revision}</span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">
+      <header className="flex flex-col gap-4">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-fg-subtle">
+          <Link href="/drafts" className="hover:text-fg">
+            Drafts
+          </Link>
+          <ChevronRightIcon className="h-3.5 w-3.5" />
+          <span className="truncate text-fg-muted" aria-current="page">
             {detail.title || "Untitled trace"}
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <OwnerActions traceId={detail.id} published={false} redirectTo="/drafts" />
-          <PublishButton
-            traceId={detail.id}
-            disabled={Boolean(publishBlock)}
-            disabledReason={publishBlock}
-          />
+          </span>
+        </nav>
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+          <div className="flex min-w-0 flex-1 basis-96 flex-col gap-2">
+            <h1 className="text-2xl leading-tight font-semibold tracking-tight">
+              {detail.title || "Untitled trace"}
+            </h1>
+            <MetaLine
+              className="text-sm"
+              items={[
+                <StatusBadge key="s" status={detail.status} />,
+                detail.blocked ? (
+                  <Badge key="b" tone="danger">
+                    Blocked
+                  </Badge>
+                ) : null,
+                <AgentBadge key="a" agent={detail.agent} />,
+                <span key="u">uploaded {formatRelative(detail.createdAt)}</span>,
+                <span key="r">revision {detail.revision}</span>,
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <DeleteTraceButton traceId={detail.id} redirectTo="/drafts" />
+            <PublishButton
+              traceId={detail.id}
+              disabled={Boolean(publishBlock)}
+              disabledReason={publishBlock}
+            />
+          </div>
         </div>
       </header>
 
       {processing ? (
-        <Notice tone="info" title="Processing">
-          <p className="flex items-center gap-2">
-            <Spinner /> The server is verifying the upload, re-running the secret scan and indexing
-            it. This page refreshes automatically.
+        <Callout tone="info" title="Processing" icon={<Spinner />}>
+          <p>
+            The server is verifying the upload, re-running the secret scan and indexing it. This
+            page refreshes automatically.
           </p>
-        </Notice>
+        </Callout>
       ) : null}
       {detail.status === "failed" ? (
-        <Notice tone="danger" title="Processing failed">
+        <Callout tone="danger" title="Processing failed">
           <p>{detail.lastError ?? "The upload could not be processed."}</p>
           <p>
             Re-upload the session with the latest CLI (it updates this trace in place), or delete
             it.
           </p>
-        </Notice>
+        </Callout>
       ) : null}
       {detail.blocked ? (
-        <Notice tone="danger" title="Blocked: server verification failed">
+        <Callout tone="danger" title="Blocked: server verification failed">
           <p>
             After its own redaction pass, the server still found unredacted high-severity items (for
             example API keys or private keys), so the trace was quarantined and cannot be published.
             Redact the flagged text below and a moderator can clear it, or delete this trace, fix
             your redaction settings and upload the session again.
           </p>
-        </Notice>
+        </Callout>
       ) : null}
       {detail.status === "quarantined" && !detail.blocked ? (
-        <Notice tone="warn" title="Quarantined pending review">
+        <Callout tone="warn" title="Quarantined pending review">
           <p>
             Someone reported a possible leak, so the trace is hidden from everyone but you and
             moderators. Redact anything sensitive now; a moderator will restore or remove it. You
             can also delete it at any time.
           </p>
-        </Notice>
+        </Callout>
       ) : null}
       {editable && highRisk.length && !detail.blocked ? (
-        <Notice
+        <Callout
           tone="warn"
           title={`${highRisk.length} high-severity risk flag${highRisk.length === 1 ? "" : "s"}`}
         >
-          <ul className="list-disc pl-5">
+          <ul className="list-disc pl-4">
             {highRisk.map((f) => (
               <li key={`${f.code}-${f.message}`}>{f.message}</li>
             ))}
           </ul>
-        </Notice>
+        </Callout>
       ) : null}
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <section aria-label="Conversation" className="min-w-0">
           {view.trace.blobKey ? (
             <RedactableConversation trace={detail} initial={initial} editable={editable} />
           ) : (
-            <p className="rounded-xl border border-dashed border-border-strong p-10 text-center text-fg-muted">
+            <p className="rounded-lg border border-dashed border-border-strong px-6 py-12 text-center text-sm text-fg-muted">
               {processing
                 ? "The conversation appears here once processing finishes."
                 : "No processed content is available."}
@@ -167,10 +158,10 @@ export default async function DraftPage({ params }: Props) {
         </section>
         <aside
           aria-label="Draft details"
-          className="flex flex-col gap-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto"
+          className="flex flex-col gap-8 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1"
         >
-          <section aria-labelledby="details-h" className="rounded-xl border border-border p-4">
-            <h2 id="details-h" className="mb-3 font-semibold">
+          <section aria-labelledby="details-h" className="rounded-lg border border-border p-4">
+            <h2 id="details-h" className="mb-4 text-sm font-semibold">
               Details
             </h2>
             <DraftDetailsForm trace={detail} disabled={!editable} />

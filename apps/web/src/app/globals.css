@@ -4,22 +4,25 @@
  * Design tokens. Light is the default; dark applies when the OS prefers it (no explicit
  * choice) or when <html data-theme="dark"> is set by the theme toggle (cookie-backed, rendered
  * on the server, so there is no flash and no inline script under the strict CSP).
+ *
+ * The accent (orange) is reserved for primary actions, focus, the active state of navigation
+ * and links inside prose. Everything else is built from the neutral ramp.
  */
 :root {
   color-scheme: light;
   --bg: #ffffff;
   --bg-subtle: #fafaf9;
-  --bg-muted: #f4f4f2;
-  --bg-inset: #efeeeb;
+  --bg-muted: #f4f4f3;
+  --bg-inset: #ebeae8;
   --fg: #1c1917;
   --fg-muted: #57534e;
-  --fg-subtle: #8a837d;
-  --border: #e7e5e4;
+  --fg-subtle: #78716c;
+  --border: #e9e7e5;
   --border-strong: #d6d3d1;
   --accent: #ea580c;
   --accent-hover: #c2410c;
   --accent-fg: #ffffff;
-  --accent-subtle: #fff1e8;
+  --accent-subtle: #fff4ed;
   --accent-text: #c2410c;
   --danger: #dc2626;
   --danger-subtle: #fef2f2;
@@ -34,23 +37,26 @@
   --success-subtle: #f0fdf4;
   --success-text: #15803d;
   --ring: #ea580c;
-  --shadow: 0 1px 2px rgb(28 25 23 / 0.06), 0 4px 16px rgb(28 25 23 / 0.06);
-  --code-bg: #f7f6f4;
+  --shadow-overlay:
+    0 0 0 1px rgb(28 25 23 / 0.04), 0 4px 8px -2px rgb(28 25 23 / 0.08),
+    0 16px 32px -8px rgb(28 25 23 / 0.12);
+  --code-bg: #fafaf9;
   --shiki-fallback: #1c1917;
+  --header-bg: rgb(255 255 255 / 0.8);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0f0e0d;
-    --bg-subtle: #151413;
-    --bg-muted: #1c1a19;
-    --bg-inset: #232120;
+    --bg: #0e0d0c;
+    --bg-subtle: #151412;
+    --bg-muted: #1c1a18;
+    --bg-inset: #252321;
     --fg: #f5f5f4;
-    --fg-muted: #b5aea8;
-    --fg-subtle: #857d77;
-    --border: #2a2725;
-    --border-strong: #3a3633;
+    --fg-muted: #b3aca6;
+    --fg-subtle: #8a837d;
+    --border: #262422;
+    --border-strong: #37332f;
     --accent: #f97316;
     --accent-hover: #fb923c;
     --accent-fg: #160a03;
@@ -69,23 +75,26 @@
     --success-subtle: #0d2116;
     --success-text: #86efac;
     --ring: #f97316;
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
-    --code-bg: #171615;
+    --shadow-overlay:
+      0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 16px -4px rgb(0 0 0 / 0.5),
+      0 20px 40px -8px rgb(0 0 0 / 0.5);
+    --code-bg: #131210;
     --shiki-fallback: #e7e5e4;
+    --header-bg: rgb(14 13 12 / 0.8);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0f0e0d;
-  --bg-subtle: #151413;
-  --bg-muted: #1c1a19;
-  --bg-inset: #232120;
+  --bg: #0e0d0c;
+  --bg-subtle: #151412;
+  --bg-muted: #1c1a18;
+  --bg-inset: #252321;
   --fg: #f5f5f4;
-  --fg-muted: #b5aea8;
-  --fg-subtle: #857d77;
-  --border: #2a2725;
-  --border-strong: #3a3633;
+  --fg-muted: #b3aca6;
+  --fg-subtle: #8a837d;
+  --border: #262422;
+  --border-strong: #37332f;
   --accent: #f97316;
   --accent-hover: #fb923c;
   --accent-fg: #160a03;
@@ -104,9 +113,12 @@
   --success-subtle: #0d2116;
   --success-text: #86efac;
   --ring: #f97316;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
-  --code-bg: #171615;
+  --shadow-overlay:
+    0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 16px -4px rgb(0 0 0 / 0.5),
+    0 20px 40px -8px rgb(0 0 0 / 0.5);
+  --code-bg: #131210;
   --shiki-fallback: #e7e5e4;
+  --header-bg: rgb(14 13 12 / 0.8);
 }
 
 @theme inline {
@@ -138,11 +150,13 @@
   --color-success-text: var(--success-text);
   --color-ring: var(--ring);
   --color-code: var(--code-bg);
-  --shadow-card: var(--shadow);
+  --color-header: var(--header-bg);
+  --shadow-overlay: var(--shadow-overlay);
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --animate-fade-in: th-fade-in 140ms ease-out;
 }
 
 @layer base {
@@ -151,12 +165,18 @@
     color: var(--fg);
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;
+    scrollbar-gutter: stable;
   }
   body {
-    @apply min-h-dvh bg-bg font-sans text-fg antialiased;
+    @apply min-h-dvh bg-bg font-sans text-[15px] leading-6 text-fg antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
   ::selection {
-    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
   :focus-visible {
     outline: 2px solid var(--ring);
@@ -164,6 +184,13 @@
   }
   a {
     text-underline-offset: 3px;
+  }
+  code,
+  kbd,
+  pre {
+    font-feature-settings:
+      "liga" 0,
+      "calt" 0;
   }
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -186,37 +213,47 @@
     overflow-wrap: anywhere;
   }
   .prose-th > * + * {
-    margin-top: 0.85em;
+    margin-top: 0.9em;
+  }
+  .prose-th > :first-child {
+    margin-top: 0;
   }
   .prose-th h1 {
     @apply mt-8 mb-4 text-3xl font-semibold tracking-tight;
   }
   .prose-th h2 {
-    @apply mt-10 mb-3 border-b border-border pb-2 text-xl font-semibold tracking-tight;
+    @apply mt-12 mb-3 text-xl font-semibold tracking-tight;
   }
   .prose-th h3 {
-    @apply mt-8 mb-2 text-lg font-semibold;
+    @apply mt-8 mb-2 text-base font-semibold;
   }
   .prose-th h4 {
-    @apply mt-6 mb-2 font-semibold;
+    @apply mt-6 mb-2 text-[15px] font-semibold;
   }
   .prose-th a {
-    @apply text-accent-text underline decoration-accent/40 hover:decoration-accent;
+    @apply font-medium text-accent-text underline decoration-accent/30 underline-offset-[3px] hover:decoration-accent;
+  }
+  .prose-th strong {
+    @apply font-semibold;
   }
   .prose-th ul {
-    @apply list-disc pl-6;
+    @apply list-disc pl-5 marker:text-fg-subtle;
   }
   .prose-th ol {
-    @apply list-decimal pl-6;
+    @apply list-decimal pl-5 marker:text-fg-subtle;
   }
   .prose-th li + li {
-    margin-top: 0.25em;
+    margin-top: 0.3em;
+  }
+  .prose-th li > ul,
+  .prose-th li > ol {
+    margin-top: 0.3em;
   }
   .prose-th blockquote {
-    @apply border-l-4 border-border-strong pl-4 text-fg-muted;
+    @apply border-l-2 border-border-strong pl-4 text-fg-muted;
   }
   .prose-th :not(pre) > code {
-    @apply rounded bg-bg-muted px-1.5 py-0.5 font-mono text-[0.85em];
+    @apply rounded-[5px] border border-border bg-bg-muted px-[0.3em] py-[0.05em] font-mono text-[0.85em];
   }
   .prose-th table {
     @apply block w-full overflow-x-auto text-sm;
@@ -224,16 +261,25 @@
   }
   .prose-th th,
   .prose-th td {
-    @apply border border-border px-3 py-1.5 text-left align-top;
+    @apply border-b border-border px-3 py-2 text-left align-top first:pl-0;
   }
   .prose-th th {
-    @apply bg-bg-subtle font-semibold;
+    @apply font-medium text-fg-muted;
   }
   .prose-th hr {
-    @apply my-8 border-border;
+    @apply my-10 border-border;
   }
   .prose-sm-th {
     @apply text-sm leading-6;
+  }
+  .prose-sm-th > * + * {
+    margin-top: 0.75em;
+  }
+  .prose-sm-th h1,
+  .prose-sm-th h2,
+  .prose-sm-th h3,
+  .prose-sm-th h4 {
+    @apply mt-5 mb-1.5 text-[15px] font-semibold tracking-normal;
   }
 
   /* Shiki dual-theme tokens: colors come from CSS variables set per token. */
@@ -247,6 +293,14 @@
     :root:not([data-theme="light"]) .shiki-token {
       color: var(--shiki-dark, var(--shiki-fallback));
     }
+  }
+
+  /* <details> without the UA marker (we draw our own chevron). */
+  .details-reset > summary {
+    list-style: none;
+  }
+  .details-reset > summary::-webkit-details-marker {
+    display: none;
   }
 
   /* Offscreen rows skip layout/paint work (progressive enhancement on top of windowing). */

@@ -4,17 +4,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
-import {
-  AddToCollection,
-  DownloadMenu,
-  OwnerActions,
-  ReportButton,
-} from "@/components/trace/trace-actions";
-import { AgentBadge, AuthorLink, StatusBadge } from "@/components/trace/trace-card";
+import { AddToCollection, DownloadMenu, TraceMoreMenu } from "@/components/trace/trace-actions";
+import { AgentBadge, AuthorLink, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { TraceViewer } from "@/components/trace/trace-viewer";
 import { VoteButtons } from "@/components/trace/vote-buttons";
-import { Badge } from "@/components/ui/badge";
-import { formatDate, formatTokens } from "@/lib/format";
+import { Callout } from "@/components/ui/callout";
+import { formatDate, formatTokens, pluralize } from "@/lib/format";
 import { getServices } from "@/server/context";
 import { loadTrace, metaDescription } from "@/server/loaders";
 import { orNotFound } from "@/server/pages";
@@ -81,57 +76,74 @@ export default async function TracePage({ params }: Props) {
       : null;
 
   return (
-    <article className="flex flex-col gap-6">
+    <article className="flex flex-col gap-8">
       {detail.status === "quarantined" ? (
-        <div
-          role="status"
-          className="rounded-xl border border-warn/40 bg-warn-subtle p-4 text-sm text-warn-text"
-        >
-          <strong>Quarantined</strong>
-          {detail.blocked ? " (server verification failed)" : " (reported for a possible leak)"}.
-          Hidden from everyone except the owner and moderators; downloads and votes are disabled.
-          Use the moderation queue to restore or remove it.
-        </div>
+        <Callout tone="warn" title="Quarantined">
+          <p>
+            {detail.blocked ? "Server verification failed." : "Reported for a possible leak."}{" "}
+            Hidden from everyone except the owner and moderators; downloads and votes are disabled.
+            Use the moderation queue to restore or remove it.
+          </p>
+        </Callout>
       ) : null}
       {detail.status === "removed" ? (
-        <div
-          role="status"
-          className="rounded-xl border border-danger/40 bg-danger-subtle p-4 text-sm text-danger-text"
-        >
-          Removed by moderation (visible to admins only).
-        </div>
+        <Callout tone="danger" title="Removed by moderation">
+          <p>Visible to admins only.</p>
+        </Callout>
       ) : null}
 
-      <header className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-          <AgentBadge agent={detail.agent} />
-          {detail.primaryModel ? (
-            <span className="font-mono text-xs">{detail.primaryModel}</span>
-          ) : null}
-          {!published ? <StatusBadge status={detail.status} /> : null}
-          {detail.publishedAt ? <span>· {formatDate(detail.publishedAt)}</span> : null}
-        </div>
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight text-balance sm:text-3xl">
+      <header className="flex max-w-4xl flex-col gap-4">
+        <MetaLine
+          className="text-sm"
+          items={[
+            <AgentBadge key="a" agent={detail.agent} className="text-fg-muted" />,
+            detail.primaryModel ? (
+              <span key="m" className="font-mono text-xs">
+                {detail.primaryModel}
+              </span>
+            ) : null,
+            detail.publishedAt ? (
+              <time key="d" dateTime={detail.publishedAt}>
+                {formatDate(detail.publishedAt)}
+              </time>
+            ) : null,
+            !published ? <StatusBadge key="s" status={detail.status} /> : null,
+          ]}
+        />
+        <h1 className="text-2xl leading-tight font-semibold tracking-tight sm:text-[28px]">
           {detail.title || "Untitled trace"}
         </h1>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <AuthorLink user={detail.author} />
-          <span className="text-fg-subtle">
-            {formatTokens(detail.totalTokens)} tokens · {detail.messageCount} messages ·{" "}
-            {detail.toolCallCount} tool calls
-          </span>
-          {detail.tags.length ? (
-            <span className="flex flex-wrap gap-1">
-              {detail.tags.map((t) => (
-                <Link key={t} href={`/explore?tag=${encodeURIComponent(t)}`}>
-                  <Badge tone="outline">#{t}</Badge>
-                </Link>
-              ))}
-            </span>
-          ) : null}
-        </div>
         {detail.description ? (
           <p className="max-w-3xl whitespace-pre-line text-fg-muted">{detail.description}</p>
+        ) : null}
+        <MetaLine
+          className="text-sm"
+          items={[
+            <AuthorLink key="u" user={detail.author} showRep size={20} />,
+            <span key="t" className="tabular-nums">
+              {formatTokens(detail.totalTokens)} tokens
+            </span>,
+            <span key="m" className="tabular-nums">
+              {pluralize(detail.messageCount, "message")}
+            </span>,
+            <span key="c" className="tabular-nums">
+              {pluralize(detail.toolCallCount, "tool call")}
+            </span>,
+          ]}
+        />
+        {detail.tags.length ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Tags">
+            {detail.tags.map((t) => (
+              <li key={t}>
+                <Link
+                  href={`/explore?tag=${encodeURIComponent(t)}`}
+                  className="inline-flex h-6 items-center rounded-full border border-border px-2.5 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
+                >
+                  {t}
+                </Link>
+              </li>
+            ))}
+          </ul>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <VoteButtons
@@ -146,18 +158,16 @@ export default async function TracePage({ params }: Props) {
           />
           {published ? <DownloadMenu traceId={detail.id} /> : null}
           {published ? <AddToCollection traceId={detail.id} signedIn={signedIn} /> : null}
-          {published ? (
-            <ReportButton traceId={detail.id} signedIn={signedIn} isOwner={detail.isOwner} />
-          ) : null}
-          {detail.isOwner ? (
-            <div className="ml-auto">
-              <OwnerActions traceId={detail.id} published={published} />
-            </div>
-          ) : null}
+          <TraceMoreMenu
+            traceId={detail.id}
+            signedIn={signedIn}
+            isOwner={detail.isOwner}
+            published={published}
+          />
         </div>
       </header>
 
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid gap-10 border-t border-border pt-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
         <section aria-label="Conversation" className="min-w-0">
           <TraceViewer traceId={detail.id} initial={initial} revision={detail.revision} />
         </section>

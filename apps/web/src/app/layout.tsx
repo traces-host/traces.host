@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f0e0d" },
+    { media: "(prefers-color-scheme: dark)", color: "#0e0d0c" },
   ],
 };
 
@@ -37,7 +37,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <ClerkProvider dynamic>
           <Toaster>
             <SiteHeader theme={theme} />
-            <main id="main" className="mx-auto w-full max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">
+            <main id="main" className="mx-auto w-full max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
               {children}
             </main>
             <SiteFooter />

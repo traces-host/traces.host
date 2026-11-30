@@ -3,9 +3,10 @@
 import type { SearchResponse, TraceCard } from "@traces-host/api-contract";
 import { useState } from "react";
 import { AddToCollection } from "@/components/trace/trace-actions";
-import { TraceCardView } from "@/components/trace/trace-card";
+import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { VoteButtons } from "@/components/trace/vote-buttons";
-import { Button, Spinner } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { api, errorMessage } from "@/lib/api-client";
 
 /** Result cards + cursor "Load more" (GET /api/v1/traces with the same params). */
@@ -44,15 +45,15 @@ export function ExploreResults({
 
   if (!items.length) {
     return (
-      <div className="rounded-xl border border-dashed border-border-strong p-10 text-center text-fg-muted">
-        No traces match these filters. Try removing some, or include hidden low-quality traces.
-      </div>
+      <EmptyState title="No traces match these filters">
+        Try removing a few filters, or include hidden low-quality traces.
+      </EmptyState>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <ul className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
+      <TraceList>
         {items.map((t) => (
           <li key={t.id}>
             <TraceCardView
@@ -68,27 +69,27 @@ export function ExploreResults({
                     }
                     initial={{ upvotes: t.upvotes, downvotes: t.downvotes, myVote: t.myVote }}
                   />
-                  <AddToCollection traceId={t.id} signedIn={Boolean(viewerId)} size="icon-sm" />
+                  <AddToCollection traceId={t.id} signedIn={Boolean(viewerId)} size="icon-xs" />
                 </>
               }
             />
           </li>
         ))}
-      </ul>
+      </TraceList>
       {error ? (
-        <p role="alert" className="text-sm text-danger-text">
+        <p role="alert" className="text-center text-sm text-danger-text">
           {error}
         </p>
       ) : null}
       {cursor ? (
-        <div className="flex justify-center pt-2">
-          <Button variant="outline" onClick={loadMore} disabled={loading}>
-            {loading ? <Spinner /> : null} Load more
+        <div className="flex justify-center">
+          <Button variant="outline" onClick={loadMore} loading={loading}>
+            Load more
           </Button>
         </div>
-      ) : (
-        <p className="pt-2 text-center text-sm text-fg-subtle">End of results</p>
-      )}
+      ) : items.length > 10 ? (
+        <p className="text-center text-[13px] text-fg-subtle">You've reached the end.</p>
+      ) : null}
     </div>
   );
 }

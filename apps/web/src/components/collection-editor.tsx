@@ -3,9 +3,12 @@
 import type { CollectionDetail, CollectionSummary } from "@traces-host/api-contract";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { TraceCardView } from "@/components/trace/trace-card";
-import { Button } from "@/components/ui/button";
+import { TraceCardView, TraceList } from "@/components/trace/trace-card";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ArrowDownIcon, ArrowUpIcon, MoreIcon, PencilIcon, TrashIcon } from "@/components/ui/icons";
 import { FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
@@ -23,7 +26,7 @@ export function moveItem<T>(list: readonly T[], index: number, delta: -1 | 1): T
 }
 
 /** Collection settings dialog (PATCH/DELETE /api/v1/collections/:id). */
-function SettingsDialog({ collection }: { collection: CollectionDetail }) {
+export function CollectionSettingsButton({ collection }: { collection: CollectionDetail }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(collection.title);
   const [description, setDescription] = useState(collection.description ?? "");
@@ -67,7 +70,8 @@ function SettingsDialog({ collection }: { collection: CollectionDetail }) {
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        Edit collection
+        <PencilIcon />
+        Edit
       </Button>
       <Dialog open={open} onOpenChange={setOpen} title="Edit collection">
         <form onSubmit={save} className="flex flex-col gap-4">
@@ -104,7 +108,7 @@ function SettingsDialog({ collection }: { collection: CollectionDetail }) {
               Private collections can still contain only public traces (or your own drafts).
             </FieldHint>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 border-t border-border pt-4">
             {confirmDelete ? (
               <>
                 <span className="text-sm text-danger-text">Delete for good?</span>
@@ -129,9 +133,8 @@ function SettingsDialog({ collection }: { collection: CollectionDetail }) {
             ) : (
               <Button
                 type="button"
-                variant="ghost"
+                variant="danger-ghost"
                 size="sm"
-                className="text-danger-text"
                 onClick={() => setConfirmDelete(true)}
               >
                 Delete collection
@@ -155,12 +158,13 @@ function NoteEditor({
   collectionId,
   item,
   onSaved,
+  onCancel,
 }: {
   collectionId: string;
   item: Item;
   onSaved: (note: string | null) => void;
+  onCancel: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(item.note ?? "");
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
@@ -175,7 +179,6 @@ function NoteEditor({
         body: { traceId: item.trace.id, note },
       });
       onSaved(note);
-      setEditing(false);
     } catch (err) {
       toast({ title: "Note not saved", description: errorMessage(err), tone: "error" });
     } finally {
@@ -183,14 +186,8 @@ function NoteEditor({
     }
   }
 
-  if (!editing)
-    return (
-      <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
-        {item.note ? "Edit note" : "Add note"}
-      </Button>
-    );
   return (
-    <div className="flex w-full items-center gap-2">
+    <div className="flex items-center gap-2 border-t border-border bg-bg-subtle px-4 py-3">
       <Label htmlFor={`note-${item.trace.id}`} className="sr-only">
         Note
       </Label>
@@ -202,10 +199,13 @@ function NoteEditor({
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") save();
-          if (e.key === "Escape") setEditing(false);
+          if (e.key === "Escape") onCancel();
         }}
         placeholder="Why is this trace in the collection?"
       />
+      <Button size="sm" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
       <Button size="sm" onClick={save} loading={busy}>
         Save
       </Button>
@@ -217,6 +217,7 @@ function NoteEditor({
 export function CollectionEditor({ collection }: { collection: CollectionDetail }) {
   const [items, setItems] = useState<Item[]>(collection.items);
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const { toast } = useToast();
   const router = useRouter();
 
@@ -252,66 +253,86 @@ export function CollectionEditor({ collection }: { collection: CollectionDetail 
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <SettingsDialog collection={collection} />
-        {saving ? <span className="text-xs text-fg-subtle">Saving order…</span> : null}
-      </div>
+    <div className="flex flex-col gap-2">
       {items.length ? (
-        <ol className="flex flex-col gap-3">
+        <TraceList ordered>
           {items.map((item, i) => (
-            <li key={item.trace.id} className="flex flex-col gap-1.5">
+            <li key={item.trace.id}>
               <TraceCardView
                 trace={item.trace}
                 note={item.note}
                 showStatus={item.trace.status !== "published"}
+                actions={
+                  <>
+                    <span className="mr-1 w-6 text-right font-mono text-xs text-fg-subtle tabular-nums">
+                      {i + 1}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Move up"
+                      disabled={i === 0 || saving}
+                      onClick={() => persistOrder(moveItem(items, i, -1), items)}
+                    >
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Move down"
+                      disabled={i === items.length - 1 || saving}
+                      onClick={() => persistOrder(moveItem(items, i, 1), items)}
+                    >
+                      <ArrowDownIcon />
+                    </Button>
+                    <DropdownMenu
+                      label="Item actions"
+                      triggerClassName={buttonClasses({
+                        variant: "ghost",
+                        size: "icon-xs",
+                      })}
+                      trigger={<MoreIcon />}
+                      items={[
+                        {
+                          label: item.note ? "Edit note" : "Add note",
+                          icon: <PencilIcon />,
+                          onSelect: () => setEditing(item.trace.id),
+                        },
+                        {
+                          label: "Remove from collection",
+                          icon: <TrashIcon />,
+                          danger: true,
+                          onSelect: () => void removeItem(item.trace.id),
+                        },
+                      ]}
+                    />
+                  </>
+                }
               />
-              <div className="flex flex-wrap items-center gap-1 pl-1">
-                <span className="mr-1 font-mono text-xs text-fg-subtle tabular-nums">#{i + 1}</span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Move up"
-                  disabled={i === 0 || saving}
-                  onClick={() => persistOrder(moveItem(items, i, -1), items)}
-                >
-                  ↑
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Move down"
-                  disabled={i === items.length - 1 || saving}
-                  onClick={() => persistOrder(moveItem(items, i, 1), items)}
-                >
-                  ↓
-                </Button>
+              {editing === item.trace.id ? (
                 <NoteEditor
                   collectionId={collection.id}
                   item={item}
-                  onSaved={(note) =>
+                  onCancel={() => setEditing(null)}
+                  onSaved={(note) => {
+                    setEditing(null);
                     setItems((cur) =>
                       cur.map((x) => (x.trace.id === item.trace.id ? { ...x, note } : x)),
-                    )
-                  }
+                    );
+                  }}
                 />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-danger-text"
-                  onClick={() => removeItem(item.trace.id)}
-                >
-                  Remove
-                </Button>
-              </div>
+              ) : null}
             </li>
           ))}
-        </ol>
+        </TraceList>
       ) : (
-        <p className="rounded-xl border border-dashed border-border-strong p-8 text-center text-fg-muted">
-          Empty collection. Use “Add to collection” on any trace in Explore.
-        </p>
+        <EmptyState title="This collection is empty">
+          Use “Add to collection” on any trace in Explore.
+        </EmptyState>
       )}
+      <p className="h-5 text-xs text-fg-subtle" aria-live="polite">
+        {saving ? "Saving order…" : ""}
+      </p>
     </div>
   );
 }

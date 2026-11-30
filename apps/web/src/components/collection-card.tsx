@@ -1,7 +1,7 @@
 import type { CollectionSummary } from "@traces-host/api-contract";
 import Link from "next/link";
-import { AuthorLink } from "@/components/trace/trace-card";
-import { Badge } from "@/components/ui/badge";
+import { AuthorLink, MetaLine } from "@/components/trace/trace-card";
+import { LockIcon } from "@/components/ui/icons";
 import { formatRelative, pluralize } from "@/lib/format";
 
 export function CollectionCard({
@@ -12,30 +12,40 @@ export function CollectionCard({
   showOwner?: boolean;
 }) {
   return (
-    <article className="relative flex flex-col gap-1.5 rounded-xl border border-border p-4 transition-colors hover:border-border-strong">
+    <article className="group relative flex h-full flex-col gap-1.5 rounded-lg border border-border p-4 transition-colors hover:border-border-strong hover:bg-bg-subtle has-[h3_a:focus-visible]:outline-2 has-[h3_a:focus-visible]:outline-offset-2 has-[h3_a:focus-visible]:outline-ring">
       <div className="flex items-center gap-2">
-        <h3 className="min-w-0 flex-1 truncate font-semibold">
+        <h3 className="min-w-0 flex-1 truncate text-[15px] font-medium">
           <Link
             href={`/c/${collection.id}`}
-            className="after:absolute after:inset-0 after:rounded-xl hover:underline"
+            className="after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none"
           >
             {collection.title}
           </Link>
         </h3>
-        {collection.visibility === "private" ? <Badge tone="outline">private</Badge> : null}
+        {collection.visibility === "private" ? (
+          <span title="Private" className="text-fg-subtle">
+            <LockIcon className="h-3.5 w-3.5" />
+            <span className="sr-only">Private</span>
+          </span>
+        ) : null}
       </div>
       {collection.description ? (
         <p className="line-clamp-2 text-sm text-fg-muted">{collection.description}</p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-x-3 text-xs text-fg-subtle">
-        {showOwner ? (
-          <span className="relative z-10">
-            <AuthorLink user={collection.owner} />
-          </span>
-        ) : null}
-        <span>{pluralize(collection.itemCount, "trace")}</span>
-        <span>updated {formatRelative(collection.updatedAt)}</span>
-      </div>
+      <MetaLine
+        className="mt-auto pt-1"
+        items={[
+          showOwner ? (
+            <span key="o" className="relative z-10">
+              <AuthorLink user={collection.owner} />
+            </span>
+          ) : null,
+          <span key="n" className="tabular-nums">
+            {pluralize(collection.itemCount, "trace")}
+          </span>,
+          <span key="u">updated {formatRelative(collection.updatedAt)}</span>,
+        ]}
+      />
     </article>
   );
 }

@@ -3,8 +3,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CollectionCard } from "@/components/collection-card";
-import { Avatar, RepBadge, TraceCardView } from "@/components/trace/trace-card";
+import {
+  Avatar,
+  MetaLine,
+  RepBadge,
+  TraceCardView,
+  TraceList,
+} from "@/components/trace/trace-card";
 import { buttonClasses } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
+import { SectionHeader } from "@/components/ui/page-header";
 import { formatDate, repTier } from "@/lib/format";
 import { getViewerOrNull } from "@/server/auth";
 import { getServices } from "@/server/context";
@@ -61,75 +70,80 @@ export default async function ProfilePage({ params, searchParams }: Props) {
   const pub = toPublicUser(user);
   const isSelf = viewer?.userId === user.id;
 
+  const tier = repTier(user.reputation);
+
   return (
     <div className="flex flex-col gap-10">
-      <header className="flex flex-wrap items-center gap-5">
-        <Avatar user={pub} size={72} />
-        <div className="flex min-w-0 flex-col gap-1">
+      <header className="flex flex-wrap items-center gap-x-5 gap-y-4">
+        <Avatar user={pub} size={64} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">
             {user.displayName ?? user.username}
           </h1>
-          <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-            <span>@{user.username}</span>
-            <RepBadge reputation={user.reputation} />
-            <span className="capitalize">{repTier(user.reputation)}</span>
-            <span>· joined {formatDate(user.createdAt.toISOString())}</span>
-          </p>
+          <MetaLine
+            className="text-sm"
+            items={[
+              <span key="u">@{user.username}</span>,
+              <span key="r" className="inline-flex items-center gap-1.5">
+                <RepBadge reputation={user.reputation} />
+                <span className="capitalize">{tier}</span>
+              </span>,
+              <span key="j">joined {formatDate(user.createdAt.toISOString())}</span>,
+            ]}
+          />
         </div>
         {isSelf ? (
           <Link
             href="/dashboard/traces"
-            className={`${buttonClasses({ variant: "outline", size: "sm" })} ml-auto`}
+            className={buttonClasses({ variant: "outline", size: "sm" })}
           >
             Manage my traces
           </Link>
         ) : null}
       </header>
 
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section aria-labelledby="traces-h" className="flex flex-col gap-3">
-          <h2 id="traces-h" className="text-lg font-semibold">
-            Published traces
-          </h2>
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <section aria-labelledby="traces-h" className="flex min-w-0 flex-col gap-3">
+          <SectionHeader id="traces-h" title="Published traces" />
           {page.items.length ? (
-            <ul className="flex flex-col gap-3">
+            <TraceList>
               {page.items.map((t) => (
                 <li key={t.trace.id}>
                   <TraceCardView trace={toTraceCard(t)} />
                 </li>
               ))}
-            </ul>
+            </TraceList>
           ) : (
-            <p className="rounded-xl border border-dashed border-border-strong p-8 text-center text-fg-muted">
-              {cursor ? "No more traces." : "No published traces yet."}
-            </p>
+            <EmptyState title={cursor ? "No more traces" : "No published traces yet"} />
           )}
-          <nav aria-label="Pagination" className="flex justify-between">
-            {cursor ? (
-              <Link
-                href={`/u/${encodeURIComponent(user.username)}`}
-                className={buttonClasses({ variant: "ghost", size: "sm" })}
-              >
-                ← Newest
-              </Link>
-            ) : (
-              <span />
-            )}
-            {page.nextCursor ? (
-              <Link
-                href={`/u/${encodeURIComponent(user.username)}?cursor=${encodeURIComponent(page.nextCursor)}`}
-                className={buttonClasses({ variant: "outline", size: "sm" })}
-              >
-                Older →
-              </Link>
-            ) : null}
-          </nav>
+          {cursor || page.nextCursor ? (
+            <nav aria-label="Pagination" className="flex justify-between">
+              {cursor ? (
+                <Link
+                  href={`/u/${encodeURIComponent(user.username)}`}
+                  className={buttonClasses({ variant: "ghost", size: "sm" })}
+                >
+                  <ChevronLeftIcon />
+                  Newest
+                </Link>
+              ) : (
+                <span />
+              )}
+              {page.nextCursor ? (
+                <Link
+                  href={`/u/${encodeURIComponent(user.username)}?cursor=${encodeURIComponent(page.nextCursor)}`}
+                  className={buttonClasses({ variant: "outline", size: "sm" })}
+                >
+                  Older
+                  <ChevronRightIcon />
+                </Link>
+              ) : null}
+            </nav>
+          ) : null}
         </section>
 
         <section aria-labelledby="collections-h" className="flex flex-col gap-3">
-          <h2 id="collections-h" className="text-lg font-semibold">
-            Collections
-          </h2>
+          <SectionHeader id="collections-h" title="Collections" />
           {collections.length ? (
             <ul className="flex flex-col gap-2">
               {collections.map((c) => (
@@ -139,7 +153,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-fg-muted">No public collections.</p>
+            <p className="text-sm text-fg-subtle">No public collections.</p>
           )}
         </section>
       </div>

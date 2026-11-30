@@ -1,26 +1,42 @@
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
+import { GitHubIcon } from "@/components/ui/icons";
+import { cn } from "@/lib/cn";
 import { getViewer } from "@/server/auth";
+import { NavLink } from "./nav-link";
 import { type ThemeChoice, ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
 
-export function Logo({ className }: { className?: string }) {
+/** The traces.host mark: a path from a start node to an (accent) end node. */
+export function LogoMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <rect width="64" height="64" rx="14" fill="#ea580c" />
-      <text
-        x="32"
-        y="32"
-        dy="0.35em"
-        textAnchor="middle"
-        fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
-        fontSize="26"
-        fontWeight="600"
-        fill="#ffffff"
-      >
-        TH
-      </text>
+    <svg viewBox="0 0 24 24" fill="none" className={cn("shrink-0", className)} aria-hidden="true">
+      <path
+        d="M6 8.5V12a5 5 0 0 0 5 5h4.5"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+      />
+      <circle cx="6" cy="5.5" r="2.5" fill="currentColor" />
+      <circle cx="18.5" cy="17" r="2.5" fill="var(--accent)" />
     </svg>
+  );
+}
+
+export function Wordmark({
+  className,
+  textClassName,
+}: {
+  className?: string;
+  textClassName?: string;
+}) {
+  return (
+    <span className={cn("inline-flex items-center gap-2 font-semibold tracking-tight", className)}>
+      <LogoMark className="h-[22px] w-[22px]" />
+      <span className={textClassName}>
+        traces<span className="font-normal text-fg-subtle">.host</span>
+      </span>
+    </span>
   );
 }
 
@@ -33,53 +49,40 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
     console.error("[header] viewer lookup failed", err);
   }
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-bg/85 backdrop-blur supports-[backdrop-filter]:bg-bg/70">
+    <header className="sticky top-0 z-40 border-b border-border bg-header backdrop-blur-md">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-bg focus:px-3 focus:py-2 focus:shadow-card"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-bg focus:px-3 focus:py-2 focus:shadow-overlay"
       >
         Skip to content
       </a>
-      <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 sm:px-6">
         <Link
           href="/"
-          className="mr-2 flex items-center gap-2 font-semibold tracking-tight"
+          className="mr-2 flex items-center rounded-md sm:mr-4"
           aria-label="traces.host home"
         >
-          <Logo className="h-7 w-7" />
-          <span className="hidden sm:inline">traces.host</span>
+          <Wordmark className="text-[15px]" textClassName="hidden sm:inline" />
         </Link>
-        <nav aria-label="Main" className="flex items-center gap-0.5 text-sm">
-          <Link
-            href="/explore"
-            className="rounded-md px-2.5 py-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
-          >
-            Explore
-          </Link>
-          <Link
-            href="/docs"
-            className="rounded-md px-2.5 py-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg"
-          >
-            Docs
-          </Link>
+        <nav aria-label="Main" className="flex items-center">
+          <NavLink href="/explore">Explore</NavLink>
+          <NavLink href="/docs">Docs</NavLink>
           {viewer ? (
             <>
-              <Link
-                href="/drafts"
-                className="hidden rounded-md px-2.5 py-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg sm:inline"
-              >
+              <NavLink href="/drafts" className="hidden sm:inline-flex">
                 Drafts
-              </Link>
-              <Link
+              </NavLink>
+              <NavLink
                 href="/dashboard/traces"
-                className="hidden rounded-md px-2.5 py-1.5 text-fg-muted hover:bg-bg-muted hover:text-fg md:inline"
+                match="/dashboard"
+                className="hidden md:inline-flex"
               >
                 Dashboard
-              </Link>
+              </NavLink>
             </>
           ) : null}
         </nav>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1.5">
           <ThemeToggle initial={theme} />
           {viewer ? (
             <UserMenu
@@ -88,8 +91,13 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
               isAdmin={viewer.viewer.role === "admin"}
             />
           ) : (
-            <Link href="/sign-in" className={buttonClasses({ size: "sm" })}>
-              Sign in with GitHub
+            <Link
+              href="/sign-in"
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+              aria-label="Sign in with GitHub"
+            >
+              <GitHubIcon />
+              Sign in
             </Link>
           )}
         </div>
@@ -98,47 +106,64 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
   );
 }
 
+const FOOTER_GROUPS: {
+  title: string;
+  links: { href: string; label: string; plain?: boolean }[];
+}[] = [
+  {
+    title: "Library",
+    links: [
+      { href: "/explore", label: "Explore" },
+      { href: "/docs/cli", label: "CLI" },
+      { href: "/docs/redaction", label: "Redaction" },
+    ],
+  },
+  {
+    title: "Developers",
+    links: [
+      { href: "/docs/format", label: "Format spec" },
+      { href: "/docs/api", label: "REST API" },
+      { href: "/schema/v1.json", label: "JSON Schema", plain: true },
+    ],
+  },
+  {
+    title: "Legal",
+    links: [
+      { href: "/terms", label: "Terms" },
+      { href: "/privacy", label: "Privacy" },
+      { href: "/disclaimer", label: "Disclaimer" },
+    ],
+  },
+];
+
 export function SiteFooter() {
   return (
     <footer className="mt-24 border-t border-border">
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-10 text-sm text-fg-muted sm:grid-cols-[1fr_auto] sm:px-6">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 font-semibold text-fg">
-            <Logo className="h-5 w-5" /> traces.host
-          </div>
-          <p className="max-w-md">
-            A public library of coding-agent traces, redacted locally and dedicated to the public
-            domain (CC0). Use at your own risk.
+      <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-12 sm:flex-row sm:justify-between sm:px-6">
+        <div className="flex max-w-xs flex-col gap-3">
+          <Wordmark className="text-sm" />
+          <p className="text-[13px] leading-5 text-fg-subtle">
+            Coding-agent traces, redacted locally and dedicated to the public domain under CC0.
+            Provided as is; use at your own risk.
           </p>
         </div>
-        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-10 gap-y-1.5 sm:grid-cols-3">
-          <Link href="/explore" className="hover:text-fg">
-            Explore
-          </Link>
-          <Link href="/docs/cli" className="hover:text-fg">
-            CLI
-          </Link>
-          <Link href="/docs/format" className="hover:text-fg">
-            Format spec
-          </Link>
-          <Link href="/docs/redaction" className="hover:text-fg">
-            Redaction
-          </Link>
-          <Link href="/docs/api" className="hover:text-fg">
-            REST API
-          </Link>
-          <a href="/schema/v1.json" className="hover:text-fg">
-            JSON Schema
-          </a>
-          <Link href="/terms" className="hover:text-fg">
-            Terms
-          </Link>
-          <Link href="/privacy" className="hover:text-fg">
-            Privacy
-          </Link>
-          <Link href="/disclaimer" className="hover:text-fg">
-            Disclaimer
-          </Link>
+        <nav aria-label="Footer" className="grid grid-cols-3 gap-x-12 gap-y-2 text-[13px]">
+          {FOOTER_GROUPS.map((g) => (
+            <div key={g.title} className="flex flex-col gap-2.5">
+              <p className="font-medium text-fg">{g.title}</p>
+              {g.links.map((l) =>
+                l.plain ? (
+                  <a key={l.href} href={l.href} className="text-fg-muted hover:text-fg">
+                    {l.label}
+                  </a>
+                ) : (
+                  <Link key={l.href} href={l.href} className="text-fg-muted hover:text-fg">
+                    {l.label}
+                  </Link>
+                ),
+              )}
+            </div>
+          ))}
         </nav>
       </div>
     </footer>
