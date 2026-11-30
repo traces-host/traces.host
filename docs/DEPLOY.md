@@ -58,7 +58,8 @@ reverted on the next apply). Always run `plan` before `apply`.
 | `LOG_LEVEL`                                                       | both     | `info`                                        |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`  | web      | `/sign-in`, `/sign-up`                        |
 | `CLERK_DEVICE_GRANT`                                              | web      | `false`                                       |
-| `MIN_CLI_VERSION`, `MIN_REDACTOR_VERSION`                         | web      | `0.1.0`                                       |
+| `MIN_CLI_VERSION`                                                 | web      | `0.2.1`                                       |
+| `MIN_REDACTOR_VERSION`                                            | web      | `0.1.0`                                       |
 | `TRUSTED_PROXY_HOPS`                                              | web      | `1`                                           |
 | `WORKER_CONCURRENCY`                                              | worker   | `2`                                           |
 
