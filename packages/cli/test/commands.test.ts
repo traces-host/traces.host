@@ -88,6 +88,8 @@ function server() {
         cacheWriteTokens: null,
         reasoningTokens: null,
         costUsd: null,
+        estimatedCostUsd: null,
+        costUnpricedModels: [],
         durationMs: null,
         toolKinds: {},
         sizeBytes: 1,

@@ -91,6 +91,7 @@ describe("claude-code adapter", () => {
       cache_write_tokens: 20,
       reasoning_tokens: 12,
       cost_usd: null,
+      estimated_cost_usd: null,
     });
     // Totals: 4 top-level messages + 2 subagent messages, each counted once.
     expect(result.trace.usage).toEqual({
@@ -100,6 +101,7 @@ describe("claude-code adapter", () => {
       cache_write_tokens: 30,
       reasoning_tokens: 12,
       cost_usd: null,
+      estimated_cost_usd: null,
     });
   });
 

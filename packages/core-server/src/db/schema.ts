@@ -108,7 +108,14 @@ export const traces = pgTable(
     reasoningTokens: bigint("reasoning_tokens", { mode: "number" }),
     /** input + output + cache read + cache write (null when nothing was reported). */
     totalTokens: bigint("total_tokens", { mode: "number" }),
+    /** Cost the agent reported (null when it did not). */
     costUsd: doublePrecision("cost_usd"),
+    /** List-price estimate computed by @traces-host/pricing from token counts and models. */
+    estimatedCostUsd: doublePrecision("estimated_cost_usd"),
+    /** Models whose tokens could not be priced; when non-empty the estimate is partial. */
+    costUnpricedModels: text("cost_unpriced_models").array().notNull().default(sql`'{}'::text[]`),
+    /** PRICING_VERSION the estimate was computed with (null: never estimated). */
+    pricingVersion: text("pricing_version"),
     messageCount: integer("message_count").notNull().default(0),
     turnCount: integer("turn_count").notNull().default(0),
     toolCallCount: integer("tool_call_count").notNull().default(0),

@@ -152,7 +152,12 @@ export const TraceDetail = TraceCard.extend({
   cacheReadTokens: z.number().nullable(),
   cacheWriteTokens: z.number().nullable(),
   reasoningTokens: z.number().nullable(),
+  /** Cost the agent reported (only some agents report one). */
   costUsd: z.number().nullable(),
+  /** List-price estimate from token counts (USD); partial when costUnpricedModels is non-empty. */
+  estimatedCostUsd: z.number().nullable(),
+  /** Models whose tokens are not included in estimatedCostUsd because no price was found. */
+  costUnpricedModels: z.array(z.string()),
   durationMs: z.number().nullable(),
   toolKinds: z.record(z.string(), z.number()),
   sizeBytes: z.number().int(),
