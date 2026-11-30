@@ -29,7 +29,8 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "commander": "15.1.0",
