@@ -306,6 +306,11 @@ export const exportsTable = pgTable(
     filter: jsonb("filter").$type<Record<string, unknown>>().notNull().default({}),
     format: text("format").$type<"canonical" | "openai-chat">().notNull(),
     includeReasoning: boolean("include_reasoning").notNull().default(true),
+    /** "surrogates" (synthetic values) or "placeholders" ([REDACTED_…] kept). */
+    replacements: text("replacements")
+      .$type<"surrogates" | "placeholders">()
+      .notNull()
+      .default("placeholders"),
     status: text("status").$type<ExportStatusValue>().notNull(),
     /** sha256 of (sorted trace ids + revisions, format, filters, source). */
     cacheKey: text("cache_key").notNull(),

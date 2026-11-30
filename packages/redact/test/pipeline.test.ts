@@ -40,7 +40,9 @@ describe("redactTrace", () => {
       redactor_version: REDACTOR_VERSION,
       counts: r.report.counts,
       passes: [`${REDACTOR_VERSION} (client)`],
+      shapes: { [ph]: { kind: "token", prefix: "ghp_", length: 40, charset: "b62" } },
     });
+    expect(r.report.shapes).toEqual(r.trace.redaction?.shapes);
     expect(r.report.riskFlags.map((f) => f.code)).toEqual(
       expect.arrayContaining(["secrets_found", "ner_disabled"]),
     );

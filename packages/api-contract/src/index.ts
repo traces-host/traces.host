@@ -1,4 +1,10 @@
-import { AgentId, EXPORT_FORMATS, RedactionCategory, ToolKind } from "@traces-host/format";
+import {
+  AgentId,
+  EXPORT_FORMATS,
+  REPLACEMENT_MODES,
+  RedactionCategory,
+  ToolKind,
+} from "@traces-host/format";
 import { z } from "zod";
 
 /** All REST endpoints live under this prefix. */
@@ -297,12 +303,20 @@ export const ReorderCollectionRequest = z.object({ traceIds: z.array(z.string())
 
 // ---------- Exports ----------
 export const ExportFormat = z.enum(EXPORT_FORMATS);
+/**
+ * How redacted values appear in downloads/exports: "surrogates" (default) replaces each
+ * placeholder with a realistic synthetic value (training-ready); "placeholders" keeps
+ * `[REDACTED_EMAIL_1]`-style placeholders.
+ */
+export const ReplacementMode = z.enum(REPLACEMENT_MODES);
+export type ReplacementMode = z.infer<typeof ReplacementMode>;
 export const CreateExportRequest = z
   .object({
     collectionId: z.string().optional(),
     filter: TraceFilter.optional(),
     format: ExportFormat.default("canonical"),
     includeReasoning: z.boolean().default(true),
+    replacements: ReplacementMode.default("surrogates"),
   })
   .refine((v) => Boolean(v.collectionId) || Boolean(v.filter), {
     message:
@@ -315,6 +329,8 @@ export const ExportJob = z.object({
   id: z.string(),
   status: z.enum(EXPORT_STATUSES),
   format: ExportFormat,
+  /** Servers predating synthetic replacements omit it (their exports keep placeholders). */
+  replacements: ReplacementMode.default("placeholders"),
   collectionId: z.string().nullable(),
   traceCount: z.number().int().nullable(),
   excludedCount: z.number().int().nullable(),
@@ -331,6 +347,7 @@ export type ExportJob = z.infer<typeof ExportJob>;
 export const DownloadQuery = z.object({
   format: ExportFormat.default("canonical"),
   includeReasoning: z.union([z.boolean(), z.stringbool()]).default(true),
+  replacements: ReplacementMode.default("surrogates"),
 });
 export const DownloadResponse = z.object({
   url: z.string(),

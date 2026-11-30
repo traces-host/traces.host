@@ -11,6 +11,8 @@ export interface Detection extends Finding {
   key?: string;
   rewrite?: string;
   fakeSha?: boolean;
+  /** Part of the uploader's own identity (rendered as one coherent synthetic persona). */
+  persona?: boolean;
   /** Overlap priority; higher wins. */
   priority: number;
 }

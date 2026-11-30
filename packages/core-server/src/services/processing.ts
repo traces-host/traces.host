@@ -320,8 +320,7 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     if (stale.length === 0) return 0;
     const keys = stale.flatMap((r) => [
       r.blobKey,
-      blobKeys.traceConverted(r.traceId, r.revision, "openai-chat"),
-      blobKeys.traceConverted(r.traceId, r.revision, "openai-chat-noreasoning"),
+      ...blobKeys.traceConvertedAll(r.traceId, r.revision),
     ]);
     await ctx.blobs.deleteMany(keys);
     const now = clock.now();

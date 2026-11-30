@@ -22,6 +22,8 @@ export interface ScanContext {
   hintsOnly?: boolean;
 }
 
+const PERSONA_LABELS = new Set(["EMAIL", "PERSON", "USERNAME", "GIT_OWNER"]);
+
 /** Runs every deterministic detector over one string. */
 export class Scanner {
   constructor(readonly hints: CompiledHints) {}
@@ -41,6 +43,13 @@ export class Scanner {
       detectInternalHosts(text, out);
       detectShas(text, ctx.gitContext ?? false, out);
       detectEntropy(text, out);
+    }
+    // Generic detectors (email, NER, git remotes) may win over the identity hint for the same
+    // value; keep the "uploader's own identity" marker so synthetic personas stay coherent.
+    for (const d of out) {
+      if (d.persona || !PERSONA_LABELS.has(d.label)) continue;
+      if (hints.termFor(text.slice(d.start, d.end).replace(/%40/gi, "@"))?.persona)
+        d.persona = true;
     }
     if (hints.allow.size === 0) return out;
     return out.filter((d) => !hints.isAllowed(text.slice(d.start, d.end)));

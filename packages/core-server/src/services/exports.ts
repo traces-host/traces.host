@@ -1,16 +1,8 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import type { ExportJob, TraceFilter } from "@traces-host/api-contract";
-import {
-  type ExportFormat,
-  type Message,
-  parseTrace,
-  SCHEMA_ID,
-  type Subagent,
-  type Trace,
-  toOpenAIChat,
-  traceJsonSchema,
-} from "@traces-host/format";
+import type { ExportJob, ReplacementMode, TraceFilter } from "@traces-host/api-contract";
+import { type ExportFormat, parseTrace, SCHEMA_ID, traceJsonSchema } from "@traces-host/format";
+import { SURROGATE_VERSION } from "@traces-host/redact/surrogates";
 import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import yazl from "yazl";
 import type { ServiceContext } from "../context.js";
@@ -33,6 +25,7 @@ import {
   shardPath,
 } from "../exports/dataset-card.js";
 import { CC0_LEGAL_CODE } from "../exports/license.js";
+import { isPassthrough, materializeTrace } from "../exports/materialize.js";
 import { newId } from "../ids.js";
 import { toExportJob } from "../mappers.js";
 import { JOB_NAMES } from "../queue/jobs.js";
@@ -55,6 +48,8 @@ export interface CreateExportInput {
   filter?: TraceFilter;
   format?: ExportFormat;
   includeReasoning?: boolean;
+  /** Synthetic values ("surrogates", default) or `[REDACTED_…]` placeholders. */
+  replacements?: ReplacementMode;
 }
 
 export interface ExportView {
@@ -87,26 +82,6 @@ function stableStringify(v: unknown): string {
   return JSON.stringify(v);
 }
 
-function stripReasoningMessages(messages: Message[]): Message[] {
-  return messages.map((m) =>
-    m.role === "assistant" ? { ...m, content: m.content.filter((p) => p.type !== "reasoning") } : m,
-  );
-}
-function stripReasoningSubagents(subs: Subagent[]): Subagent[] {
-  return subs.map((s) => ({
-    ...s,
-    messages: stripReasoningMessages(s.messages),
-    subagents: stripReasoningSubagents(s.subagents),
-  }));
-}
-export function stripReasoning(trace: Trace): Trace {
-  return {
-    ...trace,
-    messages: stripReasoningMessages(trace.messages),
-    subagents: stripReasoningSubagents(trace.subagents),
-  };
-}
-
 export type ExportService = ReturnType<typeof createExportService>;
 
 export function createExportService(
@@ -129,6 +104,9 @@ export function createExportService(
     if (format !== "canonical" && format !== "openai-chat")
       throw badRequest("Unknown export format");
     const includeReasoning = input.includeReasoning ?? true;
+    const replacements: ReplacementMode = input.replacements ?? "surrogates";
+    if (replacements !== "surrogates" && replacements !== "placeholders")
+      throw badRequest("Unknown replacements mode");
     const now = clock.now();
 
     let selected: { id: string; revision: number; sizeBytes: number }[];
@@ -214,11 +192,12 @@ export function createExportService(
     const cacheKey = createHash("sha256")
       .update(
         stableStringify({
-          v: 1,
+          v: 2,
           source: sourceKey,
           traces: selected.map((t) => `${t.id}@${t.revision}`).sort(),
           format,
           includeReasoning,
+          replacements,
           filter: storedFilter,
         }),
       )
@@ -258,6 +237,7 @@ export function createExportService(
           filter: storedFilter,
           format,
           includeReasoning,
+          replacements,
           status: "queued",
           cacheKey,
           restricted,
@@ -333,25 +313,28 @@ export function createExportService(
   // ------------------------------------------------------------- build
 
   async function traceLine(
-    t: { blobKey: string; sizeBytes: number },
+    t: { id: string; blobKey: string; sizeBytes: number },
     format: ExportFormat,
     includeReasoning: boolean,
+    replacements: ReplacementMode,
   ): Promise<Buffer> {
     const { data } = await gunzipGuarded(
       await ctx.blobs.getStream(t.blobKey),
       Math.max(L.maxDecompressedBytes, t.sizeBytes + 1),
     );
-    if (format === "canonical" && includeReasoning) {
+    if (isPassthrough({ format, includeReasoning, replacements })) {
       // Stored blobs are single-line JSON.stringify output: stream them through untouched.
       const end = data.length > 0 && data[data.length - 1] === 0x0a ? data.length - 1 : data.length;
       return Buffer.concat([data.subarray(0, end), Buffer.from("\n")]);
     }
     const parsed = parseTrace(JSON.parse(data.toString("utf8")));
     if (!parsed.ok) throw new Error(`stored trace invalid: ${parsed.issues[0]}`);
-    const out =
-      format === "openai-chat"
-        ? toOpenAIChat(parsed.trace, { includeReasoning })
-        : stripReasoning(parsed.trace);
+    const out = materializeTrace(parsed.trace, {
+      seed: t.id,
+      format,
+      includeReasoning,
+      replacements,
+    });
     return Buffer.from(`${JSON.stringify(out)}\n`, "utf8");
   }
 
@@ -445,7 +428,7 @@ export function createExportService(
               for (const t of items) {
                 let line: Buffer;
                 try {
-                  line = await traceLine(t, format, e.includeReasoning);
+                  line = await traceLine(t, format, e.includeReasoning, e.replacements);
                 } catch (err) {
                   ctx.logger?.warn(
                     { err, traceId: t.id, exportId },
@@ -493,6 +476,8 @@ export function createExportService(
         schema: SCHEMA_ID,
         format,
         includeReasoning: e.includeReasoning,
+        replacements: e.replacements,
+        ...(e.replacements === "surrogates" ? { surrogateVersion: SURROGATE_VERSION } : {}),
         exportId,
         createdAt: e.createdAt.toISOString(),
         exportedAt: exportedAt.toISOString(),

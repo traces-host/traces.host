@@ -24,6 +24,8 @@ import { commentSpans, entityToDetection } from "./detect/ner.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
 import { resolveDetections } from "./resolve.js";
 import { type ScanContext, Scanner } from "./scan.js";
+import { mergeShapes } from "./shape.js";
+import { placeholdersIn } from "./trace-text.js";
 import type {
   NerBackend,
   RedactionReport,
@@ -512,6 +514,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
   trace = refreshDerived(rekeyMetadata(trace, r));
   const verification = verify(trace, r);
   const flags = riskFlags(r, opts, truncated, nerStats, verification, extraFlags);
+  const shapes = mergeShapes(input.redaction?.shapes, r.alloc.shapes, placeholdersIn(trace));
   const report: RedactionReport = {
     redactorVersion: REDACTOR_VERSION,
     mode: opts.mode,
@@ -523,6 +526,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       bytesScanned: nerStats.bytesScanned,
       skippedBytes: nerStats.skippedBytes,
     },
+    ...(shapes ? { shapes } : {}),
   };
   const prior = input.redaction;
   trace = {
@@ -531,6 +535,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       redactor_version: REDACTOR_VERSION,
       counts: mergeCounts(prior?.counts, r.counts),
       passes: [...(prior?.passes ?? []), `${REDACTOR_VERSION} (${opts.mode})`],
+      ...(shapes ? { shapes } : {}),
     },
   };
   return { trace, report, blocked: verification.length > 0 };

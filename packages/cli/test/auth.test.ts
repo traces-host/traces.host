@@ -351,7 +351,7 @@ describe("token refresh and API errors", () => {
       "Bearer old-access",
       "Bearer fresh",
     ]);
-    expect(meCalls[0]!.headers["x-traces-client"]).toBe(`cli/${CLI_VERSION} redact/0.1.0`);
+    expect(meCalls[0]!.headers["x-traces-client"]).toBe(`cli/${CLI_VERSION} redact/0.2.0`);
   });
 
   it("maps 401 without a refresh path to UnauthorizedError and missing creds to NotLoggedInError", async () => {

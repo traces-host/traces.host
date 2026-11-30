@@ -1,20 +1,20 @@
-import type { TraceDetail, TraceStatus, UpdateTraceRequest } from "@traces-host/api-contract";
-import {
-  type ExportFormat,
-  parseTrace,
-  refreshDerived,
-  type Trace,
-  toOpenAIChat,
-} from "@traces-host/format";
+import type {
+  ReplacementMode,
+  TraceDetail,
+  TraceStatus,
+  UpdateTraceRequest,
+} from "@traces-host/api-contract";
+import { type ExportFormat, parseTrace, refreshDerived, type Trace } from "@traces-host/format";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import { type TraceRow, traceRevisions, traces, traceVotes, uploads, users } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
+import { isPassthrough, materializeTrace } from "../exports/materialize.js";
 import { type TraceCardView, type TraceView, toTraceDetail } from "../mappers.js";
 import type { RankingService } from "../ranking/service.js";
 import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
-import { blobKeys } from "../storage/blob-store.js";
+import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
 import {
   deleteBlobsQuietly,
@@ -56,6 +56,18 @@ export interface ListOwnerOptions {
 }
 
 const MANUAL_PLACEHOLDER = "[REDACTED_MANUAL]";
+
+/** Cache variant for a download, or null when the stored blob is served as-is. */
+function convertedVariant(
+  format: ExportFormat,
+  includeReasoning: boolean,
+  replacements: ReplacementMode,
+): ConvertedVariant | null {
+  if (isPassthrough({ format, includeReasoning, replacements })) return null;
+  const surrogates = replacements === "surrogates" ? "-surrogates" : "";
+  if (format === "canonical") return "canonical-surrogates";
+  return `${includeReasoning ? "openai-chat" : "openai-chat-noreasoning"}${surrogates}` as ConvertedVariant;
+}
 
 export type TraceService = ReturnType<typeof createTraceService>;
 
@@ -136,33 +148,40 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
   }
 
   /**
-   * Presigned download of the stored canonical blob, or of an openai-chat conversion that is
-   * generated once per revision and cached in the bucket. Counts a download for published traces.
+   * Presigned download of the stored canonical blob, or of a conversion (openai-chat and/or
+   * synthetic replacements for placeholders) that is generated once per revision and cached in
+   * the bucket. Counts a download for published traces.
    */
   async function download(
     id: string,
     viewer: Viewer,
     format: ExportFormat = "canonical",
-    opts: { includeReasoning?: boolean } = {},
+    opts: { includeReasoning?: boolean; replacements?: ReplacementMode } = {},
   ): Promise<DownloadLink> {
     const { trace: t } = await loadView(id, viewer);
     if (!t.blobKey) throw conflict("This trace has not been processed yet");
+    if (format !== "canonical" && format !== "openai-chat")
+      throw badRequest(`Unknown format ${String(format)}`);
+    const replacements = opts.replacements ?? "surrogates";
+    if (replacements !== "surrogates" && replacements !== "placeholders")
+      throw badRequest(`Unknown replacements mode ${String(replacements)}`);
+    // Canonical downloads always include reasoning (as before); the flag applies to openai-chat.
+    const includeReasoning = format === "canonical" ? true : (opts.includeReasoning ?? true);
     let key = t.blobKey;
     let filename = `${t.id}.json.gz`;
-    if (format === "openai-chat") {
-      const includeReasoning = opts.includeReasoning ?? true;
-      key = blobKeys.traceConverted(
-        t.id,
-        t.revision,
-        includeReasoning ? "openai-chat" : "openai-chat-noreasoning",
-      );
-      filename = `${t.id}.openai-chat.json.gz`;
+    const variant = convertedVariant(format, includeReasoning, replacements);
+    if (variant) {
+      key = blobKeys.traceConverted(t.id, t.revision, variant);
+      if (format === "openai-chat") filename = `${t.id}.openai-chat.json.gz`;
       if (!(await ctx.blobs.head(key))) {
-        const converted = toOpenAIChat(await readCanonical(t), { includeReasoning });
-        await ctx.blobs.put(key, gzipJson(converted).gz, { contentType: "application/gzip" });
+        const out = materializeTrace(await readCanonical(t), {
+          seed: t.id,
+          format,
+          includeReasoning,
+          replacements,
+        });
+        await ctx.blobs.put(key, gzipJson(out).gz, { contentType: "application/gzip" });
       }
-    } else if (format !== "canonical") {
-      throw badRequest(`Unknown format ${String(format)}`);
     }
     const ttl = config.limits.downloadUrlTtlSec;
     const url = await ctx.blobs.presignGet(key, {
@@ -286,12 +305,9 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     // Superseded blobs go immediately: manual redactions exist to remove leaked content.
     await deleteBlobsQuietly(
       ctx,
-      [
-        t.blobKey ?? "",
-        blobKeys.traceConverted(id, t.revision, "openai-chat"),
-        blobKeys.traceConverted(id, t.revision, "openai-chat-noreasoning"),
-        ...invalidated,
-      ].filter(Boolean),
+      [t.blobKey ?? "", ...blobKeys.traceConvertedAll(id, t.revision), ...invalidated].filter(
+        Boolean,
+      ),
     );
     await db
       .update(traceRevisions)
