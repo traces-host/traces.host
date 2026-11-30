@@ -87,7 +87,7 @@ function Conversation({ trace }: { trace: Trace }) {
     [trace],
   );
   const [prefs, setPrefs] = useState<ViewerPrefs>({
-    expandTools: false,
+    tools: "default",
     expandReasoning: false,
     version: 0,
   });
@@ -111,6 +111,14 @@ function Conversation({ trace }: { trace: Trace }) {
 
   const getKey = useCallback((r: TraceRow) => r.key, []);
   const render = useCallback((r: TraceRow) => <RowView row={r} />, []);
+  // A continued assistant message sits closer to the one before it (they read as one reply).
+  const gapAfter = useCallback(
+    (i: number) => {
+      const next = rows[i + 1];
+      return next?.kind === "assistant" && next.continued ? 4 : 16;
+    },
+    [rows],
+  );
 
   return (
     <ViewerPrefsContext.Provider value={prefs}>
@@ -162,12 +170,16 @@ function Conversation({ trace }: { trace: Trace }) {
             {prefs.expandReasoning ? "Collapse reasoning" : "Expand reasoning"}
           </ToggleChip>
           <ToggleChip
-            pressed={prefs.expandTools}
+            pressed={prefs.tools === "expanded"}
             onClick={() =>
-              setPrefs((p) => ({ ...p, expandTools: !p.expandTools, version: p.version + 1 }))
+              setPrefs((p) => ({
+                ...p,
+                tools: p.tools === "expanded" ? "collapsed" : "expanded",
+                version: p.version + 1,
+              }))
             }
           >
-            {prefs.expandTools ? "Collapse tools" : "Expand tools"}
+            {prefs.tools === "expanded" ? "Collapse tools" : "Expand tools"}
           </ToggleChip>
         </div>
       </div>
@@ -179,6 +191,7 @@ function Conversation({ trace }: { trace: Trace }) {
           getKey={getKey}
           estimate={estimateRowHeight}
           renderItem={render}
+          gapAfter={gapAfter}
           onReady={onReady}
         />
       )}

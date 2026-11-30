@@ -23,6 +23,11 @@ export type TraceRow =
       results: Record<string, ToolMessage>;
       /** tool_call id → subagents spawned by it. */
       subagents: Record<string, Subagent[]>;
+      /**
+       * Directly follows another assistant message of the same turn and model (agents often
+       * write one message per tool call), so its "Assistant" header is redundant.
+       */
+      continued: boolean;
     }
   | { kind: "tool"; key: string; index: number; turn: number; message: ToolMessage }
   | { kind: "event"; key: string; index: number; turn: number; message: EventMessage }
@@ -86,7 +91,19 @@ export function buildRows(
           const s = subsByCall.get(p.id);
           if (s) subs[p.id] = s;
         }
-        rows.push({ kind: "assistant", key, index: i, turn, message: m, results, subagents: subs });
+        const prev = rows[rows.length - 1];
+        const continued =
+          prev?.kind === "assistant" && prev.turn === turn && prev.message.model === m.model;
+        rows.push({
+          kind: "assistant",
+          key,
+          index: i,
+          turn,
+          message: m,
+          results,
+          subagents: subs,
+          continued,
+        });
         break;
       }
       case "tool":
@@ -118,7 +135,9 @@ export function estimateRowHeight(row: TraceRow): number {
       return 72 + Math.ceil(textLen(row.message.content) / 90) * 22;
     case "assistant": {
       const calls = row.message.content.filter((p) => p.type === "tool_call").length;
-      return 64 + Math.ceil(textLen(row.message.content) / 90) * 22 + calls * 52;
+      return (
+        (row.continued ? 16 : 40) + Math.ceil(textLen(row.message.content) / 90) * 22 + calls * 46
+      );
     }
     case "tool":
       return 96;

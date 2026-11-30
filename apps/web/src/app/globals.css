@@ -313,6 +313,60 @@
     }
   }
 
+  /*
+   * Line-number gutter for code blocks. Numbers come from a data attribute via ::before, so
+   * selecting and copying code never includes them.
+   */
+  .code-ln .code-line::before {
+    content: attr(data-ln);
+    display: inline-block;
+    width: var(--ln-w, 3ch);
+    margin-right: 1.5ch;
+    text-align: right;
+    color: var(--fg-subtle);
+    opacity: 0.65;
+    user-select: none;
+  }
+
+  /* Diffs (edit tool calls): tinted rows, sign column, optional old/new line numbers. */
+  .diff-line {
+    padding-left: 0.75rem;
+  }
+  .diff-sign::before {
+    content: attr(data-sign);
+    display: inline-block;
+    width: 1.5ch;
+    color: var(--fg-subtle);
+    user-select: none;
+  }
+  .diff-add {
+    background: color-mix(in srgb, var(--success) 13%, transparent);
+  }
+  .diff-add .diff-sign::before {
+    color: var(--success-text);
+  }
+  .diff-del {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .diff-del .diff-sign::before {
+    color: var(--danger-text);
+  }
+  .diff-ln {
+    display: inline-block;
+    margin-right: 1ch;
+    text-align: right;
+    color: var(--fg-subtle);
+    opacity: 0.65;
+    user-select: none;
+  }
+  .diff-ln::before {
+    content: attr(data-ln);
+  }
+  .diff-hunk,
+  .diff-fold {
+    background: color-mix(in srgb, var(--info) 7%, transparent);
+  }
+
   /* <details> without the UA marker (we draw our own chevron). */
   .details-reset > summary {
     list-style: none;

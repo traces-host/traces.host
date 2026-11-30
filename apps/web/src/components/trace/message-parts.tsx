@@ -5,39 +5,19 @@ import {
   type AssistantMessage,
   type EventMessage,
   type Subagent,
-  type ToolCallPart,
   type ToolMessage,
   type UserMessage,
 } from "@traces-host/format";
-import { createContext, memo, type ReactNode, useContext, useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { CheckIcon, ChevronRightIcon } from "@/components/ui/icons";
+import { memo, type ReactNode, useContext, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
-import { formatDuration, formatTokens } from "@/lib/format";
-import { buildRows, guessLanguage, type TraceRow } from "@/lib/trace-rows";
-import { CodeBlock } from "./code-block";
+import { formatTokens } from "@/lib/format";
+import { buildRows, type TraceRow } from "@/lib/trace-rows";
 import { Markdown } from "./markdown";
 import { RichText } from "./redaction-chip";
+import { Chevron, clip, Offset, OmittedImage, ViewerPrefsContext } from "./shared";
+import { ToolCallView, ToolOutput } from "./tools/tool-call";
 
-export interface ViewerPrefs {
-  expandTools: boolean;
-  expandReasoning: boolean;
-  /** Bumped when the user toggles "expand/collapse all" so <details> remount with new defaults. */
-  version: number;
-}
-
-export const ViewerPrefsContext = createContext<ViewerPrefs>({
-  expandTools: false,
-  expandReasoning: false,
-  version: 0,
-});
-
-const MAX_INLINE_CHARS = 200_000;
-
-function clip(text: string): { text: string; clipped: number } {
-  if (text.length <= MAX_INLINE_CHARS) return { text, clipped: 0 };
-  return { text: text.slice(0, MAX_INLINE_CHARS), clipped: text.length - MAX_INLINE_CHARS };
-}
+export { type ToolsMode, type ViewerPrefs, ViewerPrefsContext } from "./shared";
 
 function RoleLabel({
   children,
@@ -57,15 +37,6 @@ function RoleLabel({
       )}
     >
       {children}
-    </span>
-  );
-}
-
-function Offset({ t }: { t?: number | null }) {
-  if (t === null || t === undefined) return null;
-  return (
-    <span className="font-mono text-[11px] text-fg-subtle tabular-nums" title="Time since start">
-      +{formatDuration(t)}
     </span>
   );
 }
@@ -105,14 +76,6 @@ export const UserMessageView = memo(function UserMessageView({
   );
 });
 
-function OmittedImage({ mime }: { mime: string | null }) {
-  return (
-    <span className="my-1 inline-flex items-center gap-1.5 rounded-md border border-dashed border-border-strong px-2 py-1 text-xs text-fg-subtle">
-      Image omitted{mime ? ` (${mime})` : ""} — images are never uploaded
-    </span>
-  );
-}
-
 function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" }) {
   const prefs = useContext(ViewerPrefsContext);
   const preview = text.replace(/\s+/g, " ").slice(0, 160);
@@ -139,216 +102,39 @@ function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" 
   );
 }
 
-function Chevron() {
-  return (
-    <ChevronRightIcon className="h-3.5 w-3.5 text-fg-subtle transition-transform duration-150 group-open:rotate-90" />
-  );
-}
-
-const SUMMARY_KEYS = [
-  "command",
-  "cmd",
-  "file_path",
-  "filePath",
-  "path",
-  "pattern",
-  "query",
-  "url",
-  "description",
-  "prompt",
-  "input",
-];
-
-function summarizeArgs(args: Record<string, unknown>): string {
-  for (const k of SUMMARY_KEYS) {
-    const v = args[k];
-    if (typeof v === "string" && v.trim()) return v.replace(/\s+/g, " ").slice(0, 160);
-    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(" ").slice(0, 160);
-  }
-  const first = Object.values(args).find((v) => typeof v === "string") as string | undefined;
-  return first ? first.replace(/\s+/g, " ").slice(0, 160) : "";
-}
-
-function stringArg(args: Record<string, unknown>, ...keys: string[]): string | null {
-  for (const k of keys) {
-    const v = args[k];
-    if (typeof v === "string") return v;
-    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(" ");
-  }
-  return null;
-}
-
-function ToolArgs({ call }: { call: ToolCallPart }) {
-  const a = call.arguments;
-  const path = stringArg(a, "file_path", "filePath", "path");
-  const command = stringArg(a, "command", "cmd");
-  const oldStr = stringArg(a, "old_string", "oldString");
-  const newStr = stringArg(a, "new_string", "newString");
-  const content = stringArg(a, "content");
-  const rawInput = stringArg(a, "input");
-  if (call.kind === "shell" && command)
-    return <CodeBlock code={command} lang="bash" maxHeight="16rem" wrap />;
-  if (oldStr !== null && newStr !== null) {
-    const lang = guessLanguage({ path });
-    return (
-      <div className="grid gap-2">
-        {path ? (
-          <p className="font-mono text-xs break-all text-fg-muted">
-            <RichText text={path} />
-          </p>
-        ) : null}
-        <CodeBlock code={oldStr} lang={lang} label="before" maxHeight="16rem" />
-        <CodeBlock code={newStr} lang={lang} label="after" maxHeight="16rem" />
-      </div>
-    );
-  }
-  if (content !== null && path) {
-    return (
-      <div className="grid gap-2">
-        <p className="font-mono text-xs break-all text-fg-muted">
-          <RichText text={path} />
-        </p>
-        <CodeBlock code={clip(content).text} lang={guessLanguage({ path })} maxHeight="20rem" />
-      </div>
-    );
-  }
-  if (rawInput !== null && Object.keys(a).length === 1) {
-    return (
-      <CodeBlock
-        code={clip(rawInput).text}
-        lang={guessLanguage({ text: rawInput })}
-        maxHeight="20rem"
-        wrap
-      />
-    );
-  }
-  return (
-    <CodeBlock code={clip(JSON.stringify(a, null, 2)).text} lang="json" maxHeight="20rem" wrap />
-  );
-}
-
-function ToolResult({ result, call }: { result: ToolMessage; call?: ToolCallPart }) {
-  const text = result.content.map((p) => (p.type === "text" ? p.text : "")).join("\n");
-  const images = result.content.filter((p) => p.type === "image");
-  const { text: shown, clipped } = clip(text);
-  const path = call ? stringArg(call.arguments, "file_path", "filePath", "path") : null;
-  const lang =
-    call?.kind === "read" ? guessLanguage({ path, text: shown }) : guessLanguage({ text: shown });
-  return (
-    <div className="grid gap-1">
-      <div className="flex items-center gap-2 text-xs text-fg-subtle">
-        <span className="font-medium">Output</span>
-        {result.is_error ? <Badge tone="danger">Error</Badge> : null}
-        <Offset t={result.t} />
-      </div>
-      {shown ? (
-        <CodeBlock
-          code={shown}
-          lang={lang === "text" ? null : lang}
-          className={result.is_error ? "border-danger/30" : undefined}
-          maxHeight="24rem"
-          wrap={lang === "text"}
-        />
-      ) : (
-        <p className="text-xs text-fg-subtle italic">(empty output)</p>
-      )}
-      {clipped > 0 ? (
-        <p className="text-xs text-fg-subtle">
-          …{clipped.toLocaleString("en-US")} more characters (download the trace for the full
-          output)
-        </p>
-      ) : null}
-      {images.map((p, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: positional
-        <OmittedImage key={i} mime={p.type === "image" ? p.mime : null} />
-      ))}
-    </div>
-  );
-}
-
-function ToolCallView({
-  call,
-  result,
-  subagents,
-}: {
-  call: ToolCallPart;
-  result?: ToolMessage;
-  subagents?: Subagent[];
-}) {
-  const prefs = useContext(ViewerPrefsContext);
-  const summary = summarizeArgs(call.arguments);
-  return (
-    <div className="my-1.5">
-      <details
-        key={prefs.version}
-        open={prefs.expandTools}
-        className={cn(
-          "details-reset group rounded-md border bg-bg",
-          result?.is_error ? "border-danger/30" : "border-border",
-        )}
-      >
-        <summary
-          className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] select-none hover:bg-bg-subtle group-open:rounded-b-none"
-          title={`${call.kind} tool`}
-        >
-          <Chevron />
-          <span className="shrink-0 font-mono text-xs font-medium text-fg">{call.name}</span>
-          {summary ? (
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-subtle">
-              <RichText text={summary} />
-            </span>
-          ) : (
-            <span className="flex-1" />
-          )}
-          {result ? (
-            result.is_error ? (
-              <Badge tone="danger">Error</Badge>
-            ) : (
-              <span className="text-success" title="Completed">
-                <CheckIcon className="h-3.5 w-3.5" />
-                <span className="sr-only">completed</span>
-              </span>
-            )
-          ) : (
-            <span className="text-xs text-fg-subtle">No result</span>
-          )}
-        </summary>
-        <div className="grid gap-3 border-t border-border p-3">
-          <ToolArgs call={call} />
-          {result ? <ToolResult result={result} call={call} /> : null}
-        </div>
-      </details>
-      {subagents?.map((s) => (
-        <SubagentView key={s.id} subagent={s} />
-      ))}
-    </div>
-  );
-}
-
 export const AssistantMessageView = memo(function AssistantMessageView({
   message,
   results,
   subagents,
+  continued = false,
 }: {
   message: AssistantMessage;
   results: Record<string, ToolMessage>;
   subagents: Record<string, Subagent[]>;
+  /** Follows another assistant message in the same turn: the header would only repeat. */
+  continued?: boolean;
 }) {
   const u = message.usage;
+  const tokens =
+    u && (u.input_tokens !== null || u.output_tokens !== null)
+      ? `${formatTokens(u.input_tokens)} in · ${formatTokens(u.output_tokens)} out`
+      : null;
   return (
     <div className="px-1">
-      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <div
+        className={cn("mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5", continued && "sr-only")}
+      >
         <RoleLabel tone="assistant">Assistant</RoleLabel>
         {message.model ? (
           <span className="font-mono text-[11px] text-fg-subtle">{message.model}</span>
         ) : null}
         <span className="ml-auto flex items-center gap-3">
-          {u && (u.input_tokens !== null || u.output_tokens !== null) ? (
+          {tokens ? (
             <span
               className="font-mono text-[11px] text-fg-subtle tabular-nums"
               title="input / output tokens for this message"
             >
-              {formatTokens(u.input_tokens)} in · {formatTokens(u.output_tokens)} out
+              {tokens}
             </span>
           ) : null}
           <Offset t={message.t} />
@@ -364,12 +150,11 @@ export const AssistantMessageView = memo(function AssistantMessageView({
             return <ReasoningBlock key={i} text={p.text} form={p.form} />;
           case "tool_call":
             return (
-              <ToolCallView
-                key={p.id}
-                call={p}
-                result={results[p.id]}
-                subagents={subagents[p.id]}
-              />
+              <ToolCallView key={p.id} call={p} result={results[p.id]} startedAt={message.t}>
+                {subagents[p.id]?.map((s) => (
+                  <SubagentView key={s.id} subagent={s} />
+                ))}
+              </ToolCallView>
             );
           case "image":
             // biome-ignore lint/suspicious/noArrayIndexKey: content parts are positional
@@ -389,7 +174,7 @@ export function OrphanToolView({ message }: { message: ToolMessage }) {
         <RoleLabel tone="tool">Tool</RoleLabel>
         <span className="font-mono text-xs text-fg">{message.name}</span>
       </div>
-      <ToolResult result={message} />
+      <ToolOutput result={message} />
     </div>
   );
 }
@@ -492,6 +277,7 @@ export const RowView = memo(function RowView({
           message={row.message}
           results={row.results}
           subagents={row.subagents}
+          continued={row.continued}
         />
       );
     case "tool":
