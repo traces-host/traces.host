@@ -2,6 +2,7 @@
 
 import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import type { ThemedToken } from "shiki/core";
+import { CheckIcon, CopyIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { highlight, resolveLang } from "@/lib/highlighter";
 import { segmentTokens } from "@/lib/placeholders";
@@ -68,27 +69,26 @@ export const CodeBlock = memo(function CodeBlock({
   return (
     <div
       className={cn(
-        "group/code relative overflow-hidden rounded-lg border border-border bg-code",
+        "group/code relative overflow-hidden rounded-md border border-border bg-code",
         className,
       )}
     >
       {label || resolved ? (
-        <div className="flex items-center justify-between border-b border-border px-3 py-1 text-xs text-fg-subtle">
+        <div className="flex h-8 items-center justify-between gap-2 border-b border-border pr-1 pl-3 text-xs text-fg-subtle">
           <span className="truncate font-mono">{label ?? resolved}</span>
+          <CopyButton copied={copied} onCopy={copy} />
         </div>
-      ) : null}
-      <button
-        type="button"
-        onClick={copy}
-        className="absolute top-1 right-1 rounded-md border border-border bg-bg/90 px-2 py-0.5 text-xs text-fg-muted opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100"
-        aria-label="Copy code"
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
+      ) : (
+        <CopyButton
+          copied={copied}
+          onCopy={copy}
+          className="absolute top-1 right-1 bg-code opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
+        />
+      )}
       <pre
         ref={ref}
         className={cn(
-          "overflow-auto p-3 font-mono text-[12.5px] leading-5",
+          "overflow-auto px-3 py-2.5 font-mono text-[12.5px] leading-5",
           wrap ? "break-words whitespace-pre-wrap" : "whitespace-pre",
         )}
         style={{ maxHeight }}
@@ -126,6 +126,31 @@ export const CodeBlock = memo(function CodeBlock({
     </div>
   );
 });
+
+function CopyButton({
+  copied,
+  onCopy,
+  className,
+}: {
+  copied: boolean;
+  onCopy: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onCopy}
+      className={cn(
+        "inline-flex h-6 items-center gap-1 rounded px-1.5 text-xs text-fg-subtle transition-[color,opacity] hover:text-fg",
+        className,
+      )}
+      aria-label={copied ? "Copied" : "Copy code"}
+    >
+      {copied ? <CheckIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+      <span>{copied ? "Copied" : "Copy"}</span>
+    </button>
+  );
+}
 
 function tokenStyle(t: ThemedToken): CSSProperties | undefined {
   const s = t.htmlStyle;

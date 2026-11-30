@@ -1,9 +1,12 @@
 "use client";
 
 import type { Trace } from "@traces-host/format";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Spinner } from "@/components/ui/button";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Spinner } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { ChevronDownIcon } from "@/components/ui/icons";
 import { ApiClientError, api, errorMessage } from "@/lib/api-client";
+import { cn } from "@/lib/cn";
 import { buildRows, estimateRowHeight, type TraceRow } from "@/lib/trace-rows";
 import { RowView, type ViewerPrefs, ViewerPrefsContext } from "./message-parts";
 import { WINDOWING_THRESHOLD, WindowedList, type WindowedListHandle } from "./windowed-list";
@@ -60,21 +63,18 @@ export function TraceViewer({
 
   if (error) {
     return (
-      <div
-        role="alert"
-        className="rounded-xl border border-danger/40 bg-danger-subtle p-6 text-sm text-danger-text"
-      >
-        Could not load the conversation: {error}
-      </div>
+      <Callout tone="danger" role="alert" title="Could not load the conversation">
+        <p>{error}</p>
+      </Callout>
     );
   }
   if (!trace) {
     return (
       <div
-        className="flex items-center gap-3 rounded-xl border border-border p-6 text-sm text-fg-muted"
+        className="flex items-center gap-2.5 rounded-lg border border-border px-4 py-10 text-sm text-fg-muted"
         aria-busy="true"
       >
-        <Spinner /> Loading conversation…
+        <Spinner className="text-fg-subtle" /> Loading conversation…
       </div>
     );
   }
@@ -114,19 +114,19 @@ function Conversation({ trace }: { trace: Trace }) {
 
   return (
     <ViewerPrefsContext.Provider value={prefs}>
-      <div className="sticky top-14 z-20 -mx-1 mb-4 flex flex-wrap items-center gap-2 border-b border-border bg-bg/90 px-1 py-2 backdrop-blur">
-        <span className="text-sm text-fg-muted">
-          {rows.length.toLocaleString("en-US")} blocks · {turns} {turns === 1 ? "turn" : "turns"}
+      <div className="sticky top-14 z-20 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-header py-2.5 backdrop-blur-md">
+        <span className="text-[13px] text-fg-subtle tabular-nums">
+          {turns} {turns === 1 ? "turn" : "turns"} · {rows.length.toLocaleString("en-US")} blocks
           {rows.length > WINDOWING_THRESHOLD ? (
             <span className="sr-only"> (rendered progressively as you scroll)</span>
           ) : null}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {turns > 1 ? (
-            <label className="flex items-center gap-1.5 text-sm text-fg-muted">
-              <span className="sr-only sm:not-sr-only">Jump to</span>
+            <label className="relative">
+              <span className="sr-only">Jump to turn</span>
               <select
-                className="h-8 rounded-md border border-border-strong bg-bg px-2 text-sm text-fg"
+                className="h-7 cursor-pointer appearance-none rounded-md border border-border bg-bg pr-7 pl-2.5 text-[13px] text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
                 defaultValue=""
                 onChange={(e) => {
                   const n = Number.parseInt(e.target.value, 10);
@@ -138,7 +138,7 @@ function Conversation({ trace }: { trace: Trace }) {
                 }}
               >
                 <option value="" disabled>
-                  turn…
+                  Jump to turn
                 </option>
                 {turnStarts.map((start, i) => (
                   <option key={start} value={i + 1}>
@@ -146,12 +146,11 @@ function Conversation({ trace }: { trace: Trace }) {
                   </option>
                 ))}
               </select>
+              <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle" />
             </label>
           ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-pressed={prefs.expandReasoning}
+          <ToggleChip
+            pressed={prefs.expandReasoning}
             onClick={() =>
               setPrefs((p) => ({
                 ...p,
@@ -161,21 +160,19 @@ function Conversation({ trace }: { trace: Trace }) {
             }
           >
             {prefs.expandReasoning ? "Collapse reasoning" : "Expand reasoning"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-pressed={prefs.expandTools}
+          </ToggleChip>
+          <ToggleChip
+            pressed={prefs.expandTools}
             onClick={() =>
               setPrefs((p) => ({ ...p, expandTools: !p.expandTools, version: p.version + 1 }))
             }
           >
             {prefs.expandTools ? "Collapse tools" : "Expand tools"}
-          </Button>
+          </ToggleChip>
         </div>
       </div>
       {rows.length === 0 ? (
-        <p className="text-sm text-fg-muted">This trace has no messages.</p>
+        <p className="py-10 text-center text-sm text-fg-muted">This trace has no messages.</p>
       ) : (
         <WindowedList
           items={rows}
@@ -186,5 +183,31 @@ function Conversation({ trace }: { trace: Trace }) {
         />
       )}
     </ViewerPrefsContext.Provider>
+  );
+}
+
+function ToggleChip({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-7 items-center rounded-md border px-2.5 text-[13px] transition-colors",
+        pressed
+          ? "border-border-strong bg-bg-muted text-fg"
+          : "border-border bg-bg text-fg-muted hover:border-border-strong hover:text-fg",
+      )}
+    >
+      {children}
+    </button>
   );
 }

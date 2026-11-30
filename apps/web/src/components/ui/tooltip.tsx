@@ -24,7 +24,7 @@ export function Tooltip({
         role="tooltip"
         id={id}
         className={cn(
-          "pointer-events-none invisible absolute left-1/2 z-50 w-max max-w-64 -translate-x-1/2 rounded-md bg-fg px-2 py-1 text-xs leading-4 font-normal text-bg opacity-0 shadow-card transition-opacity duration-100 group-hover/tt:visible group-hover/tt:opacity-100 group-focus-within/tt:visible group-focus-within/tt:opacity-100",
+          "pointer-events-none invisible absolute left-1/2 z-50 w-max max-w-64 -translate-x-1/2 rounded-md bg-fg px-2 py-1 text-xs leading-4 font-normal text-bg opacity-0 shadow-overlay transition-opacity duration-100 group-hover/tt:visible group-hover/tt:opacity-100 group-focus-within/tt:visible group-focus-within/tt:opacity-100",
           side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
         )}
       >

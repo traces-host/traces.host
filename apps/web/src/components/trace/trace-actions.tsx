@@ -6,7 +6,16 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, buttonClasses, Spinner } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, type MenuItem } from "@/components/ui/dropdown-menu";
+import {
+  BookmarkPlusIcon,
+  ChevronDownIcon,
+  DownloadIcon,
+  EyeOffIcon,
+  FlagIcon,
+  MoreIcon,
+  TrashIcon,
+} from "@/components/ui/icons";
 import { Checkbox, FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
@@ -22,18 +31,16 @@ export function DownloadMenu({ traceId }: { traceId: string }) {
       triggerClassName={buttonClasses({ variant: "outline", size: "sm" })}
       trigger={
         <>
-          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-            <path d="M10.75 2.75a.75.75 0 0 0-1.5 0v8.69L6.28 8.47a.75.75 0 0 0-1.06 1.06l4.25 4.25a.75.75 0 0 0 1.06 0l4.25-4.25a.75.75 0 1 0-1.06-1.06l-2.97 2.97V2.75Z" />
-            <path d="M3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5Z" />
-          </svg>
+          <DownloadIcon />
           Download
+          <ChevronDownIcon className="-mr-1 h-3.5 w-3.5 text-fg-subtle" />
         </>
       }
       items={[
-        { type: "label", label: "Format" },
+        { type: "label", label: "Download as" },
         {
           label: "Canonical (traces.host/v1)",
-          description: "Gzipped JSON, the full trace",
+          description: "Gzipped JSON with everything",
           href: downloadHref(traceId, "canonical"),
         },
         {
@@ -59,7 +66,7 @@ export function AddToCollection({
 }: {
   traceId: string;
   signedIn: boolean;
-  size?: "sm" | "icon-sm";
+  size?: "sm" | "icon-xs";
 }) {
   const [open, setOpen] = useState(false);
   const [collections, setCollections] = useState<CollectionSummary[] | null>(null);
@@ -124,20 +131,18 @@ export function AddToCollection({
       <Button
         variant="outline"
         size={size}
-        aria-label={size === "icon-sm" ? "Add to collection" : undefined}
+        aria-label={size === "icon-xs" ? "Add to collection" : undefined}
         title="Add to collection"
         onClick={() => (signedIn ? setOpen(true) : toast({ title: "Sign in to use collections" }))}
       >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-          <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z" />
-        </svg>
-        {size === "sm" ? "Collect" : null}
+        <BookmarkPlusIcon />
+        {size === "sm" ? <span className="max-sm:sr-only">Collect</span> : null}
       </Button>
       <Dialog
         open={open}
         onOpenChange={setOpen}
         title="Add to collection"
-        description="Collections can be public or private and exported as zip datasets."
+        description="Group traces into a curated set you can share or export as a dataset."
         footer={
           <>
             <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -171,7 +176,7 @@ export function AddToCollection({
                     {c.title} ({c.itemCount}) {c.visibility === "private" ? "· private" : ""}
                   </option>
                 ))}
-                <option value="__new">+ New collection…</option>
+                <option value="__new">New collection…</option>
               </Select>
             </div>
             {selected === "__new" ? (
@@ -216,16 +221,17 @@ const REASON_LABELS: Record<(typeof REPORT_REASONS)[number], string> = {
 };
 
 /** Report dialog (POST /api/v1/traces/:id/report). Leak reports may quarantine immediately. */
-export function ReportButton({
+function ReportDialog({
   traceId,
-  signedIn,
   isOwner,
+  open,
+  onOpenChange,
 }: {
   traceId: string;
-  signedIn: boolean;
   isOwner: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<(typeof REPORT_REASONS)[number]>("pii_leak");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
@@ -246,7 +252,7 @@ export function ReportButton({
           : "Thanks — a moderator will review it.",
         tone: "success",
       });
-      setOpen(false);
+      onOpenChange(false);
       setDetails("");
       if (r.quarantined) router.refresh();
     } catch (err) {
@@ -257,66 +263,194 @@ export function ReportButton({
   }
 
   return (
-    <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => (signedIn ? setOpen(true) : toast({ title: "Sign in to report" }))}
-      >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-          <path d="M3.5 2.75a.75.75 0 0 0-1.5 0v14.5a.75.75 0 0 0 1.5 0v-4.392l1.657-.348a6.449 6.449 0 0 1 4.271.572 7.948 7.948 0 0 0 5.965.524l2.078-.64A.75.75 0 0 0 18 12.25v-8.5a.75.75 0 0 0-.904-.734l-2.38.501a7.25 7.25 0 0 1-4.186-.363l-.502-.2a8.75 8.75 0 0 0-5.053-.439l-1.475.31V2.75Z" />
-        </svg>
-        {isOwner ? "Report leak" : "Report"}
-      </Button>
-      <Dialog
-        open={open}
-        onOpenChange={setOpen}
-        title={isOwner ? "Report a leak in your trace" : "Report this trace"}
-        description={
-          isOwner
-            ? "Reporting your own trace for a PII or secret leak hides it immediately. You are never penalized for self-reports."
-            : "Leak reports from trusted users hide the trace immediately; everything else goes to the moderation queue."
-        }
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={submit} loading={busy}>
-              Send report
-            </Button>
-          </>
-        }
-      >
-        <div className="grid gap-4">
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-sm font-medium">Reason</legend>
-            {REPORT_REASONS.map((r) => (
-              <label key={r} className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="reason"
-                  value={r}
-                  checked={reason === r}
-                  onChange={() => setReason(r)}
-                  className="accent-[var(--accent)]"
-                />
-                {REASON_LABELS[r]}
-              </label>
-            ))}
-          </fieldset>
-          <div className="grid gap-1.5">
-            <Label htmlFor="report-details">Details (optional)</Label>
-            <Textarea
-              id="report-details"
-              value={details}
-              maxLength={2000}
-              onChange={(e) => setDetails(e.target.value)}
-              placeholder="Where is the problem? Don't paste the leaked value itself."
-            />
-          </div>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isOwner ? "Report a leak in your trace" : "Report this trace"}
+      description={
+        isOwner
+          ? "Reporting your own trace for a PII or secret leak hides it immediately. You are never penalized for self-reports."
+          : "Leak reports from trusted users hide the trace immediately; everything else goes to the moderation queue."
+      }
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={submit} loading={busy}>
+            Send report
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-5">
+        <fieldset className="grid gap-1">
+          <legend className="mb-2 text-[13px] font-medium">Reason</legend>
+          {REPORT_REASONS.map((r) => (
+            <label
+              key={r}
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-bg-muted has-[:checked]:bg-bg-muted"
+            >
+              <input
+                type="radio"
+                name="reason"
+                value={r}
+                checked={reason === r}
+                onChange={() => setReason(r)}
+                className="accent-[var(--accent)]"
+              />
+              {REASON_LABELS[r]}
+            </label>
+          ))}
+        </fieldset>
+        <div className="grid gap-1.5">
+          <Label htmlFor="report-details">Details (optional)</Label>
+          <Textarea
+            id="report-details"
+            value={details}
+            maxLength={2000}
+            onChange={(e) => setDetails(e.target.value)}
+            placeholder="Where is the problem? Don't paste the leaked value itself."
+          />
         </div>
-      </Dialog>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Confirmation dialog for deleting a trace (DELETE /api/v1/traces/:id). */
+function DeleteTraceDialog({
+  traceId,
+  redirectTo,
+  open,
+  onOpenChange,
+}: {
+  traceId: string;
+  redirectTo: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
+  const router = useRouter();
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/traces/${encodeURIComponent(traceId)}`, { method: "DELETE" });
+      toast({ title: "Trace deleted", tone: "success" });
+      onOpenChange(false);
+      router.push(redirectTo);
+      router.refresh();
+    } catch (err) {
+      toast({ title: "Delete failed", description: errorMessage(err), tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Delete this trace?"
+      description="This removes the trace, all its revisions and cached exports that contain it. It cannot be undone."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={remove} loading={busy}>
+            Delete permanently
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+/**
+ * Secondary trace actions behind a "more" button: report, and for owners unpublish / delete.
+ * Keeps the trace header down to the frequent actions.
+ */
+export function TraceMoreMenu({
+  traceId,
+  signedIn,
+  isOwner,
+  published,
+}: {
+  traceId: string;
+  signedIn: boolean;
+  isOwner: boolean;
+  published: boolean;
+}) {
+  const [dialog, setDialog] = useState<"report" | "delete" | null>(null);
+  const { toast } = useToast();
+  const router = useRouter();
+
+  async function unpublish() {
+    try {
+      await api(`/traces/${encodeURIComponent(traceId)}/unpublish`, { method: "POST" });
+      toast({
+        title: "Unpublished",
+        description: "The trace is a private draft again.",
+        tone: "success",
+      });
+      router.push(`/drafts/${traceId}`);
+      router.refresh();
+    } catch (err) {
+      toast({ title: "Unpublish failed", description: errorMessage(err), tone: "error" });
+    }
+  }
+
+  const items: MenuItem[] = [];
+  if (published)
+    items.push({
+      label: isOwner ? "Report a leak" : "Report",
+      icon: <FlagIcon />,
+      onSelect: () =>
+        signedIn ? setDialog("report") : toast({ title: "Sign in to report traces" }),
+    });
+  if (isOwner) {
+    if (items.length) items.push({ type: "separator" });
+    if (published)
+      items.push({
+        label: "Unpublish",
+        description: "Back to a private draft",
+        icon: <EyeOffIcon />,
+        onSelect: () => void unpublish(),
+      });
+    items.push({
+      label: "Delete trace",
+      icon: <TrashIcon />,
+      danger: true,
+      onSelect: () => setDialog("delete"),
+    });
+  }
+  if (!items.length) return null;
+
+  return (
+    <>
+      <DropdownMenu
+        label="More actions"
+        items={items}
+        triggerClassName={buttonClasses({ variant: "ghost", size: "icon-sm" })}
+        trigger={<MoreIcon className="h-[18px] w-[18px]" />}
+      />
+      <ReportDialog
+        traceId={traceId}
+        isOwner={isOwner}
+        open={dialog === "report"}
+        onOpenChange={(o) => setDialog(o ? "report" : null)}
+      />
+      {isOwner ? (
+        <DeleteTraceDialog
+          traceId={traceId}
+          redirectTo="/dashboard/traces"
+          open={dialog === "delete"}
+          onOpenChange={(o) => setDialog(o ? "delete" : null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -361,7 +495,7 @@ export function PublishButton({
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} disabled={disabled} title={disabledReason}>
+      <Button size="sm" onClick={() => setOpen(true)} disabled={disabled} title={disabledReason}>
         Publish…
       </Button>
       <Dialog
@@ -380,8 +514,8 @@ export function PublishButton({
           </>
         }
       >
-        <div className="grid gap-3 text-sm">
-          <ul className="list-disc space-y-1 pl-5 text-fg-muted">
+        <div className="grid gap-4 text-sm">
+          <ul className="list-disc space-y-1.5 pl-5 text-fg-muted marker:text-fg-subtle">
             <li>
               Check every highlighted redaction and the risk flags. Redaction is automated and can
               miss things.
@@ -391,7 +525,7 @@ export function PublishButton({
               cannot be recalled.
             </li>
           </ul>
-          <label className="flex items-start gap-2 rounded-lg border border-border bg-bg-subtle p-3">
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}
               onChange={(e) => setAccepted(e.target.checked)}
@@ -400,7 +534,7 @@ export function PublishButton({
             <span>
               I dedicate this trace to the public domain under{" "}
               <a
-                className="text-accent-text underline"
+                className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
                 href="https://creativecommons.org/publicdomain/zero/1.0/"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -409,7 +543,7 @@ export function PublishButton({
               </a>{" "}
               and confirm I have the right to share it. I have reviewed it and accept the{" "}
               <a
-                className="text-accent-text underline"
+                className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
                 href="/disclaimer"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -425,85 +559,27 @@ export function PublishButton({
   );
 }
 
-/** Unpublish (back to draft) and delete actions for owners. */
-export function OwnerActions({
+/** Delete action for an owner's draft. */
+export function DeleteTraceButton({
   traceId,
-  published,
   redirectTo = "/dashboard/traces",
 }: {
   traceId: string;
-  published: boolean;
   redirectTo?: string;
 }) {
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState<"unpublish" | "delete" | null>(null);
-  const { toast } = useToast();
-  const router = useRouter();
-
-  async function unpublish() {
-    setBusy("unpublish");
-    try {
-      await api(`/traces/${encodeURIComponent(traceId)}/unpublish`, { method: "POST" });
-      toast({
-        title: "Unpublished",
-        description: "The trace is a private draft again.",
-        tone: "success",
-      });
-      router.push(`/drafts/${traceId}`);
-      router.refresh();
-    } catch (err) {
-      toast({ title: "Unpublish failed", description: errorMessage(err), tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function remove() {
-    setBusy("delete");
-    try {
-      await api(`/traces/${encodeURIComponent(traceId)}`, { method: "DELETE" });
-      toast({ title: "Trace deleted", tone: "success" });
-      setConfirm(false);
-      router.push(redirectTo);
-      router.refresh();
-    } catch (err) {
-      toast({ title: "Delete failed", description: errorMessage(err), tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  }
-
+  const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-wrap gap-2">
-      {published ? (
-        <Button variant="outline" size="sm" onClick={unpublish} loading={busy === "unpublish"}>
-          Unpublish
-        </Button>
-      ) : null}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-danger-text"
-        onClick={() => setConfirm(true)}
-      >
+    <>
+      <Button variant="danger-ghost" size="sm" onClick={() => setOpen(true)}>
+        <TrashIcon />
         Delete
       </Button>
-      <Dialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title="Delete this trace?"
-        description="This removes the trace, all its revisions and cached exports that contain it. It cannot be undone."
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirm(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={remove} loading={busy === "delete"}>
-              Delete permanently
-            </Button>
-          </>
-        }
+      <DeleteTraceDialog
+        traceId={traceId}
+        redirectTo={redirectTo}
+        open={open}
+        onOpenChange={setOpen}
       />
-    </div>
+    </>
   );
 }

@@ -4,7 +4,9 @@ import type { ExportJob } from "@traces-host/api-contract";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button, buttonClasses, Spinner } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Dialog } from "@/components/ui/dialog";
+import { DownloadIcon } from "@/components/ui/icons";
 import { Checkbox, FieldHint, Label, Select } from "@/components/ui/input";
 import { api, errorMessage } from "@/lib/api-client";
 import { formatBytes, formatInt } from "@/lib/format";
@@ -42,14 +44,21 @@ export function ExportStatus({ job }: { job: ExportJob }) {
   if (job.status === "ready") {
     const excluded = job.excludedCount ?? 0;
     return (
-      <div className="flex flex-col gap-2 text-sm">
-        <p>
-          Dataset ready: <strong>{formatInt(job.traceCount)}</strong> traces
-          {job.sizeBytes ? ` · ${formatBytes(job.sizeBytes)}` : ""}
-          {excluded ? ` · ${formatInt(excluded)} excluded by quality filters or visibility` : ""}.
-        </p>
+      <div className="flex flex-col gap-3 text-sm">
+        <Callout tone="success" title="Dataset ready">
+          <p>
+            {formatInt(job.traceCount)} traces
+            {job.sizeBytes ? ` · ${formatBytes(job.sizeBytes)}` : ""}
+            {excluded ? ` · ${formatInt(excluded)} excluded by quality filters or visibility` : ""}
+          </p>
+        </Callout>
         {job.downloadUrl ? (
-          <a href={job.downloadUrl} className={buttonClasses({ size: "sm" })} rel="nofollow">
+          <a
+            href={job.downloadUrl}
+            className={buttonClasses({ className: "self-start" })}
+            rel="nofollow"
+          >
+            <DownloadIcon />
             Download .zip
           </a>
         ) : null}
@@ -61,7 +70,9 @@ export function ExportStatus({ job }: { job: ExportJob }) {
   }
   if (job.status === "failed")
     return (
-      <p className="text-sm text-danger-text">Export failed: {job.error ?? "unknown error"}</p>
+      <Callout tone="danger" title="Export failed">
+        <p>{job.error ?? "Unknown error."}</p>
+      </Callout>
     );
   if (job.status === "expired")
     return (
@@ -70,14 +81,21 @@ export function ExportStatus({ job }: { job: ExportJob }) {
       </p>
     );
   return (
-    <p className="flex items-center gap-2 text-sm text-fg-muted" aria-live="polite">
-      <Spinner /> {job.status === "queued" ? "Queued…" : "Building the dataset…"} You can leave this
-      page; it will also appear in{" "}
-      <Link href="/dashboard/exports" className="underline">
-        your exports
-      </Link>
-      .
-    </p>
+    <div className="flex items-start gap-3 text-sm" aria-live="polite">
+      <Spinner className="mt-0.5 text-fg-subtle" />
+      <div className="flex flex-col gap-0.5">
+        <p className="font-medium">
+          {job.status === "queued" ? "Queued…" : "Building the dataset…"}
+        </p>
+        <p className="text-fg-muted">
+          You can leave this page; it will also appear in{" "}
+          <Link href="/dashboard/exports" className="text-fg underline decoration-border-strong">
+            your exports
+          </Link>
+          .
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -127,6 +145,7 @@ export function ExportButton({
         className={buttonClasses({ variant: "outline", size: "sm" })}
         title="Sign in to export datasets"
       >
+        <DownloadIcon />
         {label}
       </Link>
     );
@@ -135,6 +154,7 @@ export function ExportButton({
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <DownloadIcon />
         {label}
       </Button>
       <Dialog
@@ -165,7 +185,7 @@ export function ExportButton({
                 <option value="openai-chat">OpenAI chat (messages + tool_calls)</option>
               </Select>
             </div>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
               <Checkbox
                 checked={includeReasoning}
                 onChange={(e) => setIncludeReasoning(e.target.checked)}
@@ -182,12 +202,12 @@ export function ExportButton({
                 {error}
               </p>
             ) : null}
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 pt-1">
               <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? <Spinner /> : null} Build export
+              <Button type="submit" loading={busy}>
+                Build export
               </Button>
             </div>
           </form>

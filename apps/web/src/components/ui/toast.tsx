@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { cn } from "@/lib/cn";
+import { CircleCheckIcon, CircleXIcon, InfoIcon, XIcon } from "./icons";
 
 export type ToastTone = "default" | "success" | "error";
 interface ToastItem {
@@ -72,41 +72,30 @@ function ToastView({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
   return (
     <div
       role={item.tone === "error" ? "alert" : "status"}
-      className={cn(
-        "pointer-events-auto flex items-start gap-3 rounded-lg border bg-bg p-3 shadow-card animate-[th-fade-in_150ms_ease-out]",
-        item.tone === "error"
-          ? "border-danger/40"
-          : item.tone === "success"
-            ? "border-success/40"
-            : "border-border",
-      )}
+      className="pointer-events-auto flex items-start gap-3 rounded-lg bg-bg py-3 pr-3 pl-3.5 shadow-overlay animate-fade-in"
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-          item.tone === "error"
-            ? "bg-danger"
-            : item.tone === "success"
-              ? "bg-success"
-              : "bg-accent",
-        )}
-      />
+      {item.tone === "error" ? (
+        <CircleXIcon className="mt-0.5 text-danger" />
+      ) : item.tone === "success" ? (
+        <CircleCheckIcon className="mt-0.5 text-success" />
+      ) : (
+        <InfoIcon className="mt-0.5 text-fg-subtle" />
+      )}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{item.title}</p>
         {item.description ? (
-          <p className="mt-0.5 text-sm break-words text-fg-muted">{item.description}</p>
+          <p className="mt-0.5 text-[13px] leading-5 break-words text-fg-muted">
+            {item.description}
+          </p>
         ) : null}
       </div>
       <button
         type="button"
         onClick={onDismiss}
-        className="rounded p-0.5 text-fg-subtle hover:text-fg"
+        className="-mt-0.5 rounded p-0.5 text-fg-subtle transition-colors hover:text-fg"
         aria-label="Dismiss notification"
       >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-          <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
-        </svg>
+        <XIcon />
       </button>
     </div>
   );

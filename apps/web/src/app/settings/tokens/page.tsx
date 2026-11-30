@@ -1,6 +1,9 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { DEVICE_FLOW } from "@traces-host/core-server";
 import { ApiKeyList, type ApiKeyRow, CreateApiKeyForm } from "@/components/settings/api-keys";
+import { SettingsSection } from "@/components/settings/section";
+import { Callout } from "@/components/ui/callout";
+import { ChevronRightIcon } from "@/components/ui/icons";
 import { requirePageUser } from "@/server/pages";
 
 async function listKeys(clerkUserId: string): Promise<{ keys: ApiKeyRow[]; error: string | null }> {
@@ -38,48 +41,58 @@ export default async function TokensPage() {
 
   return (
     <div className="flex flex-col gap-8">
-      <section aria-labelledby="cli-h" className="flex flex-col gap-2">
-        <h2 id="cli-h" className="text-lg font-semibold">
-          CLI sessions
-        </h2>
-        <p className="text-sm text-fg-muted">
-          <code className="font-mono">traces login</code> signs the CLI in through Clerk&apos;s
-          OAuth device flow. The CLI keeps a short-lived access token and a refresh token in your OS
-          keychain; traces.host never stores them. Run{" "}
-          <code className="font-mono">traces logout</code> on a machine to revoke its session. If
-          the CLI logged in through the traces.host device page instead, that machine uses an API
-          key named “{DEVICE_FLOW.apiKeyName}” listed below — revoke it to sign that machine out.
-        </p>
-      </section>
+      <SettingsSection
+        id="cli-h"
+        title="CLI sessions"
+        description="How the traces CLI stays signed in on each machine."
+      >
+        <div className="flex flex-col gap-3 text-sm leading-relaxed text-fg-muted">
+          <p>
+            <Code>traces login</Code> signs the CLI in through Clerk&apos;s OAuth device flow. The
+            short-lived access token and refresh token stay in your OS keychain; traces.host never
+            stores them. Run <Code>traces logout</Code> on a machine to revoke its session.
+          </p>
+          <p>
+            Machines that signed in through the traces.host device page use an API key named “
+            {DEVICE_FLOW.apiKeyName}” instead. Revoke it below to sign that machine out.
+          </p>
+        </div>
+      </SettingsSection>
 
-      <section aria-labelledby="keys-h" className="flex flex-col gap-3">
-        <h2 id="keys-h" className="text-lg font-semibold">
-          API keys
-        </h2>
-        <p className="text-sm text-fg-muted">
-          For CI and scripts: set <code className="font-mono">TRACES_TOKEN</code> for the CLI or
-          send <code className="font-mono">Authorization: Bearer &lt;key&gt;</code> to the REST API.
-          Keys act as you, so treat them like passwords.
-        </p>
+      <SettingsSection
+        id="keys-h"
+        title="API keys"
+        description={
+          <>
+            For CI and scripts: set <Code>TRACES_TOKEN</Code> for the CLI or send a bearer token to
+            the REST API. Keys act as you, so treat them like passwords.
+          </>
+        }
+      >
         <CreateApiKeyForm />
         {error ? (
-          <p role="alert" className="text-sm text-danger-text">
-            {error}
-          </p>
+          <Callout tone="danger" role="alert">
+            <p>{error}</p>
+          </Callout>
         ) : (
           <ApiKeyList keys={active} />
         )}
         {inactive.length ? (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-fg-muted">
+          <details className="details-reset group text-sm">
+            <summary className="inline-flex cursor-pointer items-center gap-1 text-fg-muted hover:text-fg">
+              <ChevronRightIcon className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
               Revoked and expired ({inactive.length})
             </summary>
-            <div className="mt-2">
+            <div className="mt-3">
               <ApiKeyList keys={inactive} />
             </div>
           </details>
         ) : null}
-      </section>
+      </SettingsSection>
     </div>
   );
+}
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="font-mono text-[13px] text-fg">{children}</code>;
 }

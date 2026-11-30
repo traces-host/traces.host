@@ -16,6 +16,7 @@ export type MenuItem =
       type?: "item";
       label: ReactNode;
       description?: ReactNode;
+      icon?: ReactNode;
       onSelect?: () => void;
       href?: string;
       /** For download links. */
@@ -128,35 +129,40 @@ export function DropdownMenu({
           tabIndex={-1}
           onKeyDown={onMenuKey}
           className={cn(
-            "absolute z-50 mt-1.5 min-w-52 overflow-hidden rounded-lg border border-border bg-bg p-1 shadow-card animate-[th-fade-in_100ms_ease-out]",
+            "absolute z-50 mt-1.5 min-w-52 overflow-hidden rounded-lg bg-bg p-1 shadow-overlay animate-fade-in",
             align === "end" ? "right-0" : "left-0",
           )}
         >
           {items.map((it, i) => {
             if (it.type === "separator")
               // biome-ignore lint/suspicious/noArrayIndexKey: static menu structure
-              return <hr key={i} className="my-1 border-border" />;
+              return <hr key={i} className="-mx-1 my-1 border-border" />;
             if (it.type === "label")
               return (
                 <div
                   // biome-ignore lint/suspicious/noArrayIndexKey: static menu structure
                   key={i}
-                  className="px-2.5 pt-2 pb-1 text-xs font-medium tracking-wide text-fg-subtle uppercase"
+                  className="truncate px-2 pt-1.5 pb-1 text-xs text-fg-subtle"
                 >
                   {it.label}
                 </div>
               );
             const cls = cn(
-              "flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-1.5 text-left text-sm outline-none focus:bg-bg-muted hover:bg-bg-muted",
+              "flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-bg-muted focus-visible:bg-bg-muted",
               it.danger ? "text-danger-text" : "text-fg",
               it.disabled && "pointer-events-none opacity-50",
             );
             const body = (
               <>
-                <span>{it.label}</span>
-                {it.description ? (
-                  <span className="text-xs text-fg-subtle">{it.description}</span>
+                {it.icon ? (
+                  <span className={cn("mt-0.5", it.danger ? "" : "text-fg-subtle")}>{it.icon}</span>
                 ) : null}
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span>{it.label}</span>
+                  {it.description ? (
+                    <span className="text-xs text-fg-subtle">{it.description}</span>
+                  ) : null}
+                </span>
               </>
             );
             return it.href ? (

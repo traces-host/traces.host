@@ -17,11 +17,11 @@ function heading(Tag: "h2" | "h3" | "h4") {
   return function Heading({ children }: { children?: ReactNode }) {
     const id = slugify(textOf(children));
     return (
-      <Tag id={id} className="group scroll-mt-20">
+      <Tag id={id} className="group scroll-mt-24">
         {children}
         <a
           href={`#${id}`}
-          className="ml-2 text-fg-subtle no-underline opacity-0 group-hover:opacity-100"
+          className="ml-2 font-normal text-fg-subtle no-underline! opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
           aria-label="Link to this section"
         >
           #

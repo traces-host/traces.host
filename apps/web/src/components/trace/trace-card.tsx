@@ -1,20 +1,41 @@
 import type { PublicUser, TraceCard as TraceCardData } from "@traces-host/api-contract";
 import { AGENT_LABELS, type AgentId } from "@traces-host/format";
 import Link from "next/link";
-import { Fragment } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Fragment, type ReactNode } from "react";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { TriangleUpIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
-import { formatQuality, formatRelative, formatTokens, repTier } from "@/lib/format";
+import { formatRelative, formatTokens, pluralize, repTier } from "@/lib/format";
 import { RichText } from "./redaction-chip";
 
-const SNIPPET_START = "";
-const SNIPPET_END = "";
+/** ts_headline StartSel / StopSel from core-server (private-use characters). */
+const SNIPPET_START = "\uE000";
+const SNIPPET_END = "\uE001";
 
-export function AgentBadge({ agent }: { agent: string }) {
+/** One stable hue per agent (mid-saturation so it reads on light and dark backgrounds). */
+const AGENT_COLORS: Record<string, string> = {
+  "claude-code": "#e0794f",
+  codex: "#14b88a",
+  pi: "#8b5cf6",
+  opencode: "#3b82f6",
+  "gemini-cli": "#06b6d4",
+};
+
+function agentLabel(agent: string): string {
+  return AGENT_LABELS[agent as AgentId] ?? agent;
+}
+
+/** Agent name with its color dot. */
+export function AgentBadge({ agent, className }: { agent: string; className?: string }) {
   return (
-    <Badge tone="accent" className="font-semibold">
-      {AGENT_LABELS[agent as AgentId] ?? agent}
-    </Badge>
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap", className)}>
+      <span
+        aria-hidden="true"
+        className="h-2 w-2 shrink-0 rounded-full"
+        style={{ backgroundColor: AGENT_COLORS[agent] ?? "var(--fg-subtle)" }}
+      />
+      {agentLabel(agent)}
+    </span>
   );
 }
 
@@ -29,8 +50,8 @@ export function Avatar({
     return (
       <span
         aria-hidden="true"
-        className="inline-flex shrink-0 items-center justify-center rounded-full bg-bg-inset text-[10px] font-semibold text-fg-muted uppercase"
-        style={{ width: size, height: size }}
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-bg-inset font-semibold text-fg-muted uppercase"
+        style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.4)) }}
       >
         {user.username.slice(0, 2)}
       </span>
@@ -50,13 +71,21 @@ export function Avatar({
   );
 }
 
+const TIER_LABEL = {
+  new: "New",
+  member: "Member",
+  trusted: "Trusted",
+  veteran: "Veteran",
+} as const;
+
+/** Reputation number, colored by tier. */
 export function RepBadge({ reputation }: { reputation: number }) {
   const tier = repTier(reputation);
   return (
     <span
-      title={`Reputation ${reputation} (${tier})`}
+      title={`Reputation ${reputation} · ${TIER_LABEL[tier]}`}
       className={cn(
-        "rounded px-1 font-mono text-[11px] leading-4 tabular-nums",
+        "inline-flex h-[18px] items-center rounded px-1 font-mono text-[11px] tabular-nums",
         tier === "veteran" && "bg-accent-subtle text-accent-text",
         tier === "trusted" && "bg-success-subtle text-success-text",
         tier === "member" && "bg-bg-muted text-fg-muted",
@@ -68,15 +97,23 @@ export function RepBadge({ reputation }: { reputation: number }) {
   );
 }
 
-export function AuthorLink({ user }: { user: PublicUser }) {
+export function AuthorLink({
+  user,
+  showRep = false,
+  size = 18,
+}: {
+  user: PublicUser;
+  showRep?: boolean;
+  size?: number;
+}) {
   return (
     <Link
       href={`/u/${encodeURIComponent(user.username)}`}
-      className="inline-flex min-w-0 items-center gap-1.5 text-sm text-fg-muted hover:text-fg"
+      className="inline-flex min-w-0 items-center gap-1.5 text-fg-muted transition-colors hover:text-fg"
     >
-      <Avatar user={user} />
+      <Avatar user={user} size={size} />
       <span className="truncate">{user.username}</span>
-      <RepBadge reputation={user.reputation} />
+      {showRep ? <RepBadge reputation={user.reputation} /> : null}
     </Link>
   );
 }
@@ -93,7 +130,7 @@ export function Snippet({ text }: { text: string }) {
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: positional segments of an immutable string
           <Fragment key={i}>
-            <mark className="rounded-sm bg-accent-subtle px-0.5 text-fg">{hit}</mark>
+            <mark className="rounded-[3px] bg-accent-subtle px-0.5 text-fg">{hit}</mark>
             <RichText text={rest} />
           </Fragment>
         );
@@ -102,21 +139,51 @@ export function Snippet({ text }: { text: string }) {
   );
 }
 
-const STATUS_TONES: Record<string, "neutral" | "warn" | "danger" | "info" | "success"> = {
-  draft: "info",
-  processing: "warn",
-  uploading: "warn",
-  quarantined: "danger",
-  failed: "danger",
-  removed: "danger",
-  published: "success",
+const STATUS: Record<string, { tone: BadgeTone; label: string }> = {
+  draft: { tone: "neutral", label: "Draft" },
+  processing: { tone: "info", label: "Processing" },
+  uploading: { tone: "info", label: "Uploading" },
+  quarantined: { tone: "warn", label: "Quarantined" },
+  failed: { tone: "danger", label: "Failed" },
+  removed: { tone: "danger", label: "Removed" },
+  published: { tone: "success", label: "Published" },
 };
 
 export function StatusBadge({ status }: { status: string }) {
-  return <Badge tone={STATUS_TONES[status] ?? "neutral"}>{status}</Badge>;
+  const s = STATUS[status] ?? { tone: "neutral" as const, label: status };
+  return <Badge tone={s.tone}>{s.label}</Badge>;
 }
 
-/** Search/list result card. `actions` renders on the right (vote/collect buttons). */
+/** Items separated by a middle dot; falsy items are skipped. */
+export function MetaLine({ items, className }: { items: ReactNode[]; className?: string }) {
+  const shown = items.filter((x) => x !== null && x !== undefined && x !== false && x !== "");
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-subtle",
+        className,
+      )}
+    >
+      {shown.map((item, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: static positional list
+        <Fragment key={i}>
+          {i > 0 ? (
+            <span aria-hidden="true" className="text-border-strong">
+              ·
+            </span>
+          ) : null}
+          {item}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One trace in a list. Render inside <TraceList> (which draws the border and dividers).
+ * `actions` sits on the right (vote / collect); without actions, published traces show their
+ * score there instead.
+ */
 export function TraceCardView({
   trace,
   actions,
@@ -125,60 +192,82 @@ export function TraceCardView({
   note,
 }: {
   trace: TraceCardData;
-  actions?: React.ReactNode;
+  actions?: ReactNode;
   showStatus?: boolean;
   href?: string;
   note?: string | null;
 }) {
   const link = href ?? (trace.status === "published" ? `/t/${trace.id}` : `/drafts/${trace.id}`);
-  const chips = [...trace.languages.slice(0, 3), ...trace.tags.slice(0, 3)];
+  const score = trace.upvotes - trace.downvotes;
   return (
-    <article className="group relative flex flex-col gap-2 rounded-xl border border-border bg-bg p-4 transition-colors hover:border-border-strong">
-      <div className="flex flex-wrap items-center gap-2">
-        <AgentBadge agent={trace.agent} />
-        {trace.primaryModel ? (
-          <span className="truncate font-mono text-xs text-fg-subtle">{trace.primaryModel}</span>
+    <article className="group relative flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-bg-subtle has-[h3_a:focus-visible]:bg-bg-subtle has-[h3_a:focus-visible]:outline-2 has-[h3_a:focus-visible]:-outline-offset-2 has-[h3_a:focus-visible]:outline-ring sm:flex-row sm:items-start sm:gap-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-start gap-2">
+          <h3 className="min-w-0 flex-1 text-[15px] leading-snug font-medium text-fg">
+            <Link href={link} className="after:absolute after:inset-0 focus-visible:outline-none">
+              {trace.title || "Untitled trace"}
+            </Link>
+          </h3>
+          {showStatus ? <StatusBadge status={trace.status} /> : null}
+        </div>
+        {trace.snippet ? <Snippet text={trace.snippet} /> : null}
+        {note ? (
+          <p className="border-l-2 border-border-strong pl-2.5 text-sm text-fg-muted">{note}</p>
         ) : null}
-        {showStatus ? <StatusBadge status={trace.status} /> : null}
-        <span className="ml-auto text-xs text-fg-subtle">
-          {formatRelative(trace.publishedAt ?? trace.createdAt)}
-        </span>
+        <MetaLine
+          className="mt-1"
+          items={[
+            <span key="a" className="relative z-10 min-w-0">
+              <AuthorLink user={trace.author} />
+            </span>,
+            <AgentBadge key="g" agent={trace.agent} />,
+            trace.primaryModel ? (
+              <span key="m" className="max-w-[16rem] truncate font-mono text-xs">
+                {trace.primaryModel}
+              </span>
+            ) : null,
+            <span key="t" className="tabular-nums" title="Total tokens">
+              {formatTokens(trace.totalTokens)} tokens
+            </span>,
+            <span key="c" className="tabular-nums">
+              {pluralize(trace.toolCallCount, "tool call")}
+            </span>,
+            <time key="d" dateTime={trace.publishedAt ?? trace.createdAt}>
+              {formatRelative(trace.publishedAt ?? trace.createdAt)}
+            </time>,
+          ]}
+        />
       </div>
-      <h3 className="text-[15px] leading-snug font-semibold">
-        <Link
-          href={link}
-          className="after:absolute after:inset-0 after:rounded-xl hover:underline focus-visible:outline-none"
+      {actions ? (
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5 has-[[aria-expanded=true]]:z-30">
+          {actions}
+        </div>
+      ) : trace.status === "published" ? (
+        <span
+          className="hidden shrink-0 items-center gap-1 pt-0.5 text-[13px] text-fg-subtle tabular-nums sm:inline-flex"
+          title={`${trace.upvotes} up · ${trace.downvotes} down`}
         >
-          {trace.title || "Untitled trace"}
-        </Link>
-      </h3>
-      {trace.snippet ? <Snippet text={trace.snippet} /> : null}
-      {note ? <p className="text-sm text-fg-muted italic">“{note}”</p> : null}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-fg-subtle">
-        <span className="relative z-10">
-          <AuthorLink user={trace.author} />
+          <TriangleUpIcon className="h-3.5 w-3.5" />
+          {score}
         </span>
-        <span title="Total tokens">{formatTokens(trace.totalTokens)} tokens</span>
-        <span>{trace.messageCount} msgs</span>
-        <span>{trace.toolCallCount} tool calls</span>
-        {trace.status === "published" ? (
-          <span title="Quality (Bayesian, from weighted votes)">
-            ▲{trace.upvotes} ▼{trace.downvotes} · q {formatQuality(trace.quality)}
-          </span>
-        ) : null}
-        {chips.length ? (
-          <span className="flex flex-wrap gap-1">
-            {chips.map((c) => (
-              <Badge key={c} tone="outline">
-                {c}
-              </Badge>
-            ))}
-          </span>
-        ) : null}
-        {actions ? (
-          <span className="relative z-10 ml-auto flex items-center gap-1.5">{actions}</span>
-        ) : null}
-      </div>
+      ) : null}
     </article>
   );
+}
+
+/** Bordered list with dividers for TraceCardView rows. */
+export function TraceList({
+  children,
+  ordered = false,
+  className,
+}: {
+  children: ReactNode;
+  ordered?: boolean;
+  className?: string;
+}) {
+  const cls = cn(
+    "divide-y divide-border rounded-lg border border-border bg-bg [&>li:first-child_article]:rounded-t-lg [&>li:last-child_article]:rounded-b-lg",
+    className,
+  );
+  return ordered ? <ol className={cls}>{children}</ol> : <ul className={cls}>{children}</ul>;
 }

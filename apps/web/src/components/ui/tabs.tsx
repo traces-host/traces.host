@@ -39,7 +39,7 @@ export function Tabs({
 
   return (
     <div className={className}>
-      <div role="tablist" className="flex gap-1 border-b border-border">
+      <div role="tablist" className="flex gap-4 border-b border-border">
         {items.map((t, i) => {
           const selected = t.id === active;
           return (
@@ -57,10 +57,8 @@ export function Tabs({
               onClick={() => setActive(t.id)}
               onKeyDown={(e) => onKey(e, i)}
               className={cn(
-                "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-                selected
-                  ? "border-accent text-fg"
-                  : "border-transparent text-fg-muted hover:text-fg",
+                "-mb-px border-b-2 py-2.5 text-sm font-medium transition-colors",
+                selected ? "border-fg text-fg" : "border-transparent text-fg-muted hover:text-fg",
               )}
             >
               {t.label}
@@ -88,7 +86,7 @@ export function Tabs({
 export function NavTabs({ items }: { items: { href: string; label: ReactNode }[] }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="Sections" className="flex gap-1 overflow-x-auto border-b border-border">
+    <nav aria-label="Sections" className="flex gap-5 overflow-x-auto border-b border-border">
       {items.map((t) => {
         const current = pathname === t.href || pathname.startsWith(`${t.href}/`);
         return (
@@ -97,8 +95,8 @@ export function NavTabs({ items }: { items: { href: string; label: ReactNode }[]
             href={t.href}
             aria-current={current ? "page" : undefined}
             className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
-              current ? "border-accent text-fg" : "border-transparent text-fg-muted hover:text-fg",
+              "-mb-px border-b-2 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+              current ? "border-fg text-fg" : "border-transparent text-fg-muted hover:text-fg",
             )}
           >
             {t.label}

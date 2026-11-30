@@ -27,16 +27,16 @@ export default async function DocPage({ params }: Props) {
   const toc = extractToc(source);
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[13rem_minmax(0,1fr)_13rem]">
+    <div className="grid gap-10 lg:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)_12rem]">
       <nav
         aria-label="Docs"
-        className="flex flex-col gap-1 text-sm lg:sticky lg:top-20 lg:self-start"
+        className="flex flex-col gap-0.5 text-sm lg:sticky lg:top-24 lg:self-start"
       >
         <Link
           href="/docs"
-          className="mb-1 text-xs font-semibold tracking-wide text-fg-subtle uppercase"
+          className="mb-2 px-2 text-[13px] font-medium text-fg-subtle hover:text-fg"
         >
-          Docs
+          Documentation
         </Link>
         {DOCS.map((d) => (
           <Link
@@ -44,32 +44,33 @@ export default async function DocPage({ params }: Props) {
             href={`/docs/${d.slug}`}
             aria-current={d.slug === doc.slug ? "page" : undefined}
             className={cn(
-              "rounded-md px-2 py-1",
+              "rounded-md px-2 py-1.5 transition-colors",
               d.slug === doc.slug
                 ? "bg-bg-muted font-medium text-fg"
-                : "text-fg-muted hover:text-fg",
+                : "text-fg-muted hover:bg-bg-subtle hover:text-fg",
             )}
           >
             {d.title}
           </Link>
         ))}
       </nav>
-      <article className="min-w-0">
+      <article className="min-w-0 max-w-3xl">
         <DocMarkdown source={source} />
       </article>
       {toc.length ? (
         <nav
           aria-label="On this page"
-          className="hidden flex-col gap-1 text-sm lg:sticky lg:top-20 lg:flex lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto"
+          className="hidden flex-col gap-2 border-l border-border pl-4 text-[13px] xl:sticky xl:top-24 xl:flex xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto"
         >
-          <span className="mb-1 text-xs font-semibold tracking-wide text-fg-subtle uppercase">
-            On this page
-          </span>
+          <span className="mb-1 font-medium text-fg">On this page</span>
           {toc.map((h) => (
             <a
               key={`${h.id}-${h.depth}`}
               href={`#${h.id}`}
-              className={cn("text-fg-muted hover:text-fg", h.depth === 3 && "pl-3 text-xs")}
+              className={cn(
+                "text-fg-subtle transition-colors hover:text-fg",
+                h.depth === 3 && "pl-3",
+              )}
             >
               {h.text}
             </a>

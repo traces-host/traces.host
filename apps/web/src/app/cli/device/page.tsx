@@ -2,6 +2,8 @@ import { normalizeUserCode } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import { DeviceDecision } from "@/components/device-decision";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { TerminalIcon } from "@/components/ui/icons";
 import { Input, Label } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
@@ -13,7 +15,7 @@ type Props = { searchParams: Promise<{ code?: string | string[] }> };
 
 function CodeForm({ defaultValue, error }: { defaultValue?: string; error?: string }) {
   return (
-    <form method="get" action="/cli/device" className="flex flex-col gap-3">
+    <form method="get" action="/cli/device" className="flex flex-col gap-2">
       <Label htmlFor="code">Code shown in your terminal</Label>
       <div className="flex gap-2">
         <Input
@@ -26,7 +28,7 @@ function CodeForm({ defaultValue, error }: { defaultValue?: string; error?: stri
           spellCheck={false}
           placeholder="XXXX-XXXX"
           defaultValue={defaultValue}
-          className="h-11 font-mono text-lg tracking-widest uppercase"
+          className="h-10 font-mono text-[17px] tracking-[0.2em] uppercase"
           maxLength={12}
           aria-invalid={error ? true : undefined}
         />
@@ -75,20 +77,22 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
       body = <CodeForm error="This code has expired. Run `traces login` again for a new one." />;
     } else if (request.status !== "pending") {
       body = (
-        <p role="status" className="rounded-xl border border-border bg-bg-subtle p-4 text-sm">
-          This request was already{" "}
-          {request.status === "consumed" ? "approved and used" : request.status}. If that
-          wasn&apos;t you, revoke the “traces CLI” key in{" "}
-          <a href="/settings/tokens" className="text-accent-text underline">
-            settings
-          </a>
-          .
-        </p>
+        <Callout tone="neutral">
+          <p>
+            This request was already{" "}
+            {request.status === "consumed" ? "approved and used" : request.status}. If that
+            wasn&apos;t you, revoke the “traces CLI” key in{" "}
+            <a href="/settings/tokens" className="font-medium text-fg underline">
+              settings
+            </a>
+            .
+          </p>
+        </Callout>
       );
     } else {
       body = (
         <div className="flex flex-col gap-5">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl border border-border bg-bg-subtle p-4 text-sm">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-lg border border-border p-4 text-sm">
             <dt className="text-fg-muted">Code</dt>
             <dd className="font-mono font-semibold tracking-widest">{request.userCode}</dd>
             <dt className="text-fg-muted">Client</dt>
@@ -104,11 +108,13 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
             <dt className="text-fg-muted">Signing in as</dt>
             <dd>@{user.username}</dd>
           </dl>
-          <p className="text-sm text-warn-text">
-            Only approve if you just ran <code className="font-mono">traces login</code> and the
-            code matches your terminal. Approving creates an API key named “traces CLI” that can
-            upload and publish as you.
-          </p>
+          <Callout tone="warn">
+            <p>
+              Only approve if you just ran <code className="font-mono">traces login</code> and the
+              code matches your terminal. Approving creates an API key named “traces CLI” that can
+              upload and publish as you.
+            </p>
+          </Callout>
           <DeviceDecision userCode={request.userCode} />
         </div>
       );
@@ -116,8 +122,11 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
   }
 
   return (
-    <div className="mx-auto flex max-w-lg flex-col gap-6 py-6">
-      <header className="flex flex-col gap-2">
+    <div className="mx-auto flex max-w-md flex-col gap-8 py-4">
+      <header className="flex flex-col gap-3">
+        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-border text-fg-muted">
+          <TerminalIcon className="h-5 w-5" />
+        </span>
         <h1 className="text-2xl font-semibold tracking-tight">Sign in the traces CLI</h1>
         <p className="text-fg-muted">
           Confirm the code from your terminal to connect the CLI to your traces.host account.

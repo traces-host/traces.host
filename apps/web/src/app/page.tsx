@@ -1,8 +1,12 @@
 import { toTraceCard } from "@traces-host/core-server";
 import Link from "next/link";
 import { CopyCommand } from "@/components/copy-command";
-import { TraceCardView } from "@/components/trace/trace-card";
+import { HeroPreview } from "@/components/hero-preview";
+import { TraceCardView, TraceList } from "@/components/trace/trace-card";
 import { buttonClasses } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ArrowRightIcon } from "@/components/ui/icons";
+import { SectionHeader } from "@/components/ui/page-header";
 import { formatInt, formatTokens } from "@/lib/format";
 import { daysAgo } from "@/lib/search-params";
 import { getViewerOrNull } from "@/server/auth";
@@ -35,105 +39,115 @@ export default async function HomePage() {
     services.search.search({ sort: "top", limit: 6, since: daysAgo(7) }, viewer),
   ]);
   const topItems = top.items.map(toTraceCard);
+  const statItems = [
+    { label: "Published traces", value: formatInt(stats.publishedTraces) },
+    { label: "Contributors", value: formatInt(stats.contributors) },
+    { label: "Tokens of agent work", value: formatTokens(stats.totalTokens) },
+    { label: "Tool calls", value: formatTokens(stats.toolCalls) },
+  ];
 
   return (
-    <div className="flex flex-col gap-20">
-      <section className="grid items-center gap-10 pt-6 lg:grid-cols-[1.1fr_0.9fr]">
-        <div className="flex flex-col gap-6">
-          <p className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-bg-subtle px-3 py-1 text-xs text-fg-muted">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" /> Open dataset
-            · CC0-1.0
-          </p>
-          <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">
-            The open library of <span className="text-accent-text">coding-agent traces</span>
-          </h1>
-          <p className="max-w-xl text-lg text-pretty text-fg-muted">
-            Share real sessions from Claude Code, Codex, Pi, OpenCode and Gemini CLI — redacted on
-            your machine, reviewed by you, and curated by the community into datasets anyone can
-            use.
-          </p>
-          <div className="flex flex-col gap-3">
-            <CopyCommand command="npx @traces-host/cli login" className="max-w-md" />
+    <div className="flex flex-col gap-24 sm:gap-28">
+      <section className="flex flex-col gap-14">
+        <div className="grid items-center gap-12 lg:grid-cols-[1fr_minmax(0,27rem)] lg:gap-16">
+          <div className="flex flex-col gap-6">
+            <h1 className="max-w-xl text-4xl leading-[1.08] font-semibold tracking-[-0.025em] sm:text-5xl">
+              The open library of coding-agent traces
+            </h1>
+            <p className="max-w-lg text-lg leading-relaxed text-pretty text-fg-muted">
+              Share real sessions from Claude Code, Codex, Pi, OpenCode and Gemini CLI. Redacted on
+              your machine, reviewed by you, and curated by the community into datasets anyone can
+              use.
+            </p>
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center">
+              <CopyCommand command="npx @traces-host/cli login" className="sm:w-80" />
+              <Link href="/explore" className={buttonClasses({ size: "lg" })}>
+                Explore traces
+                <ArrowRightIcon />
+              </Link>
+            </div>
             <p className="text-sm text-fg-subtle">
               Then run{" "}
-              <code className="rounded bg-bg-muted px-1 font-mono">npx @traces-host/cli</code> to
+              <code className="font-mono text-[13px] text-fg-muted">npx @traces-host/cli</code> to
               pick sessions.{" "}
-              <Link href="/docs/cli" className="text-accent-text underline">
-                CLI guide
+              <Link
+                href="/docs/cli"
+                className="text-fg-muted underline decoration-border-strong hover:text-fg"
+              >
+                Read the CLI guide
               </Link>
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href="/explore" className={buttonClasses({ size: "lg" })}>
-              Explore traces
-            </Link>
-            <Link href="/docs/format" className={buttonClasses({ size: "lg", variant: "outline" })}>
-              Read the format spec
-            </Link>
-          </div>
+          <HeroPreview />
         </div>
-        <dl className="grid grid-cols-2 gap-3">
-          {[
-            { label: "Published traces", value: formatInt(stats.publishedTraces) },
-            { label: "Contributors", value: formatInt(stats.contributors) },
-            { label: "Tokens of agent work", value: formatTokens(stats.totalTokens) },
-            { label: "Tool calls", value: formatTokens(stats.toolCalls) },
-          ].map((s) => (
-            <div key={s.label} className="rounded-xl border border-border bg-bg-subtle p-5">
-              <dt className="text-sm text-fg-muted">{s.label}</dt>
-              <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">{s.value}</dd>
+        <dl className="grid grid-cols-2 gap-y-6 border-t border-border pt-8 sm:grid-cols-4">
+          {statItems.map((s) => (
+            <div key={s.label} className="flex flex-col-reverse gap-1">
+              <dt className="text-sm text-fg-subtle">{s.label}</dt>
+              <dd className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">
+                {s.value}
+              </dd>
             </div>
           ))}
         </dl>
       </section>
 
-      <section aria-labelledby="how" className="flex flex-col gap-6">
-        <h2 id="how" className="text-2xl font-semibold tracking-tight">
-          How it works
-        </h2>
-        <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section aria-labelledby="how" className="flex flex-col gap-8">
+        <SectionHeader
+          id="how"
+          title={<span className="text-xl tracking-tight">How it works</span>}
+          description="From a local session to a public, reviewed trace in four steps."
+        />
+        <ol className="grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
           {STEPS.map((s, i) => (
-            <li key={s.title} className="rounded-xl border border-border p-5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent-subtle font-mono text-sm font-semibold text-accent-text">
-                {i + 1}
+            <li key={s.title} className="flex flex-col gap-2 border-t border-border pt-4">
+              <span className="font-mono text-xs text-fg-subtle tabular-nums">
+                {String(i + 1).padStart(2, "0")}
               </span>
-              <h3 className="mt-3 font-semibold">{s.title}</h3>
-              <p className="mt-1.5 text-sm text-fg-muted">{s.body}</p>
+              <h3 className="font-medium">{s.title}</h3>
+              <p className="text-sm leading-relaxed text-fg-muted">{s.body}</p>
             </li>
           ))}
         </ol>
         <p className="text-sm text-fg-subtle">
-          Redaction is thorough but automated: review every draft. traces.host is provided as is —{" "}
-          <Link href="/disclaimer" className="underline">
-            use at your own risk
+          Redaction is thorough but automated, so review every draft. traces.host is provided as is;{" "}
+          <Link href="/disclaimer" className="underline decoration-border-strong hover:text-fg">
+            use it at your own risk
           </Link>
           .
         </p>
       </section>
 
       <section aria-labelledby="top" className="flex flex-col gap-5">
-        <div className="flex items-end justify-between gap-4">
-          <h2 id="top" className="text-2xl font-semibold tracking-tight">
-            Top traces this week
-          </h2>
-          <Link href="/explore?sort=top" className="text-sm text-accent-text hover:underline">
-            See all →
-          </Link>
-        </div>
-        {topItems.length ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {topItems.map((t) => (
-              <TraceCardView key={t.id} trace={t} />
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-border-strong p-10 text-center text-fg-muted">
-            No traces published this week yet.{" "}
-            <Link href="/docs/cli" className="text-accent-text underline">
-              Be the first
+        <SectionHeader
+          id="top"
+          title={<span className="text-xl tracking-tight">Top traces this week</span>}
+          actions={
+            <Link
+              href="/explore?sort=top"
+              className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"
+            >
+              View all <ArrowRightIcon className="h-3.5 w-3.5" />
             </Link>
-            .
-          </div>
+          }
+        />
+        {topItems.length ? (
+          <TraceList>
+            {topItems.map((t) => (
+              <li key={t.id}>
+                <TraceCardView trace={t} />
+              </li>
+            ))}
+          </TraceList>
+        ) : (
+          <EmptyState
+            title="Nothing published this week yet"
+            action={
+              <Link href="/docs/cli" className={buttonClasses({ variant: "outline", size: "sm" })}>
+                Share the first trace
+              </Link>
+            }
+          />
         )}
       </section>
     </div>

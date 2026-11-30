@@ -1,27 +1,42 @@
 import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger" | "link";
-export type ButtonSize = "sm" | "md" | "lg" | "icon" | "icon-sm";
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "outline"
+  | "ghost"
+  | "danger"
+  | "danger-outline"
+  | "danger-ghost"
+  | "link";
+/** Sizes are complete: don't override height/width/text color through className (no class merging). */
+export type ButtonSize = "sm" | "md" | "lg" | "icon" | "icon-sm" | "icon-xs";
 
 const base =
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-colors select-none disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[color,background-color,border-color,box-shadow] duration-100 select-none disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-accent-fg hover:bg-accent-hover shadow-sm",
-  secondary: "bg-bg-muted text-fg hover:bg-bg-inset border border-border",
-  outline: "border border-border-strong bg-bg text-fg hover:bg-bg-muted",
-  ghost: "text-fg-muted hover:text-fg hover:bg-bg-muted",
-  danger: "bg-danger text-white hover:opacity-90 shadow-sm",
-  link: "text-accent-text underline-offset-4 hover:underline px-0",
+  primary:
+    "bg-accent text-accent-fg hover:bg-accent-hover shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]",
+  secondary: "bg-bg-muted text-fg hover:bg-bg-inset",
+  outline:
+    "border border-border bg-bg text-fg shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:border-border-strong hover:bg-bg-subtle",
+  ghost: "text-fg-muted hover:bg-bg-muted hover:text-fg",
+  danger: "bg-danger text-white hover:bg-danger/90",
+  "danger-outline":
+    "border border-border bg-bg text-danger-text shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:border-danger/40 hover:bg-danger-subtle",
+  "danger-ghost": "text-danger-text hover:bg-danger-subtle",
+  link: "h-auto! px-0! text-accent-text underline-offset-4 hover:underline",
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-sm",
-  md: "h-9 px-4 text-sm",
-  lg: "h-11 px-6 text-base",
+  sm: "h-8 px-2.5 text-[13px]",
+  md: "h-9 px-3.5 text-sm",
+  lg: "h-10 px-4.5 text-sm",
   icon: "h-9 w-9",
-  "icon-sm": "h-7 w-7 text-sm",
+  "icon-sm": "h-8 w-8",
+  "icon-xs": "h-7 w-7",
 };
 
 /** Class string for button-looking links (`<Link className={buttonClasses()}>`). */
@@ -64,7 +79,7 @@ export function Button({
 export function Spinner({ className }: { className?: string }) {
   return (
     <svg
-      className={cn("h-4 w-4 animate-spin", className)}
+      className={cn("h-4 w-4 shrink-0 animate-spin", className)}
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
