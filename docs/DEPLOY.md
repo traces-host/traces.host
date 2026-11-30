@@ -4,13 +4,17 @@ traces.host runs as one Railway project. Everything in it is declared in
 [`.railway/railway.ts`](../.railway/railway.ts) (Railway Infrastructure as Code), and the Railway
 CLI creates or updates an environment to match that file.
 
-| Resource        | Kind                           | What it runs                                                   |
-| --------------- | ------------------------------ | -------------------------------------------------------------- |
-| `web`           | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy  |
-| `worker`        | this repo, `main` branch       | pg-boss job consumers and schedules                            |
-| `Postgres`      | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)    |
-| `Bucket`        | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                        |
-| `worker-models` | volume on `worker` at `/data`  | privacy-filter model cache (~900 MB)                           |
+| Resource   | Kind                           | What it runs                                                  |
+| ---------- | ------------------------------ | ------------------------------------------------------------- |
+| `web`      | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy |
+| `worker`   | this repo, `main` branch       | pg-boss job consumers and schedules                           |
+| `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
+| `Bucket`   | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                       |
+
+Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
+model. Environments created before that change still have a `worker-models` volume and the
+worker's `NER_ENABLED`/`NER_CACHE_DIR` variables: their next `plan` lists them as removals, which is
+expected (the volume only held the old server-side model cache).
 
 Use two environments, **staging** and **production**. The same file describes both.
 
@@ -38,8 +42,6 @@ reverted on the next apply). Always run `plan` before `apply`.
   - Start: `node apps/worker/dist/index.js`. On SIGTERM it stops taking jobs and gives active
     ones 60 s; `drainingSeconds: 75` leaves room for that before SIGKILL.
   - It runs no migrations. It owns the pg-boss schema and creates it on first start.
-  - The `worker-models` volume is mounted at `/data`, so the model is downloaded once, not on
-    every deploy.
 - Both restart on failure, up to 10 times (Railway's default).
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
   changes do not redeploy the worker; CLI-only changes do not redeploy `web`.
@@ -58,7 +60,7 @@ reverted on the next apply). Always run `plan` before `apply`.
 | `CLERK_DEVICE_GRANT`                                              | web      | `false`                                       |
 | `MIN_CLI_VERSION`, `MIN_REDACTOR_VERSION`                         | web      | `0.1.0`                                       |
 | `TRUSTED_PROXY_HOPS`                                              | web      | `1`                                           |
-| `NER_ENABLED`, `NER_CACHE_DIR`, `WORKER_CONCURRENCY`              | worker   | `true`, `/data/models`, `2`                   |
+| `WORKER_CONCURRENCY`                                              | worker   | `2`                                           |
 
 To change one of these, edit the file and apply it. Full lists with comments:
 [`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example).
@@ -108,7 +110,7 @@ repo root:
    railway config apply --environment staging
    ```
 
-   Expect `5 to add` (Postgres, Bucket, the volume, `web`, `worker`) and nothing to destroy.
+   Expect `4 to add` (Postgres, Bucket, `web`, `worker`) and nothing to destroy.
    Both services start building as soon as they exist.
 
 3. Generate the public domain for `web` straight away. `APP_URL` is built from it, and both
@@ -143,9 +145,6 @@ repo root:
 
    Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
    enqueue processing after the worker has started once and created the `pgboss` schema.
-
-Give the worker about 4 GB of memory when `NER_ENABLED=true`. Railway limits are caps, so the
-plan's default limit is usually enough.
 
 After setup, a push to `main` redeploys the services whose watch paths match. Changes to the
 file itself take effect only when you run `railway config apply` again.

@@ -11,11 +11,11 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | Path | What |
 |---|---|
 | `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
-| `apps/worker` | pg-boss jobs: trace processing (server redaction), exports, reputation, cleanup |
+| `apps/worker` | pg-boss jobs: trace processing (validation, indexing; no redaction), exports, reputation, cleanup |
 | `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
 | `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli |
 | `packages/redact` | Redaction engine: identity hints, secret rules (betterleaks port), entropy, PII, paths, NER hook, verification |
-| `packages/redact-ner` | Local NER backends (bert-base-NER for the CLI, openai/privacy-filter on the server) via onnxruntime-node |
+| `packages/redact-ner` | Local NER backends for the CLI (bert-base-NER `small`, openai/privacy-filter `large`) via onnxruntime-node |
 | `packages/pricing` | Model price list (generated from LiteLLM + models.dev) and trace cost estimates |
 | `packages/core-server` | DB schema (Drizzle/Postgres), services, search, ranking, exports, storage, queue |
 | `packages/api-contract` | Shared REST request/response schemas |

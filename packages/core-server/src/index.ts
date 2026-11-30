@@ -66,7 +66,7 @@ export {
 export { CC0_LEGAL_CODE } from "./exports/license.js";
 export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
-export { DEFAULT_LIMITS, HIGH_SEVERITY_CATEGORIES, type Limits } from "./limits.js";
+export { DEFAULT_LIMITS, type Limits } from "./limits.js";
 export { createLogger, type Logger, silentLogger } from "./logger.js";
 // api-contract mappers
 export * from "./mappers.js";
@@ -125,11 +125,7 @@ export {
 export type { BucketSpec, ConsumeResult, RateLimitService } from "./services/rate-limit.js";
 export { isAdmin, requireAdmin, requireViewer, type Viewer } from "./services/shared.js";
 export type { SiteStats, StatsService } from "./services/stats.js";
-export {
-  extractTraceColumns,
-  hasHighSeverityFindings,
-  mergeRedaction,
-} from "./services/trace-content.js";
+export { clientRiskFlags, extractTraceColumns } from "./services/trace-content.js";
 export {
   canViewTrace,
   type DownloadLink,

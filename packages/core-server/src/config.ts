@@ -39,8 +39,6 @@ const EnvSchema = z.object({
   S3_PRESIGN_CHECKSUM: bool.default(true),
   GITHUB_TOKEN: z.string().optional(),
   // Worker
-  NER_ENABLED: bool.default(true),
-  NER_CACHE_DIR: z.string().default("/data/models"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
 });
 
@@ -56,7 +54,6 @@ export interface AppConfig {
     forcePathStyle: boolean;
     presignChecksum: boolean;
   };
-  ner: { enabled: boolean; cacheDir: string };
   workerConcurrency: number;
   service: ServiceConfig;
 }
@@ -81,7 +78,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       forcePathStyle: e.S3_FORCE_PATH_STYLE,
       presignChecksum: e.S3_PRESIGN_CHECKSUM,
     },
-    ner: { enabled: e.NER_ENABLED, cacheDir: e.NER_CACHE_DIR },
     workerConcurrency: e.WORKER_CONCURRENCY,
     service: serviceConfig({
       appUrl: e.APP_URL.replace(/\/$/, ""),

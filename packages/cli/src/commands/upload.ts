@@ -1,6 +1,7 @@
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import { CliError, NotLoggedInError } from "../api/errors.js";
+import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
 import { type PreparedTrace, prepareTrace } from "../core/redaction.js";
@@ -24,6 +25,7 @@ export interface UploadOptions {
   title?: string;
   agent?: AgentId;
   ner: boolean;
+  nerModel?: NerModelChoice;
   json?: boolean;
   force?: boolean;
 }
@@ -119,6 +121,7 @@ export async function runUpload(
 
   const rctx = await setupRedaction(ctx, {
     ner: opts.ner,
+    nerModel: opts.nerModel,
     allowDownloadPrompt: !opts.yes && !opts.json,
     fetchGithub: true,
   });

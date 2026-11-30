@@ -41,7 +41,7 @@ export interface UploadResult {
   isUpdate: boolean;
   /** The server didn't finish processing within the poll timeout. */
   timedOut: boolean;
-  /** Server-side verification blocked publishing. */
+  /** Blocked from publishing (set only by the retired server verification pass on older traces). */
   blocked: boolean;
   lastError: string | null;
   riskFlags: RiskFlag[];
@@ -259,7 +259,7 @@ export function describeResult(r: UploadResult): string {
         ? `draft (blocked from publishing, review it): ${r.url}`
         : `draft ready for review: ${r.url}`;
     case "quarantined":
-      return `quarantined by the server's redaction pass; review it at ${r.url}`;
+      return `quarantined pending moderator review; review it at ${r.url}`;
     case "failed":
       return `processing failed${r.lastError ? `: ${r.lastError}` : ""}`;
     default:

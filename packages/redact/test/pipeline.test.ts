@@ -40,6 +40,7 @@ describe("redactTrace", () => {
       redactor_version: REDACTOR_VERSION,
       counts: r.report.counts,
       passes: [`${REDACTOR_VERSION} (client)`],
+      risk_flags: r.report.riskFlags,
     });
     expect(r.report.riskFlags.map((f) => f.code)).toEqual(
       expect.arrayContaining(["secrets_found", "ner_disabled"]),

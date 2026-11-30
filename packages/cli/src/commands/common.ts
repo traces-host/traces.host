@@ -1,10 +1,12 @@
 import type { RedactionReport } from "@traces-host/redact";
 import { fetchMe } from "../core/auth.js";
+import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import {
   formatCounts,
   loadNer,
-  NER_APPROX_MB,
+  type NerModelInfo,
+  nerModelInfo,
   type PreparedTrace,
   RedactionContext,
 } from "../core/redaction.js";
@@ -19,6 +21,8 @@ export function warn(message: string): void {
 export interface RedactionSetupOptions {
   /** --no-ner sets this to false. */
   ner: boolean;
+  /** --ner-model; overrides `ner_model` from redact.toml. */
+  nerModel?: NerModelChoice;
   /** Ask before downloading the NER model (interactive runs without --yes). */
   allowDownloadPrompt: boolean;
   /** Fetch the GitHub username from /me (network). Otherwise use the cached one. */
@@ -42,24 +46,25 @@ export async function setupRedaction(
       });
     }
   }
-  const canPrompt = opts.allowDownloadPrompt && isInteractive() && state.nerDownload !== "declined";
+  const model = opts.nerModel ?? config.ner_model;
+  const info = nerModelInfo(model);
+  // Naming the model on the command line is an explicit ask, so it is offered even if declined before.
+  const declined = state.nerDeclined.includes(model) && opts.nerModel === undefined;
+  const canPrompt = opts.allowDownloadPrompt && isInteractive() && !declined;
   const status = new StatusLine();
   const { backend } = await loadNer({
     enabled: config.ner && opts.ner,
+    model,
     modelsDir: ctx.paths.modelsDir,
-    warn: state.nerDownload === "declined" && opts.allowDownloadPrompt ? () => {} : warn,
+    warn: declined && opts.allowDownloadPrompt ? () => {} : warn,
     confirmDownload: canPrompt
       ? async (total) => {
-          const size = total ? formatBytes(total) : `~${NER_APPROX_MB} MB`;
-          const ok = await confirm(
-            `Download the local name-detection model (${size}, once, to ${ctx.paths.modelsDir})?`,
-            true,
-          );
-          if (!ok) {
-            await ctx.state.update((s) => {
-              s.nerDownload = "declined";
-            });
-          }
+          const ok = await confirm(downloadQuestion(info, total, ctx.paths.modelsDir), true);
+          await ctx.state.update((s) => {
+            s.nerDeclined = ok
+              ? s.nerDeclined.filter((m) => m !== model)
+              : [...new Set([...s.nerDeclined, model])];
+          });
           return ok;
         }
       : undefined,
@@ -70,6 +75,16 @@ export async function setupRedaction(
   });
   status.stop();
   return new RedactionContext(config, githubUsername, backend);
+}
+
+/** The y/n question asked before downloading a NER model. */
+export function downloadQuestion(info: NerModelInfo, total: number | null, dir: string): string {
+  const size = total ? formatBytes(total) : `~${info.approxMb} MB`;
+  const note = info.resourceNote ? ` ${info.resourceNote}` : "";
+  return (
+    `Download the ${info.choice} local NER model ${info.name} (${size}, once, to ${dir})? ` +
+    `It finds ${info.detects}.${note}`
+  );
 }
 
 export function reportLines(report: RedactionReport): string[] {

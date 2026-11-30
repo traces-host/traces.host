@@ -1,5 +1,5 @@
 /**
- * In-memory test harness (PGlite + MemoryBlobStore + MemoryJobQueue + mocked redaction).
+ * In-memory test harness (PGlite + MemoryBlobStore + MemoryJobQueue + mocked manual redaction).
  * Exported as `@traces-host/core-server/testing` for apps/web route tests.
  * Requires `@electric-sql/pglite` as a (dev) dependency of the consumer.
  */
@@ -9,7 +9,6 @@ import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { buildTrace, type Message, mapTraceStrings, type Trace } from "@traces-host/format";
-import type { RedactionReport, RedactResult } from "@traces-host/redact";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -41,64 +40,12 @@ export async function createTestPglite(): Promise<PGlite> {
   return (await t.clone()) as PGlite;
 }
 
-export interface MockRedactOptions {
-  /** Server verification fails → trace is quarantined. */
-  blocked?: boolean;
-  /** Extra counts reported by the server pass. */
-  counts?: RedactionReport["counts"];
-  riskFlags?: RedactionReport["riskFlags"];
-  /** Literal strings the mock "finds" and replaces with [REDACTED_SECRET_n]. */
-  secrets?: string[];
-  version?: string;
-}
-
-/** Deterministic stand-in for @traces-host/redact. Options can be changed between calls. */
-export function mockRedact(
-  opts: MockRedactOptions = {},
-): RedactDeps & { options: MockRedactOptions; calls: number } {
+/** Deterministic stand-in for @traces-host/redact's manual redaction. */
+export function mockRedact(): RedactDeps & { calls: number } {
   const state = {
-    options: opts,
     calls: 0,
-    ner: null,
-    async redactTrace(trace: Trace): Promise<RedactResult> {
-      state.calls++;
-      const o = state.options;
-      let found = 0;
-      const out = mapTraceStrings(trace, (v) => {
-        let s = v;
-        for (const secret of o.secrets ?? []) {
-          if (s.includes(secret)) {
-            found += s.split(secret).length - 1;
-            s = s.split(secret).join("[REDACTED_SECRET_1]");
-          }
-        }
-        return s;
-      });
-      const counts = { ...(o.counts ?? {}) };
-      if (found > 0) counts.secret = (counts.secret ?? 0) + found;
-      const report: RedactionReport = {
-        redactorVersion: o.version ?? "redact@0.1.0",
-        mode: "server",
-        counts,
-        riskFlags: o.riskFlags ?? [],
-        verification: {
-          passed: !o.blocked,
-          findings: o.blocked
-            ? [
-                {
-                  category: "secret",
-                  rule: "aws-access-key",
-                  field: "user_text",
-                  preview: "AKIA…(20 chars)",
-                },
-              ]
-            : [],
-        },
-        ner: { backend: null, bytesScanned: 0, skippedBytes: 0 },
-      };
-      return { trace: out, report, blocked: Boolean(o.blocked) };
-    },
     applyManualRedactions(trace: Trace, strings: string[]) {
+      state.calls++;
       let count = 0;
       const out = mapTraceStrings(trace, (v) => {
         let s = v;
@@ -133,7 +80,6 @@ export interface TestContext {
 export async function createTestContext(
   opts: {
     limits?: Partial<Limits>;
-    redact?: MockRedactOptions;
     fetch?: typeof fetch;
     now?: string;
     /** Fake API-key minting for the device flow. */
@@ -145,7 +91,7 @@ export async function createTestContext(
   const clock = new ManualClock(opts.now ?? "2026-11-28T12:00:00.000Z");
   const blobs = new MemoryBlobStore(() => clock.now());
   const queue = new MemoryJobQueue();
-  const redact = mockRedact(opts.redact);
+  const redact = mockRedact();
   const ctx: ServiceContext = {
     db,
     blobs,
@@ -255,7 +201,8 @@ export function makeTrace(o: TraceFixtureOptions = {}): Trace {
     redaction: {
       redactor_version: "redact@0.1.0",
       counts: { path: 2 },
-      passes: ["redact@0.1.0 (cli)"],
+      passes: ["redact@0.1.0 (client)"],
+      risk_flags: [{ code: "ner_persons", severity: "warn", message: "NER found 1 person name" }],
     },
   };
 }

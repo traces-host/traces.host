@@ -97,7 +97,11 @@ describe("upload pipeline", () => {
     expect(view.trace.hasRawReasoning).toBe(false);
     expect(view.trace.totalTokens).toBe(1200);
     expect(view.trace.languages).toEqual(["typescript"]);
-    expect(view.trace.redactorPasses).toEqual(["redact@0.1.0 (cli)", "redact@0.1.0 (server)"]);
+    expect(view.trace.redactorPasses).toEqual(["redact@0.1.0 (client)"]);
+    expect(view.trace.redactorVersionServer).toBeNull();
+    expect(view.trace.riskFlags).toEqual([
+      { code: "ner_persons", severity: "warn", message: "NER found 1 person name" },
+    ]);
     expect(view.trace.quality).toBeCloseTo(0.5);
     expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(res.traceId, 1)]); // incoming deleted
 
@@ -128,7 +132,7 @@ describe("upload pipeline", () => {
     expect(anon.status).toBe("published");
   });
 
-  it("--publish publishes directly when the server finds nothing serious", async () => {
+  it("--publish publishes directly", async () => {
     const jmarlow = await createUser(t, "jmarlow");
     const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
     const view = await t.services.traces.get(r.traceId, null);
@@ -136,26 +140,52 @@ describe("upload pipeline", () => {
     expect(view.trace.topScore).toBeCloseTo(0.5); // 0.5 · log2(2)
   });
 
-  it("holds --publish uploads as drafts when the server finds new secrets", async () => {
+  it("stores the client's redaction as-is: no server pass, client risk flags kept", async () => {
     const jmarlow = await createUser(t, "jmarlow");
-    t.redact.options = { secrets: ["AKIAIOSFODNN7EXAMPLE"] };
+    const base = makeTrace({ title: "Key", prompt: "my key is AKIAIOSFODNN7EXAMPLE" });
+    const flags = [
+      { code: "read_sensitive_file", severity: "high" as const, message: "Output removed: .env" },
+    ];
     const r = await uploadTrace(
       t,
       jmarlow.id,
-      makeTrace({ title: "Key", prompt: "my key is AKIAIOSFODNN7EXAMPLE" }),
+      { ...base, redaction: { ...base.redaction!, counts: { secret: 3 }, risk_flags: flags } },
+      { publish: true },
+    );
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const v = await t.services.traces.get(r.traceId, viewer);
+    // High-severity client flags were shown in the CLI before upload; they don't hold publication.
+    expect(v.trace.status).toBe("published");
+    expect(v.trace.blocked).toBe(false);
+    expect(v.trace.redactionCounts).toEqual({ secret: 3 });
+    expect(v.trace.riskFlags).toEqual(flags);
+    const content = await t.services.traces.getContent(r.traceId, viewer);
+    expect(JSON.stringify(content)).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(content.redaction?.risk_flags).toEqual(flags);
+  });
+
+  it("accepts summaries from older CLIs without risk flags", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const base = makeTrace();
+    const { risk_flags: _, ...legacy } = base.redaction!;
+    const r = await uploadTrace(t, jmarlow.id, { ...base, redaction: legacy });
+    const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.status).toBe("draft");
+    expect(v.trace.riskFlags).toEqual([]);
+  });
+
+  it("rejects traces without a client redaction summary", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(
+      t,
+      jmarlow.id,
+      { ...makeTrace(), redaction: null },
       { publish: true },
     );
     const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
-    expect(v.trace.status).toBe("draft");
-    expect(v.trace.redactionCounts.secret).toBe(1);
-    expect(
-      v.trace.riskFlags.some((f) => f.code === "server_redactions" && f.severity === "high"),
-    ).toBe(true);
-    const content = await t.services.traces.getContent(r.traceId, {
-      userId: jmarlow.id,
-      role: "user",
-    });
-    expect(JSON.stringify(content)).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(v.trace.status).toBe("failed");
+    expect(v.trace.lastError).toMatch(/no redaction summary/);
+    expect(t.blobs.keys()).toEqual([]);
   });
 
   it("re-uploading the same session updates the trace with a new revision", async () => {
@@ -183,24 +213,6 @@ describe("upload pipeline", () => {
     expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(first.traceId, 2)]);
     const content = await t.services.traces.getContent(first.traceId, null);
     expect(JSON.stringify(content)).toContain("second version");
-  });
-
-  it("quarantines blocked traces and refuses to publish them", async () => {
-    const jmarlow = await createUser(t, "jmarlow");
-    t.redact.options = { blocked: true };
-    const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
-    const viewer = { userId: jmarlow.id, role: "user" as const };
-    const v = await t.services.traces.get(r.traceId, viewer);
-    expect(v.trace.status).toBe("quarantined");
-    expect(v.trace.blocked).toBe(true);
-    expect(v.trace.quarantineSource).toBe("verification");
-    expect(v.trace.riskFlags.map((f) => f.code)).toContain("verification_failed");
-    await expect(
-      t.services.traces.publish(r.traceId, viewer, { acceptCc0: true }),
-    ).rejects.toMatchObject({ code: "forbidden" });
-    await expect(t.services.traces.get(r.traceId, null)).rejects.toMatchObject({
-      code: "not_found",
-    });
   });
 
   it("rejects decompression bombs", async () => {

@@ -1,7 +1,7 @@
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import type { DevicePrompt } from "../api/oauth.js";
-import type { PreparedTrace } from "../core/redaction.js";
+import type { NerModelInfo, PreparedTrace } from "../core/redaction.js";
 import type { DisplaySummary, SessionState } from "../core/sessions.js";
 import type { UploadProgress, UploadResult } from "../core/upload.js";
 
@@ -31,6 +31,8 @@ export interface TuiDeps {
   ): Promise<UploadResult>;
   /** Shown in the picker header when relevant (Claude Code transcript retention). */
   notice?: string | null;
+  /** The NER model offered on the download screen (default: the small model). */
+  nerModel?: NerModelInfo;
   initialAgent?: AgentId | null;
   initialPublish?: boolean;
   /** Override the clock (tests). */

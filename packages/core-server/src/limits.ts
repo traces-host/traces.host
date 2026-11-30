@@ -40,13 +40,3 @@ export const DEFAULT_LIMITS: Limits = {
   maxSearchChunks: 2_000,
   headerPromptChars: 4_000,
 };
-
-/** Redaction categories whose presence in the server pass means "new high-severity finding". */
-export const HIGH_SEVERITY_CATEGORIES = [
-  "secret",
-  "file_content",
-  "url_secret",
-  "credit_card",
-  "ssn",
-  "iban",
-] as const;

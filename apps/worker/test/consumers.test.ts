@@ -33,8 +33,7 @@ describe("worker consumers", () => {
       ]),
     ) as unknown as JobRunner;
     const { boss, handlers, schedules } = fakeBoss();
-    const beforeJob = vi.fn(async () => {});
-    await registerConsumers(boss, runner, { concurrency: 2, logger: silentLogger, beforeJob });
+    await registerConsumers(boss, runner, { concurrency: 2, logger: silentLogger });
 
     expect([...handlers.keys()].sort()).toEqual(Object.values(JOB_NAMES).sort());
     expect(schedules).toEqual(SCHEDULES.map((s) => ({ name: s.name, cron: s.cron })));
@@ -44,7 +43,6 @@ describe("worker consumers", () => {
     await handlers.get("trace.process")!([{ id: "1", data: { uploadId: "up_x" }, retryCount: 0 }]);
     await handlers.get("trace.process")!([{ id: "1", data: { uploadId: "up_x" }, retryCount: 2 }]);
     expect(calls.map((c) => c.finalAttempt)).toEqual([false, true]);
-    expect(beforeJob).toHaveBeenCalledWith("trace.process");
   });
 
   it("rethrows handler errors so pg-boss retries", async () => {

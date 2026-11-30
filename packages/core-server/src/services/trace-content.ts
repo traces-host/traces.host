@@ -1,9 +1,7 @@
 /** Pure helpers that turn a canonical trace into database columns. */
 import type { Message, RedactionSummary, Subagent, Trace } from "@traces-host/format";
 import type { CostEstimateResult } from "@traces-host/pricing";
-import type { RedactionReport } from "@traces-host/redact";
 import type { RiskFlagValue } from "../db/schema.js";
-import { HIGH_SEVERITY_CATEGORIES } from "../limits.js";
 
 function walk(messages: Message[], subagents: Subagent[], fn: (m: Message) => void): void {
   for (const m of messages) fn(m);
@@ -90,54 +88,11 @@ export function extractTraceColumns(
   };
 }
 
-/** Combines the client's redaction summary with the server pass report. */
-export function mergeRedaction(
-  client: RedactionSummary | null,
-  report: RedactionReport,
-): RedactionSummary {
-  const counts: Record<string, number> = { ...(client?.counts ?? {}) };
-  for (const [k, v] of Object.entries(report.counts)) counts[k] = (counts[k] ?? 0) + (v ?? 0);
-  const serverPass = `${report.redactorVersion} (server)`;
-  const passes = [...(client?.passes ?? []).filter((p) => p !== serverPass), serverPass];
-  return { redactor_version: report.redactorVersion, counts, passes };
-}
-
-/** True when the server pass found something the client missed that is serious enough to hold publication. */
-export function hasHighSeverityFindings(report: RedactionReport): boolean {
-  if (report.riskFlags.some((f) => f.severity === "high")) return true;
-  return HIGH_SEVERITY_CATEGORIES.some((c) => (report.counts[c] ?? 0) > 0);
-}
-
-export function riskFlagsFor(
-  report: RedactionReport,
-  extra: { blocked: boolean; clientRedacted: boolean },
-): RiskFlagValue[] {
-  const flags: RiskFlagValue[] = report.riskFlags.map((f) => ({
+/** Risk flags as stored on the trace row: exactly what the client redactor reported. */
+export function clientRiskFlags(summary: RedactionSummary | null): RiskFlagValue[] {
+  return (summary?.risk_flags ?? []).map((f) => ({
     code: f.code,
     severity: f.severity,
     message: f.message,
   }));
-  const serverFound = Object.values(report.counts).reduce<number>((n, v) => n + (v ?? 0), 0);
-  if (serverFound > 0) {
-    flags.push({
-      code: "server_redactions",
-      severity: hasHighSeverityFindings(report) ? "high" : "warn",
-      message: `The server redaction pass found ${serverFound} item(s) the CLI missed`,
-    });
-  }
-  if (extra.blocked) {
-    flags.push({
-      code: "verification_failed",
-      severity: "high",
-      message: `Server verification found ${report.verification.findings.length} unredacted item(s); the trace is quarantined`,
-    });
-  }
-  if (!extra.clientRedacted) {
-    flags.push({
-      code: "no_client_redaction",
-      severity: "warn",
-      message: "The upload carried no client redaction summary",
-    });
-  }
-  return flags;
 }

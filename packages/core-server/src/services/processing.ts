@@ -1,27 +1,14 @@
 import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates } from "@traces-host/pricing";
-import { emptyHints, type RedactResult } from "@traces-host/redact";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
-import {
-  type QuarantineSource,
-  type TraceStatusValue,
-  traceRevisions,
-  traces,
-  uploads,
-} from "../db/schema.js";
+import { type TraceStatusValue, traceRevisions, traces, uploads } from "../db/schema.js";
 import type { RankingService } from "../ranking/service.js";
 import { firstPrompt, reindexTrace } from "../search/indexing.js";
 import { BlobNotFoundError, blobKeys } from "../storage/blob-store.js";
 import { DecompressedTooLargeError, gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
 import { deleteBlobsQuietly, invalidateExportsForTraces } from "./shared.js";
-import {
-  extractTraceColumns,
-  hasHighSeverityFindings,
-  hasMinimumContent,
-  mergeRedaction,
-  riskFlagsFor,
-} from "./trace-content.js";
+import { clientRiskFlags, extractTraceColumns, hasMinimumContent } from "./trace-content.js";
 
 /** A failure that retrying cannot fix (bad input). */
 export class ProcessingError extends Error {
@@ -39,27 +26,22 @@ export type ProcessOutcome =
       traceId: string;
       status: TraceStatusValue;
       revision: number;
-      blocked: boolean;
     };
 
-/** Decides the trace status after a successful processing run. */
+/**
+ * Decides the trace status after a successful processing run. Redaction happens only on the
+ * client (the CLI blocks uploads that fail its verification), so the server never holds a
+ * trace back on content.
+ */
 export function decideStatus(input: {
   previousStatus: TraceStatusValue;
   hadRevision: boolean;
   publishRequested: boolean;
-  blocked: boolean;
-  highFindings: boolean;
-}): { status: TraceStatusValue; quarantineSource: QuarantineSource | null } {
-  if (input.blocked) return { status: "quarantined", quarantineSource: "verification" };
+}): TraceStatusValue {
   // Re-uploads never escape a moderation quarantine.
-  if (input.previousStatus === "quarantined")
-    return { status: "quarantined", quarantineSource: null };
-  if (input.hadRevision && input.previousStatus === "published") {
-    return { status: input.highFindings ? "draft" : "published", quarantineSource: null };
-  }
-  if (input.publishRequested && !input.highFindings)
-    return { status: "published", quarantineSource: null };
-  return { status: "draft", quarantineSource: null };
+  if (input.previousStatus === "quarantined") return "quarantined";
+  if (input.hadRevision && input.previousStatus === "published") return "published";
+  return input.publishRequested ? "published" : "draft";
 }
 
 function isPermanent(err: unknown): boolean {
@@ -105,6 +87,12 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     if (!hasMinimumContent(parsed.trace)) {
       throw new ProcessingError(
         "A trace needs at least one user message and one assistant message",
+      );
+    }
+    // The server does not redact: only traces redacted on the client are accepted.
+    if (!parsed.trace.redaction) {
+      throw new ProcessingError(
+        "Trace has no redaction summary; upload it with the traces CLI, which redacts it on your machine",
       );
     }
     return parsed.trace;
@@ -157,14 +145,6 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     let writtenKey: string | null = null;
     try {
       const input = await loadAndValidate(up.blobKey, up);
-      const result: RedactResult = await ctx.redact.redactTrace(input, {
-        mode: "server",
-        hints: emptyHints(),
-        ner: ctx.redact.ner,
-      });
-      const report = result.report;
-      const blocked = result.blocked || !report.verification.passed;
-      const highFindings = hasHighSeverityFindings(report);
 
       const [current] = await db.select().from(traces).where(eq(traces.id, up.traceId));
       if (!current) return { result: "skipped", reason: "trace deleted" };
@@ -172,15 +152,8 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       const revision = current.revision + 1;
 
       // On updates the owner may have edited the title on the web; the stored blob must agree with it.
-      const title = hadRevision && current.title ? current.title : result.trace.title;
-      const priced = applyCostEstimates(
-        refreshDerived({
-          ...result.trace,
-          id: up.traceId,
-          title,
-          redaction: mergeRedaction(input.redaction, report),
-        }),
-      );
+      const title = hadRevision && current.title ? current.title : input.title;
+      const priced = applyCostEstimates(refreshDerived({ ...input, id: up.traceId, title }));
       const canonical: Trace = priced.trace;
       const columns = extractTraceColumns(canonical, priced);
       const { gz, json, jsonBytes } = gzipJson(canonical);
@@ -188,15 +161,13 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });
       writtenKey = blobKey;
 
-      const decision = decideStatus({
+      const status = decideStatus({
         previousStatus: current.status,
         hadRevision,
         publishRequested: up.publish,
-        blocked,
-        highFindings,
       });
       const now = clock.now();
-      const flags = riskFlagsFor(report, { blocked, clientRedacted: input.redaction !== null });
+      const flags = clientRiskFlags(canonical.redaction);
 
       const outcome = await db.transaction(async (tx) => {
         const [locked] = await tx
@@ -210,12 +181,11 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
           .where(and(eq(uploads.id, uploadId), eq(uploads.status, "processing")));
         if (!locked || !stillProcessing || locked.revision !== current.revision) return null;
 
-        const quarantining = decision.status === "quarantined" && locked.status !== "quarantined";
         await tx
           .update(traces)
           .set({
             ...columns,
-            status: decision.status,
+            status,
             revision,
             title,
             blobKey,
@@ -223,24 +193,17 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
             sizeBytes: jsonBytes,
             compressedBytes: gz.length,
             redactorVersionClient: input.redaction?.redactor_version ?? up.redactorVersionClient,
-            redactorVersionServer: report.redactorVersion,
+            redactorVersionServer: null,
             redactorPasses: canonical.redaction?.passes ?? [],
             redactionCounts: (canonical.redaction?.counts ?? {}) as Record<string, number>,
             riskFlags: flags,
-            blocked,
+            // Set only by the retired server verification pass; a new revision replaces that content.
+            blocked: false,
             headerPrompt: firstPrompt(canonical).slice(0, config.limits.headerPromptChars),
             lastError: null,
             processedAt: now,
             updatedAt: now,
-            ...(decision.status === "published" && !locked.publishedAt ? { publishedAt: now } : {}),
-            ...(quarantining
-              ? {
-                  quarantineSource: decision.quarantineSource,
-                  quarantineReason: "Server redaction verification failed",
-                  statusBeforeQuarantine: hadRevision ? locked.status : "draft",
-                  quarantinedAt: now,
-                }
-              : {}),
+            ...(status === "published" && !locked.publishedAt ? { publishedAt: now } : {}),
           })
           .where(eq(traces.id, up.traceId));
         await tx
@@ -277,17 +240,8 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       writtenKey = null;
       await deleteBlobsQuietly(ctx, [up.blobKey, ...outcome.invalidated]);
       await purgeSupersededBlobs(up.traceId);
-      log?.info(
-        { traceId: up.traceId, revision, status: decision.status, blocked },
-        "trace processed",
-      );
-      return {
-        result: "processed",
-        status: decision.status,
-        traceId: up.traceId,
-        revision,
-        blocked,
-      };
+      log?.info({ traceId: up.traceId, revision, status }, "trace processed");
+      return { result: "processed", status, traceId: up.traceId, revision };
     } catch (err) {
       if (writtenKey) await deleteBlobsQuietly(ctx, [writtenKey]);
       const permanent = isPermanent(err);

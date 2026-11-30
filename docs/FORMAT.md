@@ -95,7 +95,10 @@ Every trace on traces.host is stored and downloaded in one canonical JSON format
   "redaction": {
     "redactor_version": "redact@1.0.0",
     "counts": { "secret": 2, "path": 31, "email": 1, "person": 1 },
-    "passes": ["redact@1.0.0 (cli)", "redact@1.0.0+server"]
+    "passes": ["redact@1.0.0 (client)"],
+    "risk_flags": [
+      { "code": "ner_persons", "severity": "warn", "message": "NER found 1 person name" }
+    ]
   },
   "license": "CC0-1.0"
 }
@@ -198,7 +201,8 @@ A `tool` message answers the `tool_call` part with the same id (`tool_call_id`).
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `redactor_version` | Version of the redactor that produced the uploaded trace.                                                                                                                                                                                                                                         |
 | `counts`           | Number of replacements per category: `secret`, `file_content`, `email`, `phone`, `ip`, `mac`, `credit_card`, `ssn`, `iban`, `geo`, `address`, `person`, `org`, `location`, `path`, `username`, `hostname`, `git_remote`, `git_sha`, `url_secret`, `identity`, `custom`, `high_entropy`, `manual`. |
-| `passes`           | Every redaction pass applied, e.g. the CLI pass and the server pass.                                                                                                                                                                                                                              |
+| `passes`           | Every redaction pass applied, e.g. the CLI pass and `manual` (redactions made on the review page).                                                                                                                                                                                                                              |
+| `risk_flags`       | Optional. Notes from the CLI redactor about what deserves a closer look: `code`, `severity` (`info`, `warn`, `high`) and `message`. Older CLIs omit it.
 
 Redacted values are replaced inline by typed placeholders matching `\[REDACTED_[A-Z0-9_]+(?:: [^\]\n]{1,80})?\]`, for example `[REDACTED_EMAIL_1]`, `[REDACTED_SECRET_AWS_ACCESS_KEY_1]`, `[REDACTED_PERSON_2]` or `[REDACTED_FILE_CONTENT: .env]`. The same original value always gets the same placeholder within one trace, so conversations stay coherent. Original values are never stored. See [Redaction](REDACTION.md).
 

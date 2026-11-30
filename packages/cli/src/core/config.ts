@@ -4,23 +4,30 @@ import { readTextFile, writeFileAtomic } from "../util/fs.js";
 
 const Term = z.string().trim().min(1, "empty entries are not allowed").max(200);
 
+/** Local NER model sizes: small = bert-base-NER, large = openai/privacy-filter. */
+export const NER_MODEL_CHOICES = ["small", "large"] as const;
+export const NerModelChoice = z.enum(NER_MODEL_CHOICES);
+export type NerModelChoice = z.infer<typeof NerModelChoice>;
+
 export const RedactConfigSchema = z
   .object({
     deny: z.array(Term).max(1000).default([]),
     allow: z.array(Term).max(1000).default([]),
     ner: z.boolean().default(true),
+    ner_model: NerModelChoice.default("small"),
     keep_project_name: z.boolean().default(false),
   })
   .strict();
 
 export type RedactConfig = z.infer<typeof RedactConfigSchema>;
-export const CONFIG_KEYS = ["deny", "allow", "ner", "keep_project_name"] as const;
+export const CONFIG_KEYS = ["deny", "allow", "ner", "ner_model", "keep_project_name"] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
 export const DEFAULT_CONFIG: RedactConfig = {
   deny: [],
   allow: [],
   ner: true,
+  ner_model: "small",
   keep_project_name: false,
 };
 
@@ -31,7 +38,10 @@ export class ConfigError extends Error {
 const HEADER = `# traces redaction settings (https://traces.host/docs/redaction)
 # deny: extra terms always redacted (company, client and project names, internal domains)
 # allow: terms never redacted (e.g. your public open-source project name)
-# ner: run the local named-entity model (person/org/location names)
+# ner: run a local named-entity model (redaction happens only on this machine)
+# ner_model: "small" (bert-base-NER, ~110 MB: person/org/location names) or
+#            "large" (openai/privacy-filter, ~950 MB, ~4 GB RAM: names, emails, phones,
+#            addresses, account numbers, private URLs, dates, secrets)
 # keep_project_name: keep the project folder name instead of /workspace/project
 `;
 
@@ -98,7 +108,13 @@ export function setConfigValue(cfg: RedactConfig, key: string, values: string[])
     throw new ConfigError(`unknown key "${key}" (expected one of: ${CONFIG_KEYS.join(", ")})`);
   const next: RedactConfig = { ...cfg, deny: [...cfg.deny], allow: [...cfg.allow] };
   if (key === "deny" || key === "allow") next[key] = parseList(values);
-  else {
+  else if (key === "ner_model") {
+    const v = values.length === 1 ? values[0]!.trim().toLowerCase() : "";
+    const r = NerModelChoice.safeParse(v);
+    if (!r.success)
+      throw new ConfigError(`ner_model must be one of: ${NER_MODEL_CHOICES.join(", ")}`);
+    next.ner_model = r.data;
+  } else {
     if (values.length !== 1) throw new ConfigError(`${key} takes exactly one value (true/false)`);
     next[key] = parseBool(key, values[0]!);
   }

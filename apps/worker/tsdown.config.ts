@@ -16,6 +16,6 @@ export default defineConfig({
   dts: false,
   deps: {
     alwaysBundle: [/^@traces-host\//],
-    neverBundle: ["onnxruntime-node", "pg-boss", "@huggingface/tokenizers", "pino"],
+    neverBundle: ["pg-boss", "pino"],
   },
 });

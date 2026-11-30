@@ -471,6 +471,15 @@ export function verifyTrace(
   return verify(trace, new Redactor({ ...opts, mode: "server" }));
 }
 
+/**
+ * Risk flag as stored in the trace. Error details (`ner_failed`) can contain local paths,
+ * so only the fixed part of that message leaves the machine.
+ */
+function uploadableFlag(f: RiskFlag): RiskFlag {
+  const message = f.code === "ner_failed" ? "NER failed and was skipped" : f.message;
+  return { code: f.code, severity: f.severity, message };
+}
+
 export async function redactTrace(input: Trace, opts: RedactOptions): Promise<RedactResult> {
   const maxBytes = opts.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
   const truncatedTrace = truncateToolResults(input, maxBytes);
@@ -531,6 +540,8 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       redactor_version: REDACTOR_VERSION,
       counts: mergeCounts(prior?.counts, r.counts),
       passes: [...(prior?.passes ?? []), `${REDACTOR_VERSION} (${opts.mode})`],
+      // Uploaded with the trace: the server shows these on the draft page as-is.
+      risk_flags: flags.map(uploadableFlag),
     },
   };
   return { trace, report, blocked: verification.length > 0 };

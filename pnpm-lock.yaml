@@ -99,9 +99,6 @@ importers:
 
   apps/worker:
     dependencies:
-      '@huggingface/tokenizers':
-        specifier: 0.2.0
-        version: 0.2.0
       '@traces-host/core-server':
         specifier: workspace:*
         version: link:../../packages/core-server
@@ -111,12 +108,6 @@ importers:
       '@traces-host/redact':
         specifier: workspace:*
         version: link:../../packages/redact
-      '@traces-host/redact-ner':
-        specifier: workspace:*
-        version: link:../../packages/redact-ner
-      onnxruntime-node:
-        specifier: 1.31.1
-        version: 1.31.1
       pg-boss:
         specifier: 12.40.0
         version: 12.40.0(@opentelemetry/api@1.10.0)

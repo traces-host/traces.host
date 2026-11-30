@@ -203,11 +203,21 @@ export const REDACTION_CATEGORIES = [
 export const RedactionCategory = z.enum(REDACTION_CATEGORIES);
 export type RedactionCategory = z.infer<typeof RedactionCategory>;
 
+/** A note from the redactor about what deserves a closer look (e.g. "read .env"). */
+export const RedactionRiskFlag = z.object({
+  code: z.string().min(1).max(64),
+  severity: z.enum(["info", "warn", "high"]),
+  message: z.string().max(500),
+});
+export type RedactionRiskFlag = z.infer<typeof RedactionRiskFlag>;
+
 export const RedactionSummary = z.object({
   redactor_version: z.string(),
   counts: z.partialRecord(RedactionCategory, z.number().int().nonnegative()),
-  /** Versions of every redaction pass applied, e.g. ["redact@1.0.0 (cli)", "redact@1.0.0+server"]. */
+  /** Versions of every redaction pass applied, e.g. ["redact@1.0.0 (client)", "manual"]. */
   passes: z.array(z.string()),
+  /** Risk flags from the client redaction pass (absent on traces redacted by older CLIs). */
+  risk_flags: z.array(RedactionRiskFlag).max(100).optional(),
 });
 export type RedactionSummary = z.infer<typeof RedactionSummary>;
 

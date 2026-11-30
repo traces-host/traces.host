@@ -158,8 +158,8 @@ export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
     "",
     "## Disclaimer",
     "",
-    "Traces were redacted automatically on the author's machine and again on the server, then reviewed",
-    "by the author. Redaction is best-effort: if you find personal data or secrets, report the trace on",
+    "Traces were redacted automatically on the author's machine before upload, then reviewed by the",
+    "author. Redaction is best-effort: if you find personal data or secrets, report the trace on",
     `traces.host (${appUrl}). Traces removed after this export was downloaded cannot be recalled from copies.`,
     "",
   );

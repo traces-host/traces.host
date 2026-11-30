@@ -231,27 +231,20 @@ describe("misc", () => {
       previousStatus: "uploading" as const,
       hadRevision: false,
       publishRequested: false,
-      blocked: false,
-      highFindings: false,
     };
-    expect(decideStatus(base).status).toBe("draft");
-    expect(decideStatus({ ...base, publishRequested: true }).status).toBe("published");
-    expect(decideStatus({ ...base, publishRequested: true, highFindings: true }).status).toBe(
-      "draft",
-    );
-    expect(decideStatus({ ...base, blocked: true, publishRequested: true }).status).toBe(
-      "quarantined",
-    );
-    expect(decideStatus({ ...base, previousStatus: "published", hadRevision: true }).status).toBe(
+    expect(decideStatus(base)).toBe("draft");
+    expect(decideStatus({ ...base, publishRequested: true })).toBe("published");
+    expect(decideStatus({ ...base, previousStatus: "published", hadRevision: true })).toBe(
       "published",
     );
+    expect(decideStatus({ ...base, previousStatus: "draft", hadRevision: true })).toBe("draft");
     expect(
       decideStatus({
         ...base,
         previousStatus: "quarantined",
         hadRevision: true,
         publishRequested: true,
-      }).status,
+      }),
     ).toBe("quarantined");
   });
 

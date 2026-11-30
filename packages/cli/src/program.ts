@@ -15,6 +15,7 @@ import { runList } from "./commands/list.js";
 import { runPreview } from "./commands/preview.js";
 import { runPull } from "./commands/pull.js";
 import { runUpload } from "./commands/upload.js";
+import { NER_MODEL_CHOICES, type NerModelChoice } from "./core/config.js";
 import { type CliContext, createContext, DEFAULT_API_URL } from "./core/context.js";
 import { setDebug } from "./util/log.js";
 import { CLI_VERSION } from "./version.js";
@@ -32,6 +33,11 @@ function parseLimit(v: string): number {
 
 const agentOption = () =>
   new Option("--agent <agent>", "only sessions from this agent").choices(AGENT_IDS);
+const nerModelOption = () =>
+  new Option(
+    "--ner-model <model>",
+    "local NER model: small (names, ~110 MB) or large (names and other personal data, ~950 MB); default from redact.toml",
+  ).choices(NER_MODEL_CHOICES);
 
 /** Builds the commander program. `onExitCode` receives non-zero exit codes from actions. */
 export function buildProgram(
@@ -51,15 +57,18 @@ export function buildProgram(
     .option("--debug", "print debug information to stderr")
     .showHelpAfterError("(run `traces --help` for usage)")
     .addOption(agentOption().hideHelp())
-    .option("--no-ner", "skip local NER (names are still redacted by hints and the server)")
+    .option("--no-ner", "skip local NER (names are then redacted only by hints and your deny list)")
+    .addOption(nerModelOption())
     .allowExcessArguments(true)
-    .action(async (o: { agent?: AgentId; ner: boolean }, cmd: Command) => {
-      if (cmd.args.length > 0) {
-        throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
-      }
-      const { runTui } = await import("./tui/run.js");
-      await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner });
-    });
+    .action(
+      async (o: { agent?: AgentId; ner: boolean; nerModel?: NerModelChoice }, cmd: Command) => {
+        if (cmd.args.length > 0) {
+          throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
+        }
+        const { runTui } = await import("./tui/run.js");
+        await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner, nerModel: o.nerModel });
+      },
+    );
 
   program
     .command("upload")
@@ -70,6 +79,7 @@ export function buildProgram(
     .option("--title <title>", "title for the trace (single session only)")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
+    .addOption(nerModelOption())
     .option("--json", "print results as JSON")
     .option("--force", "upload even if the session hasn't changed since the last upload")
     .action(async (sessions: string[], o, cmd: Command) => {
@@ -80,7 +90,12 @@ export function buildProgram(
             "Pass at least one session to upload non-interactively (see `traces list`).",
           );
         const { runTui } = await import("./tui/run.js");
-        await runTui(ctx, { agent: o.agent ?? null, publish: o.publish, ner: o.ner });
+        await runTui(ctx, {
+          agent: o.agent ?? null,
+          publish: o.publish,
+          ner: o.ner,
+          nerModel: o.nerModel,
+        });
         return;
       }
       const code = await runUpload(ctx, sessions, o);
@@ -119,6 +134,7 @@ export function buildProgram(
     .option("-o, --out <file>", "write the JSON to a file instead of stdout")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
+    .addOption(nerModelOption())
     .action(async (session: string, o, cmd: Command) => {
       const code = await runPreview(ctxFor(cmd), session, o);
       if (code) setExit(code);
@@ -130,12 +146,14 @@ export function buildProgram(
     .action(async (_o, cmd: Command) => runConfigShow(ctxFor(cmd)));
   config
     .command("get")
-    .description("Print a setting (deny, allow, ner, keep_project_name) or all settings")
+    .description("Print a setting (deny, allow, ner, ner_model, keep_project_name) or all settings")
     .argument("[key]")
     .action(async (key: string | undefined, _o, cmd: Command) => runConfigGet(ctxFor(cmd), key));
   config
     .command("set")
-    .description('Set a value, e.g. `set ner false` or `set deny "Acme Corp" falcon`')
+    .description(
+      'Set a value, e.g. `set ner_model large`, `set ner false` or `set deny "Acme Corp" falcon`',
+    )
     .argument("<key>")
     .argument("[values...]")
     .action(async (key: string, values: string[], _o, cmd: Command) =>
