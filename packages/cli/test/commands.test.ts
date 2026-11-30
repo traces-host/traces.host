@@ -174,6 +174,7 @@ describe("traces preview", () => {
     expect(JSON.stringify(trace)).not.toContain(root);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(stderr).toContain("redacted:");
+    expect(stderr).toMatch(/quality estimate: \d+% \(\d+% confidence\)/);
     expect((await stat(out)).mode & 0o777).toBe(0o600);
   });
 

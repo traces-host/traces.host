@@ -9,7 +9,7 @@ import { discover, resolveSession } from "../core/sessions.js";
 import { formatBytes } from "../util/format.js";
 import { StatusLine } from "../util/prompt.js";
 import { err } from "../util/style.js";
-import { blockedLines, reportLines, setupRedaction } from "./common.js";
+import { blockedLines, qualityLines, reportLines, setupRedaction } from "./common.js";
 
 export interface PreviewOptions {
   out?: string;
@@ -52,6 +52,7 @@ export async function runPreview(
   const lines = [
     `${err.bold(`${ref.agent}:${ref.sessionId}`)} (${p.trace.stats.messages} messages)`,
     ...reportLines(p.report),
+    ...qualityLines(p.trace),
   ];
   for (const w of p.warnings.slice(0, 5)) lines.push(err.dim(`  parser: ${w}`));
   if (p.blocked) lines.push(...blockedLines(p));

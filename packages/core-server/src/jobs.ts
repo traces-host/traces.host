@@ -31,5 +31,15 @@ export function createJobRunner(s: Services): JobRunner {
         );
       return r;
     },
+    "quality.rescore": async (d) => {
+      const r = await s.contentScore.rescoreStale({ afterId: d.afterId ?? null });
+      if (r.nextCursor)
+        await s.ctx.queue.send(
+          JOB_NAMES.qualityRescore,
+          { afterId: r.nextCursor },
+          { singletonKey: `quality:${r.nextCursor}` },
+        );
+      return r;
+    },
   };
 }

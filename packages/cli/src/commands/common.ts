@@ -1,3 +1,5 @@
+import type { Trace } from "@traces-host/format";
+import { SIGNAL_LABELS, safeScoreTrace } from "@traces-host/quality";
 import type { RedactionReport } from "@traces-host/redact";
 import { fetchMe } from "../core/auth.js";
 import type { NerModelChoice } from "../core/config.js";
@@ -99,6 +101,23 @@ export function reportLines(report: RedactionReport): string[] {
     lines.push(`  ${sev} ${f.message}`);
   }
   if (report.ner.backend) lines.push(err.dim(`  NER: ${report.ner.backend}`));
+  return lines;
+}
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/**
+ * The content-based quality estimate the server will compute, with its strongest signals.
+ * Shown before upload so people can see what makes a trace useful (or not) to others.
+ */
+export function qualityLines(trace: Trace, maxSignals = 3): string[] {
+  const e = safeScoreTrace(trace);
+  if (!e) return [];
+  const lines = [`  quality estimate: ${pct(e.score)} (${pct(e.confidence)} confidence)`];
+  for (const s of e.signals.filter((x) => Math.abs(x.impact) >= 0.05).slice(0, maxSignals)) {
+    const mark = s.impact > 0 ? err.green("+") : err.red("-");
+    lines.push(`    ${mark} ${SIGNAL_LABELS[s.code]}${s.detail ? err.dim(`: ${s.detail}`) : ""}`);
+  }
   return lines;
 }
 

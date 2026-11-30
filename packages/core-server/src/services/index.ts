@@ -3,6 +3,7 @@ import { createRankingService } from "../ranking/service.js";
 import { createPostgresSearchService, type SearchService } from "../search/service.js";
 import { createCleanupService } from "./cleanup.js";
 import { createCollectionService } from "./collections.js";
+import { createContentScoreService } from "./content-score.js";
 import { createDeviceService, type MintApiKey } from "./device.js";
 import { createExportService } from "./exports.js";
 import { createModerationService } from "./moderation.js";
@@ -37,6 +38,7 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
   const device = createDeviceService(ctx, { mintApiKey: opts.mintApiKey });
   const stats = createStatsService(ctx);
   const pricing = createPricingService(ctx);
+  const contentScore = createContentScoreService(ctx, { ranking });
   return {
     ctx,
     rateLimit,
@@ -53,6 +55,7 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
     device,
     stats,
     pricing,
+    contentScore,
   };
 }
 

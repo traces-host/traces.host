@@ -7,6 +7,7 @@ export const JOB_NAMES = {
   cleanup: "cleanup",
   githubRefresh: "github.refresh",
   pricingRecompute: "pricing.recompute",
+  qualityRescore: "quality.rescore",
 } as const;
 
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
@@ -21,6 +22,8 @@ export interface JobPayloads {
   "github.refresh": { userId: string };
   /** Re-estimates traces priced with an older PRICING_VERSION; continues after `afterId`. */
   "pricing.recompute": { afterId?: string | null };
+  /** Re-scores content estimates made by an older QUALITY_SCORER_VERSION; continues after `afterId`. */
+  "quality.rescore": { afterId?: string | null };
 }
 
 export interface SendJobOptions {
@@ -43,6 +46,7 @@ export const JOB_POLICIES: Record<
   cleanup: { retryLimit: 1, retryDelay: 300, expireInSeconds: 30 * 60 },
   "github.refresh": { retryLimit: 3, retryDelay: 60, expireInSeconds: 60 },
   "pricing.recompute": { retryLimit: 2, retryDelay: 300, expireInSeconds: 30 * 60 },
+  "quality.rescore": { retryLimit: 2, retryDelay: 300, expireInSeconds: 30 * 60 },
 };
 
 export interface JobQueue {

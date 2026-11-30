@@ -12,6 +12,7 @@ schema `pgboss`) and calls services from `@traces-host/core-server`.
 | `cleanup`              | hourly                       | expired exports, orphaned `incoming/` uploads, superseded revision blobs (the Railway bucket has no lifecycle rules)                      |
 | `github.refresh`       | Clerk webhook                | fetches GitHub account creation date for vote eligibility                                                                                 |
 | `pricing.recompute`    | daily 04:00 UTC, `/admin`    | re-estimates traces priced with an older price list (new revision when the estimate changed); one batch per job, continues itself        |
+| `quality.rescore`      | daily 05:00 UTC, `/admin`    | recomputes content quality estimates made by an older scorer version (columns only, no new revision); one batch per job, continues itself |
 
 Retries follow `JOB_POLICIES` in core-server; on the last attempt, `trace.process`/`export.build`
 mark the trace/export as failed instead of throwing.

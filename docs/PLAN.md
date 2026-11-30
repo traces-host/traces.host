@@ -344,6 +344,7 @@ Default listings hide traces with `quality < 0.3` once they have at least 5 weig
   `p0 = 0.5 + 0.3·tanh(rep_author / 200)` (between 0.2 and 0.8), `k = 4`
   `quality = (U + k·p0) / (U + D + k)`, where U and D are the summed weights of up- and down-votes.
   New traces from high-reputation authors start higher, low-reputation authors start lower, and real votes quickly outweigh the prior. This is how reputation affects how high or low traces show up.
+- **Content estimate (`packages/quality`):** a deterministic scorer reads the trace (checks after the last edit, unresolved failures, loops, edit churn, user corrections, how the session ended, test tampering, prompt clarity, redaction density) and stores `content_score` / `content_confidence` / `content_signals`. It is blended into p0: `p0 = clamp((1 − β·conf)·p0_author + β·conf·content_score, 0.15, 0.85)`. It never feeds reputation and never hides a trace alone. β starts at 0 (shadow mode) until the estimate has been checked against vote outcomes. Details: [QUALITY.md](QUALITY.md).
 - **Author reputation:** `Σ over published traces of 10·sign(U−D)·log2(1+|U−D|)`. The log keeps one viral trace from dominating. A trace removed by a moderator as spam costs −50. **PII self-reports are never penalized**, because we want leaks reported.
 - `top_score = quality · log2(2 + U + D)`; `hot_score = top_score / (age_hours + 2)^0.8`
 - **Quality presets for search and export:** *All*, *No negatives* (quality ≥ 0.45, rep ≥ 0), *Trusted* (quality ≥ 0.6, rep ≥ 50), or custom min-rep / min-quality values.

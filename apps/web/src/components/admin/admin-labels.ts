@@ -61,6 +61,7 @@ const AUDIT_VERBS: Record<string, string> = {
   "user.unban": "unbanned",
   "votes.void": "voided votes on",
   "pricing.recompute": "queued a cost recompute",
+  "quality.rescore": "queued a quality re-score",
 };
 
 /** Past-tense verb for an audit action ("trace.remove" → "removed"), read before the target. */
@@ -87,6 +88,8 @@ export function auditFacts(action: string, details: Record<string, unknown>): st
     out.push(`${details.traces} ${details.traces === 1 ? "trace" : "traces"} re-scored`);
   const version = str("pricingVersion");
   if (version) out.push(version);
+  const scorer = str("scorerVersion");
+  if (scorer) out.push(`scorer v${scorer}`);
   const note = str("note");
   if (note) out.push(`“${note}”`);
   return out;

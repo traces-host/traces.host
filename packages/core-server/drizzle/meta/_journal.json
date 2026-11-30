@@ -36,6 +36,13 @@
       "when": 1796053961296,
       "tag": "0004_export_replacements",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796064171779,
+      "tag": "0005_content_score",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,8 @@
 /** Pure helpers that turn a canonical trace into database columns. */
 import type { Message, RedactionSummary, Subagent, Trace } from "@traces-host/format";
 import type { CostEstimateResult } from "@traces-host/pricing";
-import type { RiskFlagValue } from "../db/schema.js";
+import { QUALITY_SCORER_VERSION, safeScoreTrace } from "@traces-host/quality";
+import type { ContentSignalValue, RiskFlagValue } from "../db/schema.js";
 
 function walk(messages: Message[], subagents: Subagent[], fn: (m: Message) => void): void {
   for (const m of messages) fn(m);
@@ -43,12 +44,28 @@ function sumNullable(...vals: (number | null)[]): number | null {
 }
 
 /**
+ * Content-based quality estimate columns. Scoring never fails processing: on an error the
+ * columns are cleared (the quality prior then ignores them) and the version is still stamped,
+ * because scoring is deterministic and retrying the same content would fail the same way.
+ */
+export function contentEstimateColumns(trace: Trace, onError?: (err: unknown) => void) {
+  const e = safeScoreTrace(trace, onError);
+  return {
+    contentScore: e?.score ?? null,
+    contentConfidence: e?.confidence ?? null,
+    contentSignals: (e?.signals ?? []) as ContentSignalValue[],
+    contentScorerVersion: e?.version ?? QUALITY_SCORER_VERSION,
+  };
+}
+
+/**
  * Column values extracted from a canonical trace (everything except ids/status/ranking).
  * `pricing` is the result of applyCostEstimates() on this trace.
  */
 export function extractTraceColumns(
   trace: Trace,
   pricing: Pick<CostEstimateResult, "unpricedModels" | "pricingVersion">,
+  opts: { onScoreError?: (err: unknown) => void } = {},
 ) {
   const u = trace.usage;
   const reasoning = reasoningPresence(trace);
@@ -85,6 +102,7 @@ export function extractTraceColumns(
     hasRawReasoning: reasoning.raw,
     hasSummaryReasoning: reasoning.summary,
     schemaVersion: trace.schema,
+    ...contentEstimateColumns(trace, opts.onScoreError),
   };
 }
 

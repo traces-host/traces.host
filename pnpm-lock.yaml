@@ -47,6 +47,9 @@ importers:
       '@traces-host/pricing':
         specifier: workspace:*
         version: link:../../packages/pricing
+      '@traces-host/quality':
+        specifier: workspace:*
+        version: link:../../packages/quality
       next:
         specifier: 16.4.6
         version: 16.4.6(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -158,6 +161,9 @@ importers:
       '@traces-host/parsers':
         specifier: workspace:*
         version: link:../parsers
+      '@traces-host/quality':
+        specifier: workspace:*
+        version: link:../quality
       '@traces-host/redact':
         specifier: workspace:*
         version: link:../redact
@@ -204,6 +210,9 @@ importers:
       '@traces-host/pricing':
         specifier: workspace:*
         version: link:../pricing
+      '@traces-host/quality':
+        specifier: workspace:*
+        version: link:../quality
       '@traces-host/redact':
         specifier: workspace:*
         version: link:../redact
@@ -275,6 +284,16 @@ importers:
       tsx:
         specifier: 4.23.15
         version: 4.23.15
+
+  packages/quality:
+    dependencies:
+      '@traces-host/format':
+        specifier: workspace:*
+        version: link:../format
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
 
   packages/redact:
     dependencies:

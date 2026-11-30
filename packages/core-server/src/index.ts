@@ -104,6 +104,7 @@ export {
   canViewCollection,
   type UpdateCollectionInput,
 } from "./services/collections.js";
+export type { ContentScoreService, RescoreResult } from "./services/content-score.js";
 export {
   DEVICE_FLOW,
   type DeviceRequestView,
@@ -145,7 +146,11 @@ export {
 export type { BucketSpec, ConsumeResult, RateLimitService } from "./services/rate-limit.js";
 export { isAdmin, requireAdmin, requireViewer, type Viewer } from "./services/shared.js";
 export type { SiteStats, StatsService } from "./services/stats.js";
-export { clientRiskFlags, extractTraceColumns } from "./services/trace-content.js";
+export {
+  clientRiskFlags,
+  contentEstimateColumns,
+  extractTraceColumns,
+} from "./services/trace-content.js";
 export {
   canViewTrace,
   type DownloadLink,

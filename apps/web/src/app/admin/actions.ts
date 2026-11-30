@@ -60,6 +60,7 @@ const AdminForm = z.discriminatedUnion("op", [
     note: z.string().max(500).optional(),
   }),
   z.object({ op: z.literal("recomputePricing") }),
+  z.object({ op: z.literal("rescoreQuality") }),
 ]);
 
 function formObject(form: FormData): Record<string, string> {
@@ -133,6 +134,11 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
       case "recomputePricing": {
         const r = await services.pricing.requestRecompute(viewer);
         message = r.jobId ? "Cost recompute queued." : "A cost recompute is already queued.";
+        break;
+      }
+      case "rescoreQuality": {
+        const r = await services.contentScore.requestRescore(viewer);
+        message = r.jobId ? "Quality re-score queued." : "A quality re-score is already queued.";
         break;
       }
     }

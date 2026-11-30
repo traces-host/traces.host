@@ -44,6 +44,7 @@
     "@traces-host/api-contract": "workspace:*",
     "@traces-host/format": "workspace:*",
     "@traces-host/parsers": "workspace:*",
+    "@traces-host/quality": "workspace:*",
     "@traces-host/redact": "workspace:*",
     "@traces-host/redact-ner": "workspace:*",
     "@types/react": "19.3.3",

@@ -93,6 +93,8 @@ export async function createTestContext(
     now?: string;
     /** Fake API-key minting for the device flow. */
     mintApiKey?: MintApiKey;
+    /** Weight of the content estimate in the quality prior (defaults to RANKING.content.beta). */
+    contentQualityBeta?: number;
   } = {},
 ): Promise<TestContext> {
   const pg = await createTestPglite();
@@ -106,7 +108,11 @@ export async function createTestContext(
     blobs,
     queue,
     clock,
-    config: serviceConfig({ appUrl: "https://traces.test", limits: opts.limits }),
+    config: serviceConfig({
+      appUrl: "https://traces.test",
+      limits: opts.limits,
+      contentQualityBeta: opts.contentQualityBeta,
+    }),
     redact,
     logger: silentLogger,
     fetch: opts.fetch,
@@ -130,6 +136,7 @@ export async function createTestContext(
         "ranking.hot-refresh": (d) => runner["ranking.hot-refresh"](d, { finalAttempt: true }),
         cleanup: (d) => runner.cleanup(d, { finalAttempt: true }),
         "pricing.recompute": (d) => runner["pricing.recompute"](d, { finalAttempt: true }),
+        "quality.rescore": (d) => runner["quality.rescore"](d, { finalAttempt: true }),
         // github.refresh needs network; tests call users.refreshGithubAge directly.
       }),
     close: () => pg.close(),

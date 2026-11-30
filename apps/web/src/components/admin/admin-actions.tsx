@@ -6,6 +6,7 @@ import {
   QuarantineTraceDialog,
   RecomputePricingDialog,
   RemoveTraceDialog,
+  RescoreQualityDialog,
   RestoreTraceDialog,
   VoidTraceVotesByIdDialog,
   VoidVotesDialog,
@@ -227,6 +228,18 @@ export function RecomputePricingButton() {
         Recompute stale estimates…
       </Button>
       <RecomputePricingDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
+export function RescoreQualityButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)} className="self-start">
+        Re-score stale estimates…
+      </Button>
+      <RescoreQualityDialog open={open} onOpenChange={setOpen} />
     </>
   );
 }

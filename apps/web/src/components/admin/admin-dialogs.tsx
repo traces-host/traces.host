@@ -226,6 +226,18 @@ export function VoidTraceVotesByIdDialog(c: Controlled) {
   );
 }
 
+export function RescoreQualityDialog(c: Controlled) {
+  return (
+    <AdminDialog
+      {...c}
+      op="rescoreQuality"
+      title="Re-score content quality"
+      description="Queues a job that recomputes the content quality estimate of every trace scored by an older scorer version, then refreshes their ranking. It runs in the background and is safe to repeat."
+      submitLabel="Queue re-score"
+    />
+  );
+}
+
 export function RecomputePricingDialog(c: Controlled) {
   return (
     <AdminDialog

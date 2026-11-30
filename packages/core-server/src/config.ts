@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
+import { RANKING } from "./ranking/constants.js";
 
 /** Settings services need at runtime (subset of AppConfig, easy to build in tests). */
 export interface ServiceConfig {
@@ -8,6 +9,11 @@ export interface ServiceConfig {
   limits: Limits;
   /** Optional token for api.github.com (raises the 60 req/h anonymous limit). */
   githubToken?: string | null;
+  /**
+   * Weight of the content-based estimate in the quality prior (RANKING.content.beta by default).
+   * Deliberately not read from the environment: web and worker must always agree on it.
+   */
+  contentQualityBeta?: number;
 }
 
 export function serviceConfig(
@@ -16,6 +22,7 @@ export function serviceConfig(
   return {
     appUrl: overrides.appUrl ?? "http://localhost:3000",
     githubToken: overrides.githubToken ?? null,
+    contentQualityBeta: overrides.contentQualityBeta ?? RANKING.content.beta,
     limits: { ...DEFAULT_LIMITS, ...overrides.limits },
   };
 }

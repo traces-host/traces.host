@@ -152,6 +152,30 @@ export const TraceCard = z.object({
 });
 export type TraceCard = z.infer<typeof TraceCard>;
 
+/** One measured signal behind a content-based quality estimate. */
+export const ContentSignal = z.object({
+  /** Signal code from @traces-host/quality (e.g. "verified", "loops"). */
+  code: z.string(),
+  /** Contribution to the estimate's logit (positive raises the estimate). */
+  impact: z.number(),
+  detail: z.string().nullable(),
+});
+export type ContentSignal = z.infer<typeof ContentSignal>;
+
+/**
+ * Quality estimated from the trace content (tests run after edits, loops, user corrections, …).
+ * It is a prior for `quality` that votes override; see docs/QUALITY.md.
+ */
+export const ContentEstimate = z.object({
+  /** In [0.05, 0.95]; 0.5 means no evidence either way. */
+  score: z.number(),
+  /** Share of applicable signals that could be measured, in [0, 1]. */
+  confidence: z.number(),
+  version: z.string(),
+  signals: z.array(ContentSignal),
+});
+export type ContentEstimate = z.infer<typeof ContentEstimate>;
+
 export const TraceDetail = TraceCard.extend({
   description: z.string().nullable(),
   agentVersion: z.string().nullable(),
@@ -177,6 +201,11 @@ export const TraceDetail = TraceCard.extend({
   downloadCount: z.number().int(),
   revision: z.number().int(),
   isOwner: z.boolean(),
+  /**
+   * Null until the trace has been scored (or when scoring failed). Defaults to null so clients
+   * also accept responses from servers that predate the field.
+   */
+  contentEstimate: ContentEstimate.nullable().default(null),
 });
 export type TraceDetail = z.infer<typeof TraceDetail>;
 

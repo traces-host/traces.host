@@ -5,6 +5,7 @@
 import type {
   CollectionDetail,
   CollectionSummary,
+  ContentEstimate,
   ExportJob,
   Me,
   PublicUser,
@@ -107,6 +108,27 @@ export interface TraceView {
   isOwner: boolean;
 }
 
+/** The stored content estimate, or null when the trace was never scored or scoring failed. */
+export function toContentEstimate(
+  t: Pick<
+    TraceRow,
+    "contentScore" | "contentConfidence" | "contentSignals" | "contentScorerVersion"
+  >,
+): ContentEstimate | null {
+  if (t.contentScore === null || t.contentConfidence === null || !t.contentScorerVersion)
+    return null;
+  return {
+    score: t.contentScore,
+    confidence: t.contentConfidence,
+    version: t.contentScorerVersion,
+    signals: (t.contentSignals ?? []).map((s) => ({
+      code: s.code,
+      impact: s.impact,
+      detail: s.detail ?? null,
+    })),
+  };
+}
+
 export function toTraceDetail(v: TraceView): TraceDetail {
   const t = v.trace;
   return {
@@ -130,6 +152,7 @@ export function toTraceDetail(v: TraceView): TraceDetail {
     downloadCount: t.downloadCount,
     revision: t.revision,
     isOwner: v.isOwner,
+    contentEstimate: toContentEstimate(t),
   };
 }
 

@@ -11,6 +11,7 @@ import {
   formatTokens,
 } from "@/lib/format";
 import { categoryTone } from "@/lib/placeholders";
+import { ContentSignalList, contentEstimateSummary } from "./content-estimate";
 import { TokenBreakdown } from "./token-breakdown";
 import { AgentBadge } from "./trace-card";
 
@@ -153,6 +154,16 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
           <p className="mt-2 text-xs text-fg-subtle">Passes: {trace.redactorVersions.join(", ")}</p>
         ) : null}
       </Section>
+
+      {trace.contentEstimate ? (
+        <Section title="Content signals" aside={contentEstimateSummary(trace.contentEstimate)}>
+          <ContentSignalList estimate={trace.contentEstimate} />
+          <p className="mt-2 text-xs text-fg-subtle">
+            Estimated automatically from the trace content. Votes decide the published quality
+            score.
+          </p>
+        </Section>
+      ) : null}
 
       {trace.riskFlags.length ? (
         <Section title="Risk flags" aside={trace.riskFlags.length}>

@@ -1,0 +1,86 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`agent fixtures > claude-code scores sensibly 1`] = `
+{
+  "confidence": 1,
+  "score": 0.3846,
+  "signals": {
+    "edit_thrash": 0,
+    "ending": 0.2,
+    "loops": 0,
+    "prompt_clarity": 0.5,
+    "recovered": 0,
+    "redaction": 0,
+    "substance": 0,
+    "test_tampering": 0,
+    "unresolved_failures": 0.1,
+    "user_feedback": -0.35,
+    "verified": -0.4,
+  },
+  "taskType": "change",
+  "unmeasured": [],
+}
+`;
+
+exports[`agent fixtures > codex scores sensibly 1`] = `
+{
+  "confidence": 1,
+  "score": 0.779,
+  "signals": {
+    "edit_thrash": 0,
+    "ending": 0.2,
+    "loops": 0,
+    "prompt_clarity": 0,
+    "recovered": 0.5,
+    "redaction": 0,
+    "substance": 0,
+    "test_tampering": 0,
+    "unresolved_failures": 0.1,
+    "user_feedback": -0.35,
+    "verified": 1,
+  },
+  "taskType": "change",
+  "unmeasured": [],
+}
+`;
+
+exports[`agent fixtures > gemini-cli scores sensibly 1`] = `
+{
+  "confidence": 1,
+  "score": 0.201,
+  "signals": {
+    "ending": -0.6,
+    "loops": 0,
+    "prompt_clarity": 0.5,
+    "recovered": 0,
+    "redaction": 0,
+    "substance": 0,
+    "unresolved_failures": -1,
+    "user_feedback": 0,
+  },
+  "taskType": "investigate",
+  "unmeasured": [],
+}
+`;
+
+exports[`agent fixtures > opencode scores sensibly 1`] = `
+{
+  "confidence": 1,
+  "score": 0.05,
+  "signals": {
+    "edit_thrash": 0,
+    "ending": -1,
+    "loops": 0,
+    "prompt_clarity": 0,
+    "recovered": 0,
+    "redaction": 0,
+    "substance": 0,
+    "test_tampering": 0,
+    "unresolved_failures": -1,
+    "user_feedback": 0,
+    "verified": -1,
+  },
+  "taskType": "change",
+  "unmeasured": [],
+}
+`;

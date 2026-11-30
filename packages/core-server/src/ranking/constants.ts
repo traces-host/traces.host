@@ -13,6 +13,14 @@ export const RANKING = {
    */
   quality: { priorCenter: 0.5, priorAmplitude: 0.3, priorRepScale: 200, k: 4 },
 
+  /**
+   * Content-based prior (packages/quality): with c = content score and conf = its confidence,
+   * β_eff = beta · conf and p0 = clamp((1 − β_eff)·authorPrior + β_eff·c, minPrior, maxPrior).
+   * beta = 0 is shadow mode: estimates are computed, stored and shown, but ranking is unchanged.
+   * Raise it once the estimate has been checked against vote outcomes (see docs/QUALITY.md).
+   */
+  content: { beta: 0, minPrior: 0.15, maxPrior: 0.85 },
+
   /** Author rep = Σ over published traces of perTrace · sign(U−D) · log2(1 + |U−D|), plus penalties. */
   authorRep: { perTrace: 10 },
 

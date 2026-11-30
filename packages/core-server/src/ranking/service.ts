@@ -71,6 +71,10 @@ export type RankingService = ReturnType<typeof createRankingService>;
 
 export function createRankingService(ctx: ServiceContext, deps: { rateLimit: RateLimitService }) {
   const { db, clock } = ctx;
+  /** Weight of the content estimate in the prior (0 = shadow mode). */
+  const beta = ctx.config.contentQualityBeta ?? RANKING.content.beta;
+  const scoresFor = (t: Parameters<typeof computeTraceScores>[0], authorRep: number, now: Date) =>
+    computeTraceScores(t, authorRep, now, beta);
 
   /** Recomputes U/D and raw counts from the (non-voided) votes table. */
   async function recountTrace(tx: Executor, traceId: string): Promise<void> {
@@ -100,12 +104,14 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
         upW: traces.upW,
         downW: traces.downW,
         publishedAt: traces.publishedAt,
+        contentScore: traces.contentScore,
+        contentConfidence: traces.contentConfidence,
       })
       .from(traces)
       .where(eq(traces.userId, authorId));
     await writeScores(
       tx,
-      rows.map((r) => ({ id: r.id, ...computeTraceScores(r, authorRep, now) })),
+      rows.map((r) => ({ id: r.id, ...scoresFor(r, authorRep, now) })),
     );
   }
 
@@ -159,6 +165,8 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
         upW: traces.upW,
         downW: traces.downW,
         publishedAt: traces.publishedAt,
+        contentScore: traces.contentScore,
+        contentConfidence: traces.contentConfidence,
         repContribution: traces.repContribution,
       })
       .from(traces)
@@ -181,7 +189,7 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
     if (rep.before !== rep.after) {
       await refreshAuthorScores(tx, t.userId, rep.after);
     } else {
-      await writeScores(tx, [{ id: t.id, ...computeTraceScores(t, rep.after, clock.now()) }]);
+      await writeScores(tx, [{ id: t.id, ...scoresFor(t, rep.after, clock.now()) }]);
     }
   }
 
@@ -345,6 +353,8 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
           upW: traces.upW,
           downW: traces.downW,
           publishedAt: traces.publishedAt,
+          contentScore: traces.contentScore,
+          contentConfidence: traces.contentConfidence,
         })
         .from(traces);
       const penalties = await tx
@@ -396,7 +406,7 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
         if (batch.length === 0) continue;
         const values = sql.join(
           batch.map((t) => {
-            const s = computeTraceScores(t, repByUser.get(t.userId) ?? 0, now);
+            const s = scoresFor(t, repByUser.get(t.userId) ?? 0, now);
             return sql`(${t.id}, ${s.quality}::float8, ${s.topScore}::float8, ${s.hotScore}::float8, ${contributions.get(t.id) ?? 0}::float8)`;
           }),
           sql`, `,
@@ -419,6 +429,8 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
         upW: traces.upW,
         downW: traces.downW,
         publishedAt: traces.publishedAt,
+        contentScore: traces.contentScore,
+        contentConfidence: traces.contentConfidence,
         authorRep: users.reputation,
       })
       .from(traces)
@@ -426,7 +438,7 @@ export function createRankingService(ctx: ServiceContext, deps: { rateLimit: Rat
       .where(and(eq(traces.status, "published"), gt(traces.publishedAt, since)));
     await writeScores(
       db,
-      rows.map((r) => ({ id: r.id, ...computeTraceScores(r, r.authorRep, now) })),
+      rows.map((r) => ({ id: r.id, ...scoresFor(r, r.authorRep, now) })),
     );
     return rows.length;
   }

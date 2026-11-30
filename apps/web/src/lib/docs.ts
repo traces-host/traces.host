@@ -19,6 +19,13 @@ export const DOCS = [
     summary: "What gets redacted, how, and the limitations.",
   },
   {
+    slug: "quality",
+    file: "QUALITY.md",
+    title: "Quality estimates",
+    summary:
+      "How traces.host estimates a trace's quality from its content, and how votes override it.",
+  },
+  {
     slug: "api",
     file: "API.md",
     title: "REST API",

@@ -155,7 +155,10 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       const title = hadRevision && current.title ? current.title : input.title;
       const priced = applyCostEstimates(refreshDerived({ ...input, id: up.traceId, title }));
       const canonical: Trace = priced.trace;
-      const columns = extractTraceColumns(canonical, priced);
+      const columns = extractTraceColumns(canonical, priced, {
+        onScoreError: (err) =>
+          log?.warn({ err, traceId: up.traceId }, "quality: content scoring failed"),
+      });
       const { gz, json, jsonBytes } = gzipJson(canonical);
       const blobKey = blobKeys.traceRevision(up.traceId, revision);
       await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });

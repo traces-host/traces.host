@@ -17,6 +17,7 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   user: "Users",
   votes: "Votes",
   pricing: "Pricing",
+  quality: "Quality",
 };
 
 type Props = {

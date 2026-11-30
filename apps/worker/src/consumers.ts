@@ -29,6 +29,8 @@ export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
   { name: JOB_NAMES.hotRefresh, cron: "*/15 * * * *", data: {} },
   // Re-estimates traces priced with an older price list (a no-op query when none are stale).
   { name: JOB_NAMES.pricingRecompute, cron: "0 4 * * *", data: {} },
+  // Backfills / refreshes content quality estimates made by an older scorer version.
+  { name: JOB_NAMES.qualityRescore, cron: "0 5 * * *", data: {} },
 ];
 
 /** Per-queue local concurrency: processing is CPU bound (gunzip, validation, indexing), exports are IO heavy. */

@@ -39,6 +39,7 @@ describe("worker consumers", () => {
     expect(schedules).toEqual(SCHEDULES.map((s) => ({ name: s.name, cron: s.cron })));
     expect(schedules.find((s) => s.name === "ranking.hot-refresh")?.cron).toBe("*/15 * * * *");
     expect(schedules.find((s) => s.name === "pricing.recompute")?.cron).toBe("0 4 * * *");
+    expect(schedules.find((s) => s.name === "quality.rescore")?.cron).toBe("0 5 * * *");
 
     await handlers.get("trace.process")!([{ id: "1", data: { uploadId: "up_x" }, retryCount: 0 }]);
     await handlers.get("trace.process")!([{ id: "1", data: { uploadId: "up_x" }, retryCount: 2 }]);

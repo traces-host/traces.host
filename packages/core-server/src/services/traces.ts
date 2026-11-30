@@ -260,7 +260,10 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
         await tx
           .update(traces)
           .set({
-            ...extractTraceColumns(canonical, priced),
+            ...extractTraceColumns(canonical, priced, {
+              onScoreError: (err) =>
+                ctx.logger?.warn({ err, traceId: id }, "quality: content scoring failed"),
+            }),
             title: canonical.title,
             description,
             tags,
@@ -294,6 +297,8 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
           config.limits,
         );
         invalidated = await invalidateExportsForTraces(tx, [id], now);
+        // New content means a new content estimate: refresh quality/top/hot with it.
+        await deps.ranking.syncTraceStanding(tx, id, "trace_status");
       });
     } catch (err) {
       await deleteBlobsQuietly(ctx, [blobKey]);

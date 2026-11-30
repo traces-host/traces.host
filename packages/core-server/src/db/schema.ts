@@ -44,6 +44,14 @@ export type TraceStatusValue =
   | "removed"
   | "failed";
 export type RiskFlagValue = { code: string; severity: "info" | "warn" | "high"; message: string };
+/** One measured signal of the content-based quality estimate (@traces-host/quality). */
+export type ContentSignalValue = {
+  code: string;
+  value: number;
+  weight: number;
+  impact: number;
+  detail: string | null;
+};
 export type QuarantineSource = "verification" | "report" | "self_report" | "admin";
 
 // ---------------------------------------------------------------- users
@@ -157,6 +165,16 @@ export const traces = pgTable(
     quality: doublePrecision("quality").notNull().default(0.5),
     topScore: doublePrecision("top_score").notNull().default(0),
     hotScore: doublePrecision("hot_score").notNull().default(0),
+    /**
+     * Content-based quality estimate from @traces-host/quality: a prior for `quality` that votes
+     * override. Null when never scored or when scoring failed (then the prior is unchanged).
+     */
+    contentScore: doublePrecision("content_score"),
+    /** Share of applicable signal weight that could be measured (scales the estimate's effect). */
+    contentConfidence: doublePrecision("content_confidence"),
+    contentSignals: jsonb("content_signals").$type<ContentSignalValue[]>().notNull().default([]),
+    /** QUALITY_SCORER_VERSION the estimate was computed with (null: never scored). */
+    contentScorerVersion: text("content_scorer_version"),
     /** This trace's current term in the author's reputation sum. */
     repContribution: doublePrecision("rep_contribution").notNull().default(0),
     downloadCount: integer("download_count").notNull().default(0),
