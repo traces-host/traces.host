@@ -28,6 +28,30 @@ Coding-agent sessions are full of things that must not be published: API keys, t
 
 Redacted values become typed placeholders such as `[REDACTED_EMAIL_1]`, `[REDACTED_SECRET_AWS_ACCESS_KEY_1]`, `[REDACTED_PERSON_2]`, `[REDACTED_HOST_1]` or `[REDACTED_MANUAL_1]`. The same value always gets the same placeholder within one trace (keyed by an HMAC with a per-trace random salt that is thrown away), so a conversation that mentions the same email ten times still reads coherently. Original values are never stored, logged or uploaded.
 
+Alongside each new placeholder the redactor records a **shape**: a description of the value's format only, never its content. For example `+d (ddd) ddd-dddd` with country code `1` for a phone number, `first.last` at a company domain for an email, or "prefix `ghp_`, 40 characters, base62" for a token. Shapes are stored in `redaction.shapes` (see [Format](FORMAT.md#redaction)). They are built only from fixed vocabularies, character counts, layout masks and a public list of provider prefixes, and the server rejects anything else.
+
+## Synthetic replacements
+
+Downloads and dataset exports are **training-ready by default**: every placeholder is replaced by a realistic synthetic value, so the text reads like a real session. The draft page, the trace viewer and the stored trace keep the placeholders, so you always review exactly what was redacted. To get the placeholders in a download or export, choose "placeholders" (`replacements=placeholders` in the API, `traces pull --replacements placeholders`). To see the synthetic form locally before uploading, run `traces preview <session> --surrogates`.
+
+Synthetic values are generated from the placeholder and its shape only. The generator never sees the original, so it cannot leak it. Wherever a reserved or fictional range exists, the values come from it, so they never belong to a real person or account:
+
+| Redacted value                      | Becomes                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email                               | Same local-part style at a reserved domain: `example.com`/`.org`/`.net`, `*.example.com` for company domains                                               |
+| Phone                               | Same layout. North America: `NXX-555-01xx`; UK: Ofcom drama numbers; Australia: `5550 xxxx`. Other countries: random digits in the same layout            |
+| IP address                          | Documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`                                                                   |
+| Card number, SSN, IBAN              | Public test card numbers of the same brand, SSNs that are never issued (`987-65-432x`, `666-…`), IBAN registry examples                                    |
+| Name, organization, place, username | Invented from word lists, with the same casing and word count. Your own name, email and username share **one** synthetic persona (`Priya Natarajan`, `priya.natarajan@…`, `pnatarajan`) |
+| Hostname, git owner/repo            | Invented names; internal suffixes such as `.internal` or `.corp` are kept                                                                                   |
+| Secret, token, private key, JWT     | Same provider prefix (`ghp_`, `sk-ant-api03-`, `AKIA`…), length and alphabet, random characters; PEM blocks keep their type and line count. They authenticate nothing |
+| Deny-list term or manual redaction  | An invented, pronounceable word with the same shape (or an email/URL/IP if the selection was one)                                                           |
+| Whole redacted file                 | `<contents of .env omitted>`                                                                                                                                |
+
+Within one trace, the same placeholder always becomes the same value. Each value is adapted to where it appears: hyphenated inside paths and identifiers, percent-encoded inside URLs, and on one line inside escaped strings. Values are deterministic per trace id, so an export built twice is identical, and two traces get different values. Each materialized trace lists its replacements (`redaction.surrogates.map` in canonical form, `surrogates.map` in OpenAI chat form), so you can locate, mask or revert them.
+
+Limitations: traces uploaded by an older CLI have no shapes, so their replacements use per-type defaults (still from the ranges above). A first name alone may share the placeholder of the full name and is then rendered as the full synthetic name. Synthetic secrets look like real ones to secret scanners.
+
 ## Risk flags
 
 Each trace carries risk flags that explain what deserves a closer look, for example "read .env", "names found by NER", "high entropy near 'token'", or "NER did not run". The CLI computes them and uploads them with the trace. High-severity flags are shown prominently on the draft page and in the CLI review screen.

@@ -9,6 +9,14 @@ export { type CollectHintsOptions, collectIdentityHints } from "./node/hints.js"
 /** Full pipeline: hints → sensitive files → secrets → entropy → PII → paths → NER → metadata → verification. */
 export { redactTrace, verifyTrace } from "./pipeline.js";
 export { type RuleStats, ruleStats } from "./rules/engine.js";
+/** Synthetic replacements for placeholders (training-ready output). Also at ./surrogates. */
+export {
+  applySurrogates,
+  type FileContentPolicy,
+  SURROGATE_VERSION,
+  type SurrogateOptions,
+  type SurrogateResult,
+} from "./surrogates/index.js";
 export * from "./types.js";
 export { REDACTOR_VERSION } from "./version.js";
 

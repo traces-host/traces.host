@@ -131,6 +131,134 @@ describe("reports & moderation", () => {
   });
 });
 
+describe("admin views", () => {
+  it("are admin-only", async () => {
+    const m = t.services.moderation;
+    for (const call of [
+      () => m.overview(as(jmarlow)),
+      () => m.listReportDetails(as(jmarlow)),
+      () => m.listQuarantinedDetails(as(jmarlow)),
+      () => m.listUsers(as(jmarlow)),
+      () => m.auditLogPage(as(jmarlow)),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ code: "forbidden" });
+    }
+  });
+
+  it("overview, report details and quarantine details join traces and users", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const reporter = await createUser(t, "reporter", { reputation: 20 });
+    const lowRep = await createUser(t, "lowrep");
+    await m.createReport(tr.traceId, as(lowRep), { reason: "spam", details: "ads" });
+    await m.createReport(tr.traceId, as(reporter), { reason: "secret_leak" });
+    const spammer = await createUser(t, "spammer");
+    await m.ban(spammer.id, as(admin), "spam");
+
+    expect(await m.overview(as(admin))).toEqual({
+      pendingReports: 2,
+      quarantinedTraces: 1,
+      bannedUsers: 1,
+    });
+
+    const details = await m.listReportDetails(as(admin));
+    expect(details.map((d) => [d.report.reason, d.reporter?.username]).sort()).toEqual([
+      ["secret_leak", "reporter"],
+      ["spam", "lowrep"],
+    ]);
+    expect(details.every((d) => d.trace?.id === tr.traceId)).toBe(true);
+    expect(details.every((d) => d.author?.username === "jmarlow")).toBe(true);
+    expect(details.every((d) => d.resolver === null)).toBe(true);
+
+    const quarantined = await m.listQuarantinedDetails(as(admin));
+    expect(quarantined).toHaveLength(1);
+    expect(quarantined[0]!.author?.username).toBe("jmarlow");
+    expect(quarantined[0]!.pendingReports).toBe(2);
+
+    const spamReport = details.find((d) => d.report.reason === "spam")!;
+    await m.resolveReport(spamReport.report.id, as(admin), "dismissed", "not spam");
+    const resolved = await m.listReportDetails(as(admin), { status: ["actioned", "dismissed"] });
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]!.resolver?.username).toBe("root");
+    expect(resolved[0]!.report.resolutionNote).toBe("not spam");
+    expect((await m.overview(as(admin))).pendingReports).toBe(1);
+  });
+
+  it("report details survive a deleted trace", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await m.createReport(tr.traceId, as(admin), { reason: "other" });
+    await t.db.delete(schema.traces).where(eq(schema.traces.id, tr.traceId));
+    const [d] = await m.listReportDetails(as(admin));
+    expect(d?.trace).toBeNull();
+    expect(d?.author).toBeNull();
+    expect(d?.reporter?.username).toBe("root");
+  });
+
+  it("listUsers searches, filters and pages", async () => {
+    const m = t.services.moderation;
+    await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await uploadTrace(t, jmarlow.id, makeTrace()); // draft: not counted
+    const others = [];
+    for (const n of ["alphaone", "alphatwo", "beta"]) others.push(await createUser(t, n));
+    await m.ban(others[2]!.id, as(admin), "spam");
+
+    const all = await m.listUsers(as(admin));
+    expect(all.items).toHaveLength(5);
+    expect(all.nextOffset).toBeNull();
+    expect(all.items.find((i) => i.user.id === jmarlow.id)?.publishedTraces).toBe(1);
+
+    const search = await m.listUsers(as(admin), { query: "@ALPHA" });
+    expect(search.items.map((i) => i.user.username).sort()).toEqual(["alphaone", "alphatwo"]);
+    // LIKE wildcards in the query are literal
+    expect((await m.listUsers(as(admin), { query: "alpha%one" })).items).toHaveLength(0);
+
+    const banned = await m.listUsers(as(admin), { filter: "banned" });
+    expect(banned.items.map((i) => i.user.username)).toEqual(["beta"]);
+    const admins = await m.listUsers(as(admin), { filter: "admins" });
+    expect(admins.items.map((i) => i.user.username)).toEqual(["root"]);
+
+    const p1 = await m.listUsers(as(admin), { limit: 2 });
+    expect(p1.items).toHaveLength(2);
+    expect(p1.nextOffset).toBe(2);
+    const p2 = await m.listUsers(as(admin), { limit: 2, offset: 2 });
+    const p3 = await m.listUsers(as(admin), { limit: 2, offset: 4 });
+    expect(p3.nextOffset).toBeNull();
+    const ids = [...p1.items, ...p2.items, ...p3.items].map((i) => i.user.id);
+    expect(new Set(ids).size).toBe(5);
+  });
+
+  it("auditLogPage pages newest-first, filters by category and names the actor", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await m.quarantine(tr.traceId, as(admin), "check");
+    await m.restore(tr.traceId, as(admin));
+    await m.ban(jmarlow.id, as(admin), "spam");
+    await m.unban(jmarlow.id, as(admin));
+
+    const first = await m.auditLogPage(as(admin), { limit: 3 });
+    expect(first.items.map((i) => i.entry.action)).toEqual([
+      "user.unban",
+      "user.ban",
+      "trace.restore",
+    ]);
+    expect(first.items.every((i) => i.actor?.username === "root")).toBe(true);
+    expect(first.items[0]!.targetUser?.username).toBe("jmarlow");
+    expect(first.items[2]!.targetTrace?.id).toBe(tr.traceId);
+    expect(first.items[2]!.targetUser).toBeNull();
+    expect(first.nextBefore).not.toBeNull();
+    const second = await m.auditLogPage(as(admin), { limit: 3, before: first.nextBefore! });
+    expect(second.items.map((i) => i.entry.action)).toEqual(["trace.quarantine"]);
+    expect(second.nextBefore).toBeNull();
+
+    const traceOnly = await m.auditLogPage(as(admin), { category: "trace" });
+    expect(traceOnly.items.map((i) => i.entry.action)).toEqual([
+      "trace.restore",
+      "trace.quarantine",
+    ]);
+  });
+});
+
 describe("users", () => {
   it("syncs Clerk users, handles renames, and refreshes GitHub age", async () => {
     const fetchMock = vi.fn(

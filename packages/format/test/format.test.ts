@@ -4,6 +4,7 @@ import {
   buildTrace,
   collectSearchText,
   emptyUsage,
+  MAX_SHAPES,
   type Message,
   mapTraceStrings,
   parseTrace,
@@ -212,5 +213,58 @@ describe("idempotence", () => {
   it("does not re-truncate an already truncated result", () => {
     const once = truncateToolResults(trace, 1024);
     expect(truncateToolResults(once, 1024)).toEqual(once);
+  });
+});
+
+describe("redaction shapes", () => {
+  const withRedaction = (redaction: unknown) =>
+    parseTrace({ ...JSON.parse(JSON.stringify(trace)), redaction });
+  const base = { redactor_version: "redact@0.2.0", counts: { email: 1 }, passes: [] };
+
+  it("keeps valid shapes and surrogate info through parsing", () => {
+    const shapes = {
+      "[REDACTED_EMAIL_1]": { kind: "email", local: "first.last", domain: "org", persona: 1 },
+      "[REDACTED_PHONE_1]": { kind: "phone", cc: "1", mask: "+d (ddd) ddd-dddd" },
+      "[REDACTED_SECRET_X_1]": { kind: "token", prefix: "ghp_", length: 40, charset: "b62" },
+      "[REDACTED_SECRET_PRIVATE_KEY_1]": {
+        kind: "pem",
+        type: "PRIVATE KEY",
+        lines: 4,
+        escaped: true,
+      },
+    };
+    const surrogates = {
+      version: "surrogates@1",
+      map: { "[REDACTED_EMAIL_1]": "a.b@example.com" },
+    };
+    const r = withRedaction({ ...base, shapes, surrogates });
+    expect(r.ok && r.trace.redaction).toEqual({ ...base, shapes, surrogates });
+  });
+
+  it.each([
+    ["unknown kind", { "[REDACTED_EMAIL_1]": { kind: "freeform", text: "jordan" } }],
+    [
+      "prefix outside the allowlist",
+      { "[REDACTED_SECRET_1]": { kind: "token", prefix: "jordan-", length: 20, charset: "b62" } },
+    ],
+    [
+      "mask carrying digits",
+      { "[REDACTED_PHONE_1]": { kind: "phone", cc: "1", mask: "(415) ddd-dddd" } },
+    ],
+    ["pattern carrying letters", { "[REDACTED_DATE_1]": { kind: "pattern", mask: "Jordan" } }],
+    ["key that is not a numbered placeholder", { "jordan@acme.io": { kind: "ip", version: 4 } }],
+    [
+      "oversized length",
+      { "[REDACTED_SECRET_1]": { kind: "token", length: 5000, charset: "hex" } },
+    ],
+  ])("rejects %s", (_name, shapes) => {
+    expect(withRedaction({ ...base, shapes }).ok).toBe(false);
+  });
+
+  it("caps the number of shapes", () => {
+    const shapes: Record<string, unknown> = {};
+    for (let i = 1; i <= MAX_SHAPES + 1; i++)
+      shapes[`[REDACTED_IP_${i}]`] = { kind: "ip", version: 4 };
+    expect(withRedaction({ ...base, shapes }).ok).toBe(false);
   });
 });

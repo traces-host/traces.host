@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { AgentId } from "@traces-host/format";
+import { applySurrogates } from "@traces-host/redact";
 import type { NerModelChoice } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { prepareTrace } from "../core/redaction.js";
@@ -15,9 +16,14 @@ export interface PreviewOptions {
   ner: boolean;
   nerModel?: NerModelChoice;
   agent?: AgentId;
+  /** Print the training-ready form (synthetic values) instead of the upload. */
+  surrogates?: boolean;
 }
 
-/** Prints the exact redacted JSON that would be uploaded. No network calls; works logged out. */
+/**
+ * Prints the exact redacted JSON that would be uploaded (or, with `surrogates`, how downloads
+ * and exports will read with synthetic values). No network calls; works logged out.
+ */
 export async function runPreview(
   ctx: CliContext,
   session: string,
@@ -34,7 +40,8 @@ export async function runPreview(
   const status = new StatusLine();
   status.start(`Redacting ${ref.agent}:${ref.sessionId}…`);
   const p = await prepareTrace(ref, rctx).finally(() => status.stop());
-  const json = `${JSON.stringify(p.trace, null, 2)}\n`;
+  const shown = opts.surrogates ? applySurrogates(p.trace, { seed: "preview" }).trace : p.trace;
+  const json = `${JSON.stringify(shown, null, 2)}\n`;
   if (opts.out) {
     const target = resolve(opts.out);
     await writeFile(target, json, { mode: 0o600 });

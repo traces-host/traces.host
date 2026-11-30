@@ -1,4 +1,4 @@
-import type { RedactionCategory, Trace } from "@traces-host/format";
+import type { RedactionCategory, ReplacementShape, Trace } from "@traces-host/format";
 
 /** Values identifying the uploader, collected locally and never uploaded. */
 export interface IdentityHints {
@@ -108,6 +108,11 @@ export interface RedactionReport {
   riskFlags: RiskFlag[];
   verification: { passed: boolean; findings: VerificationFinding[] };
   ner: { backend: string | null; bytesScanned: number; skippedBytes: number };
+  /**
+   * Format-only shapes of the redacted values (prior passes merged in, pruned to placeholders
+   * present in the output). Keyed by placeholder.
+   */
+  shapes?: Record<string, ReplacementShape>;
 }
 
 export interface RedactResult {

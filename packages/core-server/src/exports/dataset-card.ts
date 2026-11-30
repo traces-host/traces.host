@@ -13,6 +13,10 @@ export interface ExportManifest {
   schema: typeof SCHEMA_ID;
   format: "canonical" | "openai-chat";
   includeReasoning: boolean;
+  /** "surrogates": placeholders replaced by synthetic values; "placeholders": kept. */
+  replacements: "surrogates" | "placeholders";
+  /** Generator version when `replacements` is "surrogates" (e.g. "surrogates@1"). */
+  surrogateVersion?: string;
   exportId: string;
   createdAt: string;
   exportedAt: string;
@@ -88,6 +92,43 @@ function md(s: string): string {
   return s.replace(/[\\`*_{}[\]()#+!<>|]/g, (c) => `\\${c}`).replace(/\r?\n/g, " ");
 }
 
+function redactedValuesSection(m: ExportManifest): string[] {
+  if (m.replacements !== "surrogates") {
+    return [
+      "## Redacted values",
+      "",
+      "Redacted values appear as typed placeholders, for example `[REDACTED_EMAIL_1]`,",
+      "`[REDACTED_SECRET_AWS_ACCESS_KEY_1]` or `[REDACTED_FILE_CONTENT: .env]`. The same original value",
+      "always has the same placeholder within one trace. Format hints for generating your own",
+      "replacements are in each trace's `redaction.shapes` (canonical format).",
+      "",
+    ];
+  }
+  const where =
+    m.format === "canonical" ? "`redaction.surrogates.map`" : "the top-level `surrogates.map`";
+  return [
+    "## Redacted values",
+    "",
+    `Every redacted value was replaced by a **synthetic** value (\`${m.surrogateVersion ?? "surrogates"}\`), so the`,
+    "text reads naturally for training. None of these values belong to a real person or account:",
+    "",
+    "- emails use reserved domains (`example.com`, `example.org`, `example.net`, `*.example.com`);",
+    "- phone numbers use ranges reserved for fiction (NANP 555-01xx, Ofcom drama numbers, ACMA 5550 xxxx),",
+    "  other countries keep the original layout with random digits;",
+    "- IP addresses come from the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32);",
+    "- card numbers are public test numbers, SSNs are never-issued numbers, IBANs are registry examples;",
+    "- names, organizations, places, usernames and hosts are invented from word lists;",
+    "- secrets keep their provider prefix, length and alphabet but are random (they authenticate nothing);",
+    "- whole files that were withheld read `<contents of FILE omitted>`.",
+    "",
+    "Replacements are consistent within a trace (the same original value always becomes the same synthetic",
+    "value, and the uploader's own name, email and username form one coherent persona) and deterministic per",
+    `trace id. Each trace lists its replacements in ${where} (placeholder → synthetic value),`,
+    "so you can locate, mask or revert them.",
+    "",
+  ];
+}
+
 export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
   const title =
     m.source.type === "collection"
@@ -133,6 +174,7 @@ export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
     `- **Excluded:** ${m.counts.excluded} (unpublished, unavailable, or below the quality filters)`,
     `- **Format:** \`${m.format}\`${m.format === "canonical" ? ` (schema \`${SCHEMA_ID}\`, see \`schema.json\`)` : " (OpenAI chat-completions style messages with tool calls)"}`,
     `- **Reasoning included:** ${m.includeReasoning ? "yes" : "no"}`,
+    `- **Redacted values:** ${m.replacements === "surrogates" ? "synthetic replacements (see below)" : "typed placeholders such as `[REDACTED_EMAIL_1]`"}`,
     `- **Shards:** ${m.counts.shards} JSONL file(s) under \`data/\`, one trace per line`,
     `- **Exported:** ${m.exportedAt}`,
     "",
@@ -145,6 +187,7 @@ export function renderDatasetCard(m: ExportManifest, appUrl: string): string {
     'ds = load_dataset("json", data_files="data/train-*.jsonl", split="train")',
     "```",
     "",
+    ...redactedValuesSection(m),
     "## Filters",
     "",
     "```json",

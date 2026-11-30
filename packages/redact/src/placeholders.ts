@@ -1,4 +1,6 @@
+import type { ReplacementShape } from "@traces-host/format";
 import type { Detection } from "./detect/common.js";
+import { shapeFor } from "./shape.js";
 import { hmacSha256, randomBytes, toHex } from "./util/sha256.js";
 
 const EXISTING_RE = /\[REDACTED_([A-Z0-9_]+?)_(\d+)\]/g;
@@ -15,6 +17,8 @@ export class PlaceholderAllocator {
   private readonly fakeShas = new Map<string, string>();
   /** Full-length SHAs seen in the trace, so short SHAs map to prefixes of their fakes. */
   private readonly longShas: string[] = [];
+  /** Format-only shape of the value behind each newly allocated placeholder (first occurrence). */
+  readonly shapes = new Map<string, ReplacementShape>();
 
   constructor(salt: Uint8Array = randomBytes(32)) {
     this.salt = salt;
@@ -34,16 +38,27 @@ export class PlaceholderAllocator {
     this.longShas.push(sha.toLowerCase());
   }
 
-  placeholder(label: string, key: string): string {
+  /**
+   * @param shape computes the value's replacement shape; called only when a new placeholder is
+   *   allocated (the first occurrence defines the shape).
+   */
+  placeholder(label: string, key: string, shape?: () => ReplacementShape | null): string {
     const safe = label.replace(/[^A-Z0-9_]/g, "_") || "VALUE";
     const id = `${safe}\u0000${key}`;
     let n = this.ids.get(id);
+    let fresh = false;
     if (n === undefined) {
       n = (this.counters.get(safe) ?? 0) + 1;
       this.counters.set(safe, n);
       this.ids.set(id, n);
+      fresh = true;
     }
-    return `[REDACTED_${safe}_${n}]`;
+    const ph = `[REDACTED_${safe}_${n}]`;
+    if (fresh && shape) {
+      const s = shape();
+      if (s) this.shapes.set(ph, s);
+    }
+    return ph;
   }
 
   /** Deterministic (per trace) fake hex of the same length and case as `sha`. */
@@ -73,7 +88,7 @@ export class PlaceholderAllocator {
   replacementFor(d: Detection, original: string): string {
     if (d.rewrite !== undefined) return d.rewrite;
     if (d.fakeSha) return this.fakeSha(original);
-    return this.placeholder(d.label, d.key ?? original);
+    return this.placeholder(d.label, d.key ?? original, () => shapeFor(d, original));
   }
 }
 

@@ -11,6 +11,7 @@ import type { BlobStore } from "./storage/blob-store.js";
  * the CLI; the server applies the manual redactions an owner asks for on the review page.
  */
 export interface RedactDeps {
+  /** Also adds `count` to the returned trace's `redaction.counts.manual`. */
   applyManualRedactions(trace: Trace, strings: string[]): { trace: Trace; count: number };
 }
 

@@ -19,11 +19,19 @@ import {
 import { Checkbox, FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
+import { REPORT_REASON_LABELS } from "@/lib/report-reasons";
 
-const downloadHref = (id: string, format: string, includeReasoning = true) =>
-  `/api/v1/traces/${encodeURIComponent(id)}/download?format=${format}${includeReasoning ? "" : "&includeReasoning=false"}`;
+const downloadHref = (
+  id: string,
+  format: string,
+  opts: { includeReasoning?: boolean; placeholders?: boolean } = {},
+) =>
+  `/api/v1/traces/${encodeURIComponent(id)}/download?format=${format}${opts.includeReasoning === false ? "&includeReasoning=false" : ""}${opts.placeholders ? "&replacements=placeholders" : ""}`;
 
-/** Download menu: canonical traces.host/v1 or OpenAI chat format (302 → presigned URL). */
+/**
+ * Download menu: canonical traces.host/v1 or OpenAI chat format (302 → presigned URL). Redacted
+ * values become realistic synthetic values by default; one entry keeps the placeholders.
+ */
 export function DownloadMenu({ traceId }: { traceId: string }) {
   return (
     <DropdownMenu
@@ -37,7 +45,7 @@ export function DownloadMenu({ traceId }: { traceId: string }) {
         </>
       }
       items={[
-        { type: "label", label: "Download as" },
+        { type: "label", label: "Training-ready (synthetic values)" },
         {
           label: "Canonical (traces.host/v1)",
           description: "Gzipped JSON with everything",
@@ -51,7 +59,14 @@ export function DownloadMenu({ traceId }: { traceId: string }) {
         {
           label: "OpenAI chat, no reasoning",
           description: "Reasoning blocks dropped",
-          href: downloadHref(traceId, "openai-chat", false),
+          href: downloadHref(traceId, "openai-chat", { includeReasoning: false }),
+        },
+        { type: "separator" },
+        { type: "label", label: "As reviewed" },
+        {
+          label: "Canonical with placeholders",
+          description: "Redactions kept as [REDACTED_…] placeholders",
+          href: downloadHref(traceId, "canonical", { placeholders: true }),
         },
       ]}
     />
@@ -211,15 +226,6 @@ export function AddToCollection({
   );
 }
 
-const REASON_LABELS: Record<(typeof REPORT_REASONS)[number], string> = {
-  pii_leak: "Personal information leak",
-  secret_leak: "Secret / credential leak",
-  low_quality: "Low quality",
-  spam: "Spam",
-  malicious: "Malicious content",
-  other: "Other",
-};
-
 /** Report dialog (POST /api/v1/traces/:id/report). Leak reports may quarantine immediately. */
 function ReportDialog({
   traceId,
@@ -299,7 +305,7 @@ function ReportDialog({
                 onChange={() => setReason(r)}
                 className="accent-[var(--accent)]"
               />
-              {REASON_LABELS[r]}
+              {REPORT_REASON_LABELS[r]}
             </label>
           ))}
         </fieldset>

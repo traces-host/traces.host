@@ -22,10 +22,10 @@ Requires Node.js 22 or newer.
 | `traces logout`                                                                                          | Revoke and delete the stored login.                                                                                               |
 | `traces whoami`                                                                                          | Show the logged-in account.                                                                                                       |
 | `traces list [--agent <a>] [--json] [--limit <n>]`                                                       | List local sessions, newest first.                                                                                                |
-| `traces preview <session> [--out <file>] [--no-ner] [--ner-model small\|large]`                          | Print the exact redacted JSON that would be uploaded. No network, no login. Exit code 2 if the trace would be blocked.            |
+| `traces preview <session> [--out <file>] [--no-ner] [--ner-model small\|large] [--surrogates]`           | Print the exact redacted JSON that would be uploaded. No network, no login. Exit code 2 if the trace would be blocked. `--surrogates` shows the training-ready form (synthetic values instead of placeholders). |
 | `traces config [get\|set\|add\|remove\|edit\|path]`                                                      | Redaction settings in `~/.config/traces/redact.toml`.                                                                             |
 | `traces doctor`                                                                                          | Detected agents and session counts, paths, NER model status (both models), CLI/redactor versions vs. the server, Claude Code retention warning. |
-| `traces pull <collection-url-or-id> [--format canonical\|openai-chat] [--out <file>]`                    | Download a collection as a zip dataset.                                                                                           |
+| `traces pull <collection-url-or-id> [--format canonical\|openai-chat] [--replacements surrogates\|placeholders] [--out <file>]` | Download a collection as a zip dataset. Redacted values are realistic synthetic values unless `--replacements placeholders`. |
 
 A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
 to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default

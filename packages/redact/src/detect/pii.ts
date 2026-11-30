@@ -1,5 +1,7 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import { EXAMPLE_IBANS } from "../surrogates/data.js";
 import { type Detection, lineAt, PRIORITY } from "./common.js";
+import { IBAN_LENGTHS } from "./iban-lengths.js";
 
 /**
  * Structured PII detectors: emails, phone numbers, IP and MAC addresses, payment cards,
@@ -103,11 +105,24 @@ function phoneLooksLikeOther(candidate: string, text: string, start: number, end
   return false;
 }
 
+/**
+ * Numbers reserved for fiction/drama: NANP NXX-555-0100..0199, Ofcom 07700 900xxx and
+ * 020 7946 0xxx, ACMA (0x) 5550 xxxx. They reach nobody (and are what synthetic replacements use).
+ */
+export function isFictionalPhone(digits: string): boolean {
+  return (
+    /^1?[2-9]\d{2}55501\d{2}$/.test(digits) ||
+    /^(?:44|0)(?:7700900\d{3}|2079460\d{3})$/.test(digits) ||
+    /^(?:61|0)[2378]5550\d{4}$/.test(digits)
+  );
+}
+
 function validPhone(candidate: string): boolean {
   const c = candidate.trim();
   const digits = c.replace(/\D/g, "");
   if (digits.length < 7 || digits.length > 15) return false;
   if (/^(\d)\1+$/.test(digits)) return false;
+  if (isFictionalPhone(digits)) return false;
   try {
     const p = parsePhoneNumberFromString(c, "US");
     return !!p && p.isValid();
@@ -466,85 +481,6 @@ export function detectSsns(text: string, out: Detection[]): void {
 // IBAN
 // ---------------------------------------------------------------------------
 
-const IBAN_LENGTHS: Record<string, number> = {
-  AD: 24,
-  AE: 23,
-  AL: 28,
-  AT: 20,
-  AZ: 28,
-  BA: 20,
-  BE: 16,
-  BG: 22,
-  BH: 22,
-  BR: 29,
-  BY: 28,
-  CH: 21,
-  CR: 22,
-  CY: 28,
-  CZ: 24,
-  DE: 22,
-  DK: 18,
-  DO: 28,
-  EE: 20,
-  EG: 29,
-  ES: 24,
-  FI: 18,
-  FO: 18,
-  FR: 27,
-  GB: 22,
-  GE: 22,
-  GI: 23,
-  GL: 18,
-  GR: 27,
-  GT: 28,
-  HR: 21,
-  HU: 28,
-  IE: 22,
-  IL: 23,
-  IQ: 23,
-  IS: 26,
-  IT: 27,
-  JO: 30,
-  KW: 30,
-  KZ: 20,
-  LB: 28,
-  LC: 32,
-  LI: 21,
-  LT: 20,
-  LU: 20,
-  LV: 21,
-  MC: 27,
-  MD: 24,
-  ME: 22,
-  MK: 19,
-  MR: 27,
-  MT: 31,
-  MU: 30,
-  NL: 18,
-  NO: 15,
-  PK: 24,
-  PL: 28,
-  PS: 29,
-  PT: 25,
-  QA: 29,
-  RO: 24,
-  RS: 22,
-  SA: 24,
-  SC: 31,
-  SE: 24,
-  SI: 19,
-  SK: 24,
-  SM: 27,
-  ST: 25,
-  SV: 28,
-  TL: 23,
-  TN: 24,
-  TR: 26,
-  UA: 29,
-  VA: 22,
-  VG: 24,
-  XK: 20,
-};
 const IBAN_RE =
   /(?<![A-Za-z0-9])([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?)(?![A-Za-z0-9])/g;
 
@@ -562,6 +498,9 @@ export function ibanValid(iban: string): boolean {
   return rem === 1;
 }
 
+/** Example IBANs from the SWIFT registry (documentation values, also used as surrogates). */
+const EXAMPLE_IBAN_SET = new Set(Object.values(EXAMPLE_IBANS));
+
 export function detectIbans(text: string, out: Detection[]): void {
   if (!/[A-Z]{2}\d{2}/.test(text)) return;
   for (const m of text.matchAll(IBAN_RE)) {
@@ -577,6 +516,7 @@ export function detectIbans(text: string, out: Detection[]): void {
       value = value.slice(0, i);
     }
     if (!ibanValid(value)) continue;
+    if (EXAMPLE_IBAN_SET.has(value.replace(/\s/g, ""))) continue;
     out.push({
       category: "iban",
       rule: "iban",

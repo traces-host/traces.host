@@ -203,8 +203,12 @@ A `tool` message answers the `tool_call` part with the same id (`tool_call_id`).
 | `counts`           | Number of replacements per category: `secret`, `file_content`, `email`, `phone`, `ip`, `mac`, `credit_card`, `ssn`, `iban`, `geo`, `address`, `person`, `org`, `location`, `path`, `username`, `hostname`, `git_remote`, `git_sha`, `url_secret`, `identity`, `custom`, `high_entropy`, `manual`. |
 | `passes`           | Every redaction pass applied, e.g. the CLI pass and `manual` (redactions made on the review page).                                                                                                                                                                                                                              |
 | `risk_flags`       | Optional. Notes from the CLI redactor about what deserves a closer look: `code`, `severity` (`info`, `warn`, `high`) and `message`. Older CLIs omit it.
+| `shapes`           | Optional. Format-only description of each redacted value, keyed by placeholder, e.g. `{ "[REDACTED_PHONE_1]": { "kind": "phone", "cc": "1", "mask": "+d (ddd) ddd-dddd" } }`. Every field is an enum, a bounded number, a layout mask or a public provider prefix; never content of the original. |
+| `surrogates`       | Only in downloads/exports with synthetic replacements: `{ "version": "surrogates@1", "map": { "[REDACTED_EMAIL_1]": "priya.natarajan@example.com", … } }`. See [Synthetic replacements](REDACTION.md#synthetic-replacements). |
 
 Redacted values are replaced inline by typed placeholders matching `\[REDACTED_[A-Z0-9_]+(?:: [^\]\n]{1,80})?\]`, for example `[REDACTED_EMAIL_1]`, `[REDACTED_SECRET_AWS_ACCESS_KEY_1]`, `[REDACTED_PERSON_2]` or `[REDACTED_FILE_CONTENT: .env]`. The same original value always gets the same placeholder within one trace, so conversations stay coherent. Original values are never stored. See [Redaction](REDACTION.md).
+
+Stored traces always contain placeholders. Downloads and exports replace them with synthetic values by default (`replacements=surrogates`); request `replacements=placeholders` to get the trace as reviewed.
 
 ## Normalization rules
 
@@ -230,4 +234,4 @@ Redacted values are replaced inline by typed placeholders matching `\[REDACTED_[
   ] }
 ```
 
-Reasoning is kept as `reasoning_content` unless you ask for the no-reasoning variant. Compaction events become a user note (`[Context compacted. Summary of earlier conversation:]`); other events are dropped. Images become `[image omitted]`. Subagent conversations are not inlined.
+Reasoning is kept as `reasoning_content` unless you ask for the no-reasoning variant. With synthetic replacements, the record also carries `surrogates` (`{ version, map }`). Compaction events become a user note (`[Context compacted. Summary of earlier conversation:]`); other events are dropped. Images become `[image omitted]`. Subagent conversations are not inlined.

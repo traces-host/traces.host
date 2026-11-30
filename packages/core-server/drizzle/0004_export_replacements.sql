@@ -1,0 +1,1 @@
+ALTER TABLE "exports" ADD COLUMN "replacements" text DEFAULT 'placeholders' NOT NULL;

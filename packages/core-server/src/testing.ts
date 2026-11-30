@@ -57,7 +57,16 @@ export function mockRedact(): RedactDeps & { calls: number } {
         });
         return s;
       });
-      return { trace: out, count };
+      if (count === 0) return { trace, count };
+      // Same contract as the real implementation: the count is recorded on the trace.
+      const prior = out.redaction;
+      const redaction = {
+        redactor_version: prior?.redactor_version ?? "mock",
+        passes: prior?.passes ?? [],
+        ...prior,
+        counts: { ...(prior?.counts ?? {}), manual: (prior?.counts?.manual ?? 0) + count },
+      };
+      return { trace: { ...out, redaction }, count };
     },
   };
   return state;

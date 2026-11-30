@@ -84,6 +84,7 @@ export function entityToDetection(
       confidence: "medium",
       priority: PRIORITY.ner,
       key: hint.key,
+      ...(hint.persona ? { persona: true } : {}),
     };
   }
   if (e.label === "person" || e.label === "org" || e.label === "location") {

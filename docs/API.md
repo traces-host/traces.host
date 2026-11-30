@@ -63,7 +63,7 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | PATCH | `/traces/:id` | owner | `{ title?, description?, tags?, redactStrings? }`. `redactStrings` replaces every exact occurrence with `[REDACTED_MANUAL_n]` and saves a new revision. |
 | DELETE | `/traces/:id` | owner | Delete the trace, all revisions and cached exports containing it. `204`. |
 | GET | `/traces/:id/content` | optional | The full canonical trace (decompressed JSON). Supports `ETag` / `If-None-Match`. |
-| GET | `/traces/:id/download` | optional | `?format=canonical\|openai-chat&includeReasoning=true\|false`. Redirects (`302`) to a short-lived download URL; with `Accept: application/json` returns `{ url, filename, expiresAt }`. |
+| GET | `/traces/:id/download` | optional | `?format=canonical\|openai-chat&includeReasoning=true\|false&replacements=surrogates\|placeholders`. `replacements` defaults to `surrogates` (placeholders replaced by synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)); `placeholders` returns the trace as reviewed. Redirects (`302`) to a short-lived download URL; with `Accept: application/json` returns `{ url, filename, expiresAt }`. |
 | POST | `/traces/:id/publish` | owner | Body `{ "acceptCc0": true }` (required). Publishes a draft under CC0-1.0. |
 | POST | `/traces/:id/unpublish` | owner | Back to a private draft. |
 | PUT | `/traces/:id/vote` | required | Body `{ "value": 1 \| -1 }` → `{ upvotes, downvotes, quality, myVote }`. Not on your own traces; new accounts must meet the eligibility rules. |
@@ -77,7 +77,7 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | POST | `/collections/:id/items` | owner | Body `{ traceId, note? }`. Adding an existing item updates its note. `201`. |
 | PUT | `/collections/:id/items` | owner | Body `{ traceIds: [...] }`: listed ids first in that order, the rest keep their order. `204`. |
 | DELETE | `/collections/:id/items/:traceId` | owner | Remove an item. `204`. (`DELETE /collections/:id/items` with body `{ traceId }` also works.) |
-| POST | `/exports` | required | Body `{ collectionId?, filter?, format, includeReasoning }`. Returns `ExportJob`: `200` if a cached export is ready, else `202`. |
+| POST | `/exports` | required | Body `{ collectionId?, filter?, format, includeReasoning, replacements }` (`replacements`: `surrogates` (default) or `placeholders`). Returns `ExportJob` (which echoes `replacements`): `200` if a cached export is ready, else `202`. |
 | GET | `/exports` | required | Your recent exports. |
 | GET | `/exports/:id` | optional | Poll an export; `downloadUrl` is set when `status` is `ready`. Exports of private collections are visible only to their creator. |
 

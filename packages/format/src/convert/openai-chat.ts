@@ -1,4 +1,5 @@
 import type { Message, Trace } from "../schema.js";
+import type { SurrogateInfo } from "../shapes.js";
 
 /** OpenAI Chat Completions-style message (the de-facto fine-tuning format). */
 export type OpenAIChatMessage =
@@ -21,6 +22,8 @@ export interface OpenAIChatRecord {
   models: string[];
   messages: OpenAIChatMessage[];
   license: "CC0-1.0";
+  /** Present when placeholders were replaced by synthetic values (placeholder → value). */
+  surrogates?: SurrogateInfo;
 }
 
 export interface OpenAIChatOptions {
@@ -95,5 +98,6 @@ export function toOpenAIChat(trace: Trace, opts: OpenAIChatOptions = {}): OpenAI
     models: trace.models,
     messages: messagesToOpenAIChat(trace.messages, opts),
     license: trace.license,
+    ...(trace.redaction?.surrogates ? { surrogates: trace.redaction.surrogates } : {}),
   };
 }

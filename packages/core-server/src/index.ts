@@ -64,6 +64,12 @@ export {
 } from "./exports/dataset-card.js";
 // exports (zip datasets)
 export { CC0_LEGAL_CODE } from "./exports/license.js";
+export {
+  isPassthrough,
+  type MaterializeOptions,
+  materializeTrace,
+  stripReasoning,
+} from "./exports/materialize.js";
 export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
 export { DEFAULT_LIMITS, type Limits } from "./limits.js";
@@ -106,15 +112,29 @@ export {
   type MintApiKey,
   normalizeUserCode,
 } from "./services/device.js";
-export {
-  type CreateExportInput,
-  type ExportService,
-  type ExportView,
-  stripReasoning,
+export type {
+  CreateExportInput,
+  ExportService,
+  ExportView,
 } from "./services/exports.js";
 // services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
-export type { ModerationService, RemovalReason, ReportResult } from "./services/moderation.js";
+export {
+  type AdminOverview,
+  type AdminUserFilter,
+  type AdminUserListItem,
+  type AdminUserPage,
+  type AdminUserRef,
+  AUDIT_CATEGORIES,
+  type AuditCategory,
+  type AuditEntry,
+  type AuditPage,
+  type ModerationService,
+  type QuarantinedTrace,
+  type RemovalReason,
+  type ReportDetail,
+  type ReportResult,
+} from "./services/moderation.js";
 export type { PricingService, RecomputeResult } from "./services/pricing.js";
 export {
   decideStatus,

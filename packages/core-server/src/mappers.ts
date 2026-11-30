@@ -184,6 +184,7 @@ export function toExportJob(e: ExportRow, downloadUrl: string | null): ExportJob
     id: e.id,
     status: e.status,
     format: e.format,
+    replacements: e.replacements,
     collectionId: e.collectionId,
     traceCount: e.traceCount,
     excludedCount: e.excludedCount,

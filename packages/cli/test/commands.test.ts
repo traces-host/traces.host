@@ -176,6 +176,29 @@ describe("traces preview", () => {
     expect(stderr).toContain("redacted:");
     expect((await stat(out)).mode & 0o777).toBe(0o600);
   });
+
+  it("--surrogates prints the training-ready form with synthetic values", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const ctx = await testContext({ env: {} });
+    await runConfigSet(ctx, "deny", ["screenshot"]);
+    const dir = await tempDir();
+    const plain = join(dir, "plain.json");
+    const syn = join(dir, "syn.json");
+    expect(await runPreview(ctx, SID, { out: plain, ner: false, agent: "claude-code" })).toBe(0);
+    expect(
+      await runPreview(ctx, SID, { out: syn, ner: false, agent: "claude-code", surrogates: true }),
+    ).toBe(0);
+    const a = JSON.parse(await readFile(plain, "utf8"));
+    const b = JSON.parse(await readFile(syn, "utf8"));
+    const placeholders = JSON.stringify(a.messages).match(/\[REDACTED_[A-Z0-9_]+_\d+\]/g) ?? [];
+    expect(placeholders.length).toBeGreaterThan(0);
+    expect(JSON.stringify(b.messages)).not.toMatch(/\[REDACTED_[A-Z0-9_]+_\d+\]/);
+    expect(b.redaction.surrogates.version).toBe("surrogates@1");
+    expect(Object.keys(b.redaction.surrogates.map)).toEqual(
+      expect.arrayContaining([...new Set(placeholders)]),
+    );
+  });
 });
 
 describe("traces config", () => {
@@ -274,6 +297,7 @@ describe("traces pull", () => {
       collectionId: "col_1",
       format: "canonical",
       includeReasoning: true,
+      replacements: "surrogates",
     });
     const dl = srv.calls.find((c) => c.url.startsWith("https://bucket.test"))!;
     expect(dl.headers.authorization).toBeUndefined();

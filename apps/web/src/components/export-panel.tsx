@@ -117,6 +117,7 @@ export function ExportButton({
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<"canonical" | "openai-chat">("canonical");
   const [includeReasoning, setIncludeReasoning] = useState(true);
+  const [replacements, setReplacements] = useState<"surrogates" | "placeholders">("surrogates");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useExportJob(null);
@@ -128,7 +129,7 @@ export function ExportButton({
     try {
       const created = await api<ExportJob>("/exports", {
         method: "POST",
-        body: { collectionId, filter, format, includeReasoning },
+        body: { collectionId, filter, format, includeReasoning, replacements },
       });
       setJob(created);
     } catch (err) {
@@ -184,6 +185,22 @@ export function ExportButton({
                 <option value="canonical">Canonical (traces.host/v1)</option>
                 <option value="openai-chat">OpenAI chat (messages + tool_calls)</option>
               </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="export-replacements">Redacted values</Label>
+              <Select
+                id="export-replacements"
+                value={replacements}
+                onChange={(e) => setReplacements(e.target.value as typeof replacements)}
+              >
+                <option value="surrogates">Realistic fake values (training-ready)</option>
+                <option value="placeholders">Placeholders like [REDACTED_EMAIL_1]</option>
+              </Select>
+              <FieldHint>
+                {replacements === "surrogates"
+                  ? "Each redaction becomes a consistent synthetic value (reserved example domains, fictional phone numbers, invented names, random keys). Nothing real is restored."
+                  : "Redactions stay as typed placeholders; format hints are in redaction.shapes."}
+              </FieldHint>
             </div>
             <label className="flex cursor-pointer items-center gap-2.5 text-sm">
               <Checkbox

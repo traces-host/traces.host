@@ -3,8 +3,13 @@ import { rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { type CreateExportRequest, ExportJob, ROUTES } from "@traces-host/api-contract";
-import { EXPORT_FORMATS, type ExportFormat } from "@traces-host/format";
+import {
+  type CreateExportRequest,
+  ExportJob,
+  type ReplacementMode,
+  ROUTES,
+} from "@traces-host/api-contract";
+import { EXPORT_FORMATS, type ExportFormat, REPLACEMENT_MODES } from "@traces-host/format";
 import { CliError, NetworkError } from "../api/errors.js";
 import { defaultSleep } from "../core/auth.js";
 import type { CliContext } from "../core/context.js";
@@ -30,6 +35,8 @@ export function parseCollectionId(input: string): string {
 
 export interface PullOptions {
   format?: string;
+  /** "surrogates" (default, synthetic values) or "placeholders". */
+  replacements?: string;
   out?: string;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -41,10 +48,14 @@ export async function runPull(ctx: CliContext, target: string, opts: PullOptions
   if (!(EXPORT_FORMATS as readonly string[]).includes(format)) {
     throw new CliError(`--format must be one of: ${EXPORT_FORMATS.join(", ")}`);
   }
+  const replacements = (opts.replacements ?? "surrogates") as ReplacementMode;
+  if (!(REPLACEMENT_MODES as readonly string[]).includes(replacements)) {
+    throw new CliError(`--replacements must be one of: ${REPLACEMENT_MODES.join(", ")}`);
+  }
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const status = new StatusLine();
-  const req: CreateExportRequest = { collectionId, format, includeReasoning: true };
+  const req: CreateExportRequest = { collectionId, format, includeReasoning: true, replacements };
   status.start("Requesting export…");
   try {
     let job = await ctx.client.post(ROUTES.exports, req, { schema: ExportJob });
