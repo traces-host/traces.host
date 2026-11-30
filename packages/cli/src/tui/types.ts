@@ -1,6 +1,7 @@
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import type { DevicePrompt } from "../api/oauth.js";
+import type { CollectionChoice } from "../core/collections.js";
 import type { NerModelInfo, PreparedTrace } from "../core/redaction.js";
 import type { DisplaySummary, SessionState } from "../core/sessions.js";
 import type { UploadProgress, UploadResult } from "../core/upload.js";
@@ -28,7 +29,12 @@ export interface TuiDeps {
     p: PreparedTrace,
     publish: boolean,
     onProgress: (p: UploadProgress) => void,
+    collection?: CollectionChoice | null,
   ): Promise<UploadResult>;
+  /** Collections the user can upload into (offered on the confirm screen when logged in). */
+  listCollections?(): Promise<CollectionChoice[]>;
+  /** Preselected by `--collection`. */
+  initialCollection?: CollectionChoice | null;
   /** Shown in the picker header when relevant (Claude Code transcript retention). */
   notice?: string | null;
   /** The NER model offered on the download screen (default: the small model). */

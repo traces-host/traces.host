@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   BanUserDialog,
+  HideCollectionDialog,
   QuarantineTraceDialog,
   RecomputePricingDialog,
   RemoveTraceDialog,
@@ -240,5 +241,34 @@ export function VoidTraceVotesButton() {
       </Button>
       <VoidTraceVotesByIdDialog open={open} onOpenChange={setOpen} />
     </>
+  );
+}
+
+export function CollectionModerationActions({
+  collectionId,
+  title,
+  hidden,
+}: {
+  collectionId: string;
+  title: string;
+  hidden: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex items-center gap-1.5">
+      {hidden ? (
+        <AdminForm op="unhideCollection" hidden={{ collectionId }} submitLabel="Unhide" />
+      ) : (
+        <Button variant="danger-outline" size="sm" onClick={() => setOpen(true)}>
+          Hide…
+        </Button>
+      )}
+      <HideCollectionDialog
+        collectionId={collectionId}
+        title={title}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </div>
   );
 }

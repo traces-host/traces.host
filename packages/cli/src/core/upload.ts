@@ -45,6 +45,12 @@ export interface UploadResult {
   blocked: boolean;
   lastError: string | null;
   riskFlags: RiskFlag[];
+  /**
+   * Collection the trace goes into once processed (null: none requested). `collectionIgnored`:
+   * the server did not acknowledge it (too old for uploading into collections).
+   */
+  collectionId?: string | null;
+  collectionIgnored?: boolean;
 }
 
 export class BlockedTraceError extends CliError {
@@ -60,6 +66,8 @@ export interface UploadDeps {
   client: ApiClient;
   state: StateStore;
   publish: boolean;
+  /** Add the processed trace to this collection (you must own or contribute to it). */
+  collectionId?: string | null;
   onProgress?: (p: UploadProgress) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -164,6 +172,7 @@ export async function uploadPrepared(p: PreparedTrace, deps: UploadDeps): Promis
     sizeBytes: body.length,
     sha256,
     publish: deps.publish,
+    ...(deps.collectionId ? { collectionId: deps.collectionId } : {}),
   };
   const created = await deps.client.post(ROUTES.uploads, req, {
     schema: CreateUploadResponse,
@@ -245,11 +254,24 @@ export async function uploadPrepared(p: PreparedTrace, deps: UploadDeps): Promis
     blocked: detail?.blocked ?? false,
     lastError: detail?.lastError ?? null,
     riskFlags: detail?.riskFlags ?? [],
+    collectionId: deps.collectionId ?? null,
+    collectionIgnored: Boolean(deps.collectionId) && created.collectionId == null,
   };
 }
 
-/** Human summary of how an upload ended. */
-export function describeResult(r: UploadResult): string {
+/** Human summary of how an upload ended (`collectionRef`: owner/name it was uploaded into). */
+export function describeResult(r: UploadResult, collectionRef?: string | null): string {
+  const base = describeStatus(r);
+  if (!r.collectionId) return base;
+  const where = collectionRef ?? r.collectionId;
+  if (r.collectionIgnored)
+    return `${base} (not added to ${where}: this server doesn't support uploading into collections)`;
+  if (r.timedOut) return `${base}; it will be added to ${where}`;
+  if (r.status === "draft" || r.status === "published") return `${base} · added to ${where}`;
+  return base;
+}
+
+function describeStatus(r: UploadResult): string {
   if (r.timedOut) return `still processing; check ${r.url}`;
   switch (r.status) {
     case "published":

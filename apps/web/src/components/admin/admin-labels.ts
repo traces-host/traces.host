@@ -61,6 +61,8 @@ const AUDIT_VERBS: Record<string, string> = {
   "user.unban": "unbanned",
   "votes.void": "voided votes on",
   "pricing.recompute": "queued a cost recompute",
+  "collection.hide": "hid",
+  "collection.unhide": "unhid",
 };
 
 /** Past-tense verb for an audit action ("trace.remove" → "removed"), read before the target. */

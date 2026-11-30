@@ -276,6 +276,7 @@ export async function uploadTrace(
     key?: string;
     agent?: Trace["source"]["agent"];
     corruptBody?: Buffer;
+    collectionId?: string;
   } = {},
 ) {
   const { body, sha256 } = opts.corruptBody
@@ -290,6 +291,7 @@ export async function uploadTrace(
     sizeBytes: body.length,
     sha256,
     publish: opts.publish ?? false,
+    ...(opts.collectionId ? { collectionId: opts.collectionId } : {}),
   });
   await t.blobs.put(blobKeys.incoming(res.uploadId), body);
   const completed = await t.services.uploads.completeUpload(userId, res.uploadId);

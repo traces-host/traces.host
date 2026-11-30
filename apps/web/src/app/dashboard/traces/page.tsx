@@ -2,7 +2,7 @@ import { TRACE_STATUSES, type TraceStatus } from "@traces-host/api-contract";
 import { toTraceCard } from "@traces-host/core-server";
 import Link from "next/link";
 import { CopyCommand } from "@/components/copy-command";
-import { TraceCardView, TraceList } from "@/components/trace/trace-card";
+import { SelectableTraces } from "@/components/dashboard/selectable-traces";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
@@ -20,7 +20,7 @@ const FILTERS: { key: string; label: string; statuses?: TraceStatus[] }[] = [
 type Props = { searchParams: Promise<{ status?: string | string[]; cursor?: string | string[] }> };
 
 export default async function DashboardTracesPage({ searchParams }: Props) {
-  const { viewer } = await requirePageUser("/dashboard/traces");
+  const { viewer, user } = await requirePageUser("/dashboard/traces");
   const sp = await searchParams;
   const filterKey = typeof sp.status === "string" ? sp.status : "all";
   const filter = FILTERS.find((f) => f.key === filterKey) ?? FILTERS[0]!;
@@ -58,13 +58,7 @@ export default async function DashboardTracesPage({ searchParams }: Props) {
         }))}
       />
       {page.items.length ? (
-        <TraceList>
-          {page.items.map((t) => (
-            <li key={t.trace.id}>
-              <TraceCardView trace={toTraceCard(t)} showStatus />
-            </li>
-          ))}
-        </TraceList>
+        <SelectableTraces traces={page.items.map(toTraceCard)} username={user.username} />
       ) : (
         <EmptyState
           title={filter.key === "all" ? "No traces yet" : "Nothing here"}

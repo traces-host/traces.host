@@ -6,12 +6,14 @@ import { pipeline } from "node:stream/promises";
 import {
   type CreateExportRequest,
   ExportJob,
+  parseCollectionRef,
   type ReplacementMode,
   ROUTES,
 } from "@traces-host/api-contract";
 import { EXPORT_FORMATS, type ExportFormat, REPLACEMENT_MODES } from "@traces-host/format";
 import { CliError, NetworkError } from "../api/errors.js";
 import { defaultSleep } from "../core/auth.js";
+import { resolveCollection } from "../core/collections.js";
 import type { CliContext } from "../core/context.js";
 import { formatBytes } from "../util/format.js";
 import { StatusLine } from "../util/prompt.js";
@@ -19,18 +21,25 @@ import { StatusLine } from "../util/prompt.js";
 export const EXPORT_POLL_MS = 2000;
 export const EXPORT_TIMEOUT_MS = 15 * 60_000;
 
-/** Accepts `https://traces.host/c/<id>[/...]`, `/c/<id>` or a bare collection id. */
-export function parseCollectionId(input: string): string {
+/**
+ * What `traces pull` was given: an id, or `owner/name` to resolve on the server. Accepts
+ * `owner/name`, `https://traces.host/c/owner/name[/...]`, `/c/<id>` URLs and bare ids.
+ */
+export function parseCollectionTarget(
+  input: string,
+): { id: string } | { owner: string; name: string } {
+  const ref = parseCollectionRef(input);
+  if (ref) return ref;
+  // Legacy forms: /c/<id>[/...] with any id shape, or a bare id.
   const s = input.trim();
   let path = s;
   try {
-    const u = new URL(s);
-    path = u.pathname;
+    path = new URL(s).pathname;
   } catch {}
-  const m = /(?:^|\/)c\/([A-Za-z0-9_-]+)/.exec(path);
-  if (m) return m[1]!;
-  if (/^[A-Za-z0-9_-]+$/.test(s)) return s;
-  throw new CliError(`Not a collection URL or id: ${input}`);
+  const m = /(?:^|\/)c\/([A-Za-z0-9_-]+)\/?$/.exec(path);
+  if (m) return { id: m[1]! };
+  if (/^[A-Za-z0-9_-]+$/.test(s)) return { id: s };
+  throw new CliError(`Not a collection (owner/name, URL or id): ${input}`);
 }
 
 export interface PullOptions {
@@ -43,7 +52,17 @@ export interface PullOptions {
 }
 
 export async function runPull(ctx: CliContext, target: string, opts: PullOptions): Promise<string> {
-  const collectionId = parseCollectionId(target);
+  const parsed = parseCollectionTarget(target);
+  let collectionId: string;
+  let label: string;
+  if ("id" in parsed) {
+    collectionId = parsed.id;
+    label = parsed.id;
+  } else {
+    const c = await resolveCollection(ctx.client, `${parsed.owner}/${parsed.name}`);
+    collectionId = c.id;
+    label = `${c.owner.username}-${c.name}`;
+  }
   const format = (opts.format ?? "canonical") as ExportFormat;
   if (!(EXPORT_FORMATS as readonly string[]).includes(format)) {
     throw new CliError(`--format must be one of: ${EXPORT_FORMATS.join(", ")}`);
@@ -71,7 +90,7 @@ export async function runPull(ctx: CliContext, target: string, opts: PullOptions
       throw new CliError(`Export ${job.status}${job.error ? `: ${job.error}` : ""}.`);
     }
     const date = new Date(now()).toISOString().slice(0, 10);
-    const outPath = resolve(opts.out ?? `traces-host-${collectionId}-${date}.zip`);
+    const outPath = resolve(opts.out ?? `traces-host-${label}-${date}.zip`);
     // Presigned bucket URL: never send our bearer token there.
     let res: Response;
     try {

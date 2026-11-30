@@ -82,6 +82,10 @@ export function buildProgram(
     .addOption(nerModelOption())
     .option("--json", "print results as JSON")
     .option("--force", "upload even if the session hasn't changed since the last upload")
+    .option(
+      "--collection <collection>",
+      "add the uploaded traces to a collection you own or contribute to (owner/name, URL or id)",
+    )
     .action(async (sessions: string[], o, cmd: Command) => {
       const ctx = ctxFor(cmd);
       if (sessions.length === 0) {
@@ -95,6 +99,7 @@ export function buildProgram(
           publish: o.publish,
           ner: o.ner,
           nerModel: o.nerModel,
+          collection: o.collection,
         });
         return;
       }
@@ -199,7 +204,10 @@ export function buildProgram(
   program
     .command("pull")
     .description("Download a collection export (zip dataset)")
-    .argument("<collection>", "collection URL (https://traces.host/c/<id>) or id")
+    .argument(
+      "<collection>",
+      "owner/name, a collection URL (https://traces.host/c/owner/name) or id",
+    )
     .addOption(
       new Option("--format <format>", "export format")
         .choices(["canonical", "openai-chat"])

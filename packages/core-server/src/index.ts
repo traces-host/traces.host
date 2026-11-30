@@ -98,6 +98,11 @@ export {
 } from "./search/service.js";
 export type { CleanupReport, CleanupService } from "./services/cleanup.js";
 export {
+  type BulkAddResult,
+  type BulkSkipReason,
+  COLLECTION_TRENDING,
+  type CollectionAccess,
+  type CollectionListItem,
   type CollectionService,
   type CollectionWithOwner,
   type CreateCollectionInput,

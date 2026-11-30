@@ -60,6 +60,12 @@ const AdminForm = z.discriminatedUnion("op", [
     note: z.string().max(500).optional(),
   }),
   z.object({ op: z.literal("recomputePricing") }),
+  z.object({
+    op: z.literal("hideCollection"),
+    collectionId: z.string().min(1),
+    note: z.string().min(1).max(500),
+  }),
+  z.object({ op: z.literal("unhideCollection"), collectionId: z.string().min(1) }),
 ]);
 
 function formObject(form: FormData): Record<string, string> {
@@ -130,6 +136,14 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
         message = `Voided votes on the trace (${r.traces} re-scored).`;
         break;
       }
+      case "hideCollection":
+        await services.collections.setHidden(input.collectionId, viewer, true, input.note);
+        message = "Collection hidden.";
+        break;
+      case "unhideCollection":
+        await services.collections.setHidden(input.collectionId, viewer, false);
+        message = "Collection visible again.";
+        break;
       case "recomputePricing": {
         const r = await services.pricing.requestRecompute(viewer);
         message = r.jobId ? "Cost recompute queued." : "A cost recompute is already queued.";

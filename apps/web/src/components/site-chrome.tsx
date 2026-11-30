@@ -3,6 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { GitHubIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { getViewer } from "@/server/auth";
+import { CreateMenu } from "./create-menu";
 import { NavLink } from "./nav-link";
 import { type ThemeChoice, ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
@@ -83,6 +84,7 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
           ) : null}
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
+          {viewer ? <CreateMenu username={viewer.user.username} /> : null}
           <ThemeToggle initial={theme} />
           {viewer ? (
             <UserMenu
@@ -114,6 +116,8 @@ const FOOTER_GROUPS: {
     title: "Library",
     links: [
       { href: "/explore", label: "Explore" },
+      { href: "/explore/collections", label: "Collections" },
+      { href: "/upload", label: "Upload" },
       { href: "/docs/cli", label: "CLI" },
       { href: "/docs/redaction", label: "Redaction" },
     ],

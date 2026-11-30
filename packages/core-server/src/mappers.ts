@@ -4,6 +4,8 @@
  */
 import type {
   CollectionDetail,
+  CollectionRole,
+  CollectionStats,
   CollectionSummary,
   ExportJob,
   Me,
@@ -147,34 +149,84 @@ export function toVoteResponse(r: {
   };
 }
 
-export function toCollectionSummary(c: CollectionRow, owner: AuthorFields): CollectionSummary {
+export interface CollectionSummaryExtras {
+  /** The viewer's role (owner/contributor), when known. */
+  role?: CollectionRole | null;
+  /** Published items, when computed. */
+  publishedCount?: number | null;
+}
+
+export function toCollectionSummary(
+  c: CollectionRow,
+  owner: AuthorFields,
+  extras: CollectionSummaryExtras = {},
+): CollectionSummary {
   return {
     id: c.id,
+    name: c.name,
     title: c.title,
     description: c.description,
     visibility: c.visibility,
     owner: toPublicUser(owner),
     itemCount: c.itemCount,
+    publishedCount: extras.publishedCount ?? null,
+    tags: c.tags,
+    likeCount: c.likeCount,
+    downloadCount: c.downloadCount,
+    role: extras.role ?? null,
     updatedAt: c.updatedAt.toISOString(),
   };
+}
+
+export interface CollectionStatsView {
+  publishedCount: number;
+  totalTokens: number;
+  agents: { name: string; count: number }[];
+  models: { name: string; count: number }[];
+  languages: { name: string; count: number }[];
+  lastPublishedAt: Date | null;
 }
 
 export interface CollectionDetailView {
   collection: CollectionRow;
   owner: AuthorFields;
+  role: CollectionRole | null;
   isOwner: boolean;
-  items: { trace: TraceCardView; note: string | null; position: number; addedAt: Date }[];
+  likedByMe: boolean;
+  contributors: AuthorFields[];
+  stats: CollectionStatsView | null;
+  items: {
+    trace: TraceCardView;
+    note: string | null;
+    position: number;
+    addedAt: Date;
+    addedBy: string | null;
+  }[];
+}
+
+export function toCollectionStats(s: CollectionStatsView): CollectionStats {
+  return { ...s, lastPublishedAt: s.lastPublishedAt?.toISOString() ?? null };
 }
 
 export function toCollectionDetail(v: CollectionDetailView): CollectionDetail {
   return {
-    ...toCollectionSummary(v.collection, v.owner),
+    ...toCollectionSummary(v.collection, v.owner, {
+      role: v.role,
+      publishedCount: v.stats?.publishedCount ?? null,
+    }),
     isOwner: v.isOwner,
+    readme: v.collection.readme,
+    likedByMe: v.likedByMe,
+    hidden: v.collection.hiddenAt !== null,
+    contributors: v.contributors.map(toPublicUser),
+    createdAt: v.collection.createdAt.toISOString(),
+    stats: v.stats ? toCollectionStats(v.stats) : null,
     items: v.items.map((i) => ({
       trace: toTraceCard(i.trace),
       note: i.note,
       position: i.position,
       addedAt: i.addedAt.toISOString(),
+      addedBy: i.addedBy,
     })),
   };
 }

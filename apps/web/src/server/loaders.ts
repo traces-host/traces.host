@@ -26,6 +26,14 @@ export const loadCollection = cache(async (id: string) => {
   return { detail: toCollectionDetail(await services.collections.get(id, viewer)), viewer };
 });
 
+/** `/c/<owner>/<name>`; `redirected` when the name is an old one (renamed collection). */
+export const loadCollectionByName = cache(async (owner: string, name: string) => {
+  const services = await getServices();
+  const viewer = await getViewerOrNull();
+  const r = await services.collections.getDetailByName(owner, name, viewer);
+  return { detail: toCollectionDetail(r.detail), redirected: r.redirected, viewer };
+});
+
 /** Trims text for meta descriptions. */
 export function metaDescription(
   text: string | null | undefined,

@@ -17,6 +17,7 @@ const CATEGORY_LABELS: Record<AuditCategory, string> = {
   user: "Users",
   votes: "Votes",
   pricing: "Pricing",
+  collection: "Collections",
 };
 
 type Props = {
@@ -36,6 +37,12 @@ function Target({ item }: { item: AuditEntry }) {
     );
   if (targetUser) return <AdminUserChip user={targetUser} showRep={false} />;
   if (entry.targetType === "system") return null;
+  if (entry.targetType === "collection")
+    return (
+      <Link href={`/c/${entry.targetId}`} className="font-medium hover:underline">
+        collection <code className="font-mono text-xs text-fg-subtle">{entry.targetId}</code>
+      </Link>
+    );
   return (
     <span className="text-fg-muted">
       {entry.targetType === "trace"

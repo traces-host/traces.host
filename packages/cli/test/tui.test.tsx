@@ -440,3 +440,100 @@ describe("placeholder highlighting", () => {
     ]);
   });
 });
+
+describe("collections in the TUI", () => {
+  const inbox = { id: "col_a", ref: "jdoe/inbox", title: "Inbox", role: "owner" as const };
+  const team = { id: "col_b", ref: "ada/team", title: "Team", role: "contributor" as const };
+
+  it("Confirm shows the target collection and cycles with c", async () => {
+    const events: string[] = [];
+    const base = {
+      count: 1,
+      login: { running: false, prompt: null, error: null },
+      publish: false,
+      needsDisclaimer: false,
+      loggedIn: true,
+      onAcceptDisclaimer: () => {},
+      onLogin: () => {},
+      onTogglePublish: () => events.push("toggle"),
+      onStart: () => {},
+      onBack: () => {},
+      onQuit: () => {},
+      onCycleCollection: () => events.push("cycle"),
+    };
+    const ui = render(wrap(<Confirm {...base} collection={null} collections={null} />));
+    expect(ui.lastFrame()).toContain("Collection: none");
+    expect(ui.lastFrame()).toContain("Loading your collections");
+    ui.rerender(wrap(<Confirm {...base} collection={null} collections={[]} />));
+    await tick(10);
+    expect(ui.lastFrame()).toContain("No collections yet");
+    expect(ui.lastFrame()).not.toContain("change collection");
+    ui.rerender(wrap(<Confirm {...base} collection={team} collections={[inbox, team]} />));
+    await tick(10);
+    expect(ui.lastFrame()).toContain("Collection: ada/team · Team");
+    expect(ui.lastFrame()).toContain("change collection");
+    await type(ui.stdin, "c", KEYS.tab);
+    expect(events).toEqual(["cycle", "toggle"]);
+    ui.unmount();
+
+    // Without collection props (older callers) nothing collection-related renders.
+    const plain = render(wrap(<Confirm {...base} onCycleCollection={undefined} />));
+    expect(plain.lastFrame()).not.toContain("Collection:");
+    plain.unmount();
+  });
+
+  it("App preselects --collection, lets you switch, and uploads into the choice", async () => {
+    const refs = [mkRef(0)];
+    const uploadedInto: (string | null)[] = [];
+    const deps: TuiDeps = {
+      now: () => NOW,
+      loadSessions: async () => refs,
+      summarize: async (r) => summary(`title of ${r.sessionId}`),
+      sessionState: () => "new",
+      nerReadiness: async () => "off",
+      initRedaction: vi.fn(async () => {}),
+      prepare: async (r) => prepared(r, `Redacted ${r.sessionId}`),
+      isLoggedIn: async () => true,
+      login: async () => {},
+      disclaimerAccepted: async () => true,
+      acceptDisclaimer: async () => {},
+      initialCollection: inbox,
+      listCollections: vi.fn(async () => [team]),
+      upload: async (p, _publish, _onProgress, collection) => {
+        uploadedInto.push(collection?.id ?? null);
+        return {
+          traceId: `t_${p.ref.sessionId}`,
+          status: "draft",
+          url: `https://traces.test/drafts/t_${p.ref.sessionId}`,
+          isUpdate: false,
+          timedOut: false,
+          blocked: false,
+          lastError: null,
+          riskFlags: [],
+          collectionId: collection?.id ?? null,
+        };
+      },
+    };
+    const ui = render(wrap(<App deps={deps} />));
+    await tick(200);
+    await type(ui.stdin, " ", KEYS.enter);
+    await tick(50);
+    expect(ui.lastFrame()).toContain("1 of 1 ready to upload");
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    expect(ui.lastFrame()).toContain("Collection: jdoe/inbox · Inbox");
+    expect(deps.listCollections).toHaveBeenCalledTimes(1);
+    // The preselected collection stays in the list: inbox → team → none → inbox.
+    await type(ui.stdin, "c");
+    expect(ui.lastFrame()).toContain("Collection: ada/team · Team");
+    await type(ui.stdin, "c");
+    expect(ui.lastFrame()).toContain("Collection: none");
+    await type(ui.stdin, "c", "c");
+    expect(ui.lastFrame()).toContain("Collection: ada/team");
+    await type(ui.stdin, KEYS.enter);
+    await tick(50);
+    expect(uploadedInto).toEqual(["col_b"]);
+    expect(ui.lastFrame()).toContain("added to ada/team");
+    ui.unmount();
+  });
+});

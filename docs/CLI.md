@@ -26,7 +26,7 @@ Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (
 | Command                    | What it does                                                                                                                                                                                                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `traces` / `traces upload` | Opens the session picker. Select sessions, review redactions and risk flags, confirm, upload.                                                                                                                                                                           |
-| `traces upload <session…>` | Non-interactive upload of session ids, unique id prefixes or file paths. `--publish` publishes immediately (CC0), `--yes` accepts the confirmations, `--title` sets a title (single session), `--force` re-uploads unchanged sessions, `--json` prints results as JSON. |
+| `traces upload <session…>` | Non-interactive upload of session ids, unique id prefixes or file paths. `--publish` publishes immediately (CC0), `--yes` accepts the confirmations, `--title` sets a title (single session), `--force` re-uploads unchanged sessions, `--collection owner/name` adds the uploads to a collection you own or contribute to (unchanged sessions are added without re-uploading), `--json` prints results as JSON. |
 | `traces login`             | Signs in through the browser with a one-time code. `--no-browser` prints the URL instead.                                                                                                                                                                               |
 | `traces logout`            | Revokes and deletes the stored login.                                                                                                                                                                                                                                   |
 | `traces whoami`            | Shows the signed-in account.                                                                                                                                                                                                                                            |
@@ -34,13 +34,15 @@ Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (
 | `traces preview <session>` | Prints the exact redacted JSON that would be uploaded. Works offline and without logging in. `-o file` writes it to a file. `--surrogates` shows the training-ready form instead (placeholders replaced by synthetic values, as in downloads and exports).               |
 | `traces config …`          | Shows or edits redaction settings: `get`, `set`, `add`, `remove`, `edit`, `path`.                                                                                                                                                                                       |
 | `traces doctor`            | Checks detected agents, paths, both NER models and server compatibility.                                                                                                                                                                                                |
-| `traces pull <collection>` | Builds and downloads a collection export (zip). `--format canonical\|openai-chat`, `--replacements surrogates\|placeholders` (default `surrogates`: redacted values become realistic synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)), `-o file`. |
+| `traces pull <collection>` | Builds and downloads a collection export (zip). The collection is `owner/name`, a collection URL or an id. `--format canonical\|openai-chat`, `--replacements surrogates\|placeholders` (default `surrogates`: redacted values become realistic synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)), `-o file`. |
 
 Global options: `--api <url>` (or `TRACES_API_URL`) to point at another server, `--no-ner` to skip the local name detector, `--ner-model small|large` to pick the NER model for this run, `--debug`.
 
 ## Picker keys
 
 `↑`/`↓` move, `space` toggles, `a` selects everything visible, `/` filters, `tab` cycles the agent filter, `p` previews, `enter` continues, `q` quits. The state column shows `new`, `uploaded`, `changed since upload` or `active now`.
+
+On the upload options screen, `tab` switches between draft and publish and `c` cycles the collection to upload into: none, then each collection you own or contribute to. `traces upload --collection owner/name` opens the picker with that collection already chosen (it needs a login, and fails before redaction starts if you can't upload into it). Uploads into a collection stay drafts unless you publish them.
 
 ## Signing in
 

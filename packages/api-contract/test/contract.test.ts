@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { CreateExportRequest, compareVersions, SearchQuery } from "../src/index.js";
+import {
+  COLLECTION_NAME_RE,
+  CollectionSummary,
+  CreateExportRequest,
+  CreateUploadRequest,
+  collectionNameFromTitle,
+  collectionPath,
+  compareVersions,
+  parseCollectionRef,
+  SearchQuery,
+} from "../src/index.js";
 
 describe("compareVersions", () => {
   it("handles prefixed and plain versions", () => {
@@ -25,6 +35,67 @@ describe("query parsing", () => {
     expect(CreateExportRequest.safeParse({}).success).toBe(false);
     expect(
       CreateExportRequest.safeParse({ collectionId: "c_1", filter: { preset: "trusted" } }).success,
+    ).toBe(true);
+  });
+});
+
+describe("collection refs and names", () => {
+  it("parses owner/name, /c/ paths, full URLs and ids", () => {
+    expect(parseCollectionRef("ada/rust-evals")).toEqual({ owner: "ada", name: "rust-evals" });
+    expect(parseCollectionRef("ada/Rust-Evals")).toEqual({ owner: "ada", name: "rust-evals" });
+    expect(parseCollectionRef("/c/ada/rust-evals/traces")).toEqual({
+      owner: "ada",
+      name: "rust-evals",
+    });
+    expect(parseCollectionRef("https://traces.host/c/ada/rust-evals?x=1#y")).toEqual({
+      owner: "ada",
+      name: "rust-evals",
+    });
+    expect(parseCollectionRef("https://traces.host/c/c_AbCdEfGh1234")).toEqual({
+      id: "c_AbCdEfGh1234",
+    });
+    expect(parseCollectionRef("c_AbCdEfGh1234")).toEqual({ id: "c_AbCdEfGh1234" });
+    expect(parseCollectionRef("/c/c_AbCdEfGh1234")).toEqual({ id: "c_AbCdEfGh1234" });
+    for (const bad of ["", "  ", "rust-evals", "/u/ada", "a/b/c", "https://traces.host/u/ada/x"])
+      expect(parseCollectionRef(bad)).toBeNull();
+  });
+
+  it("derives valid names from titles", () => {
+    expect(collectionNameFromTitle("Great Rust Refactors!")).toBe("great-rust-refactors");
+    expect(collectionNameFromTitle("Café v2.0")).toBe("cafe-v2.0");
+    expect(collectionNameFromTitle("--hello--")).toBe("hello");
+    expect(collectionNameFromTitle("日本語")).toBe("");
+    expect(collectionNameFromTitle("x".repeat(100))).toHaveLength(64);
+    for (const t of ["Great Rust Refactors!", "Café v2.0", "a.b_c-d", "x".repeat(100)])
+      expect(COLLECTION_NAME_RE.test(collectionNameFromTitle(t))).toBe(true);
+    expect(collectionPath("ada", "rust-evals")).toBe("/c/ada/rust-evals");
+  });
+
+  it("keeps CollectionSummary compatible with older servers", () => {
+    const old = CollectionSummary.parse({
+      id: "c_1",
+      title: "t",
+      description: null,
+      visibility: "public",
+      owner: { id: "u", username: "u", displayName: null, avatarUrl: null, reputation: 0 },
+      itemCount: 1,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(old).toMatchObject({
+      name: "",
+      tags: [],
+      likeCount: 0,
+      role: null,
+      publishedCount: null,
+    });
+    expect(
+      CreateUploadRequest.safeParse({
+        agent: "codex",
+        sourceKeyHash: "a".repeat(64),
+        sizeBytes: 1,
+        sha256: "b".repeat(64),
+        collectionId: "c_1",
+      }).success,
     ).toBe(true);
   });
 });

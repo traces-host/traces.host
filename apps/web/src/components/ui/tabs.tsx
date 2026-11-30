@@ -83,12 +83,17 @@ export function Tabs({
 }
 
 /** Navigation tabs for sub-pages (links, current page marked with aria-current). */
-export function NavTabs({ items }: { items: { href: string; label: ReactNode }[] }) {
+export function NavTabs({
+  items,
+}: {
+  /** `exact`: only the href itself is current (not its sub-paths). */
+  items: { href: string; label: ReactNode; exact?: boolean }[];
+}) {
   const pathname = usePathname();
   return (
     <nav aria-label="Sections" className="flex gap-5 overflow-x-auto border-b border-border">
       {items.map((t) => {
-        const current = pathname === t.href || pathname.startsWith(`${t.href}/`);
+        const current = pathname === t.href || (!t.exact && pathname.startsWith(`${t.href}/`));
         return (
           <Link
             key={t.href}

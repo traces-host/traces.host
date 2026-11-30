@@ -83,7 +83,14 @@ export interface AdminUserPage {
 }
 
 /** Audit log categories (the action prefix before the dot). */
-export const AUDIT_CATEGORIES = ["trace", "report", "user", "votes", "pricing"] as const;
+export const AUDIT_CATEGORIES = [
+  "trace",
+  "report",
+  "user",
+  "votes",
+  "pricing",
+  "collection",
+] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
 export interface AuditEntry {

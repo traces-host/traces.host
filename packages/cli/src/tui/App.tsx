@@ -1,6 +1,7 @@
 import type { SessionRef } from "@traces-host/parsers";
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CollectionChoice } from "../core/collections.js";
 import { NER_MODELS, type PreparedTrace } from "../core/redaction.js";
 import { type DisplaySummary, sessionKey } from "../core/sessions.js";
 import { UPLOAD_CONCURRENCY } from "../core/upload.js";
@@ -48,6 +49,13 @@ export function App({ deps }: { deps: TuiDeps }) {
   const [status, setStatus] = useState<string | null>(null);
   const [pager, setPager] = useState<PagerState | null>(null);
   const [publish, setPublish] = useState(Boolean(deps.initialPublish));
+  const [collection, setCollection] = useState<CollectionChoice | null>(
+    deps.initialCollection ?? null,
+  );
+  const [collections, setCollections] = useState<CollectionChoice[] | null | undefined>(
+    deps.listCollections ? null : undefined,
+  );
+  const collectionsRequested = useRef(false);
   const [needsDisclaimer, setNeedsDisclaimer] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
   const [login, setLogin] = useState<LoginState>({ running: false, prompt: null, error: null });
@@ -266,6 +274,30 @@ export function App({ deps }: { deps: TuiDeps }) {
       .catch((e) => setLogin({ running: false, prompt: null, error: errMessage(e) }));
   };
 
+  // Load the user's collections once they reach the upload options (logged in).
+  useEffect(() => {
+    if (screen !== "confirm" || !loggedIn || !deps.listCollections) return;
+    if (collectionsRequested.current) return;
+    collectionsRequested.current = true;
+    deps
+      .listCollections()
+      .then((list) => {
+        if (!mounted.current) return;
+        const initial = deps.initialCollection;
+        setCollections(
+          initial && !list.some((x) => x.id === initial.id) ? [initial, ...list] : list,
+        );
+      })
+      .catch(() => mounted.current && setCollections([]));
+  }, [screen, loggedIn, deps]);
+
+  const cycleCollection = () => {
+    const list = collections ?? [];
+    const options: (CollectionChoice | null)[] = [null, ...list];
+    const i = options.findIndex((o) => (o?.id ?? null) === (collection?.id ?? null));
+    setCollection(options[(i + 1) % options.length] ?? null);
+  };
+
   const startUpload = () => {
     const ready = uploadable(reviewItems);
     const items: UploadItem[] = ready.map((it) => ({
@@ -283,14 +315,19 @@ export function App({ deps }: { deps: TuiDeps }) {
       let last = -1;
       let lastPhase = "";
       try {
-        const result = await deps.upload(it.prepared!, publish, (p) => {
-          const pct = Math.floor(p.fraction * 100);
-          if (pct !== last || p.phase !== lastPhase) {
-            last = pct;
-            lastPhase = p.phase;
-            update(i, { fraction: p.fraction, phase: p.phase });
-          }
-        });
+        const result = await deps.upload(
+          it.prepared!,
+          publish,
+          (p) => {
+            const pct = Math.floor(p.fraction * 100);
+            if (pct !== last || p.phase !== lastPhase) {
+              last = pct;
+              lastPhase = p.phase;
+              update(i, { fraction: p.fraction, phase: p.phase });
+            }
+          },
+          collection,
+        );
         update(i, { fraction: 1, phase: "done", result });
       } catch (e) {
         update(i, { error: errMessage(e) });
@@ -431,12 +468,22 @@ export function App({ deps }: { deps: TuiDeps }) {
           }}
           onLogin={doLogin}
           onTogglePublish={() => setPublish((p) => !p)}
+          collection={collection}
+          collections={collections}
+          onCycleCollection={deps.listCollections ? cycleCollection : undefined}
           onStart={startUpload}
           onBack={() => setScreen("review")}
           onQuit={exit}
         />
       );
     case "uploading":
-      return <Uploading items={uploads} width={width} onQuit={exit} />;
+      return (
+        <Uploading
+          items={uploads}
+          width={width}
+          onQuit={exit}
+          collectionRef={collection?.ref ?? null}
+        />
+      );
   }
 }

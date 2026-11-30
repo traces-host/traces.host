@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import type { DevicePrompt } from "../api/oauth.js";
+import type { CollectionChoice } from "../core/collections.js";
 import { DISCLAIMER_LINES } from "../core/disclaimer.js";
 import { KeyHint, useTheme } from "./theme.js";
 
@@ -21,6 +22,11 @@ export interface ConfirmProps {
   onStart(): void;
   onBack(): void;
   onQuit(): void;
+  /** Target collection (null: none). */
+  collection?: CollectionChoice | null;
+  /** Collections to cycle through with `c` (null while loading; undefined: not offered). */
+  collections?: CollectionChoice[] | null;
+  onCycleCollection?(): void;
 }
 
 export function Confirm(props: ConfirmProps) {
@@ -41,7 +47,8 @@ export function Confirm(props: ConfirmProps) {
       else if (key.escape) props.onBack();
       return;
     }
-    if (key.tab || input === "p" || key.leftArrow || key.rightArrow) props.onTogglePublish();
+    if (input === "c" && props.onCycleCollection) props.onCycleCollection();
+    else if (key.tab || input === "p" || key.leftArrow || key.rightArrow) props.onTogglePublish();
     else if (key.return) props.onStart();
     else if (key.escape) props.onBack();
     else if (input === "q") props.onQuit();
@@ -128,8 +135,33 @@ export function Confirm(props: ConfirmProps) {
           </Text>
         ) : null}
       </Box>
+      {props.collections !== undefined || props.collection ? (
+        <Box marginBottom={1} flexDirection="column">
+          <Text>
+            {"  "}Collection:{" "}
+            {props.collection ? (
+              <Text bold color={c("cyan")}>
+                {props.collection.ref}
+                <Text dimColor> · {props.collection.title}</Text>
+              </Text>
+            ) : (
+              <Text dimColor>none</Text>
+            )}
+          </Text>
+          {props.collections === null ? (
+            <Text dimColor>{"  "}Loading your collections…</Text>
+          ) : props.collections && props.collections.length === 0 && !props.collection ? (
+            <Text dimColor>
+              {"  "}No collections yet: create one on the website (+ → New collection).
+            </Text>
+          ) : null}
+        </Box>
+      ) : null}
       <Text>
         <KeyHint k="tab" label="toggle draft/publish" />
+        {props.onCycleCollection && (props.collections?.length || props.collection) ? (
+          <KeyHint k="c" label="change collection" />
+        ) : null}
         <KeyHint k="enter" label="upload" />
         <KeyHint k="esc" label="back" />
         <KeyHint k="q" label="quit" />

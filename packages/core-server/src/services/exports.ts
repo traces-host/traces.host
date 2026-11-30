@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import type { ExportJob, ReplacementMode, TraceFilter } from "@traces-host/api-contract";
+import {
+  collectionPath,
+  type ExportJob,
+  type ReplacementMode,
+  type TraceFilter,
+} from "@traces-host/api-contract";
 import { type ExportFormat, parseTrace, SCHEMA_ID, traceJsonSchema } from "@traces-host/format";
 import { SURROGATE_VERSION } from "@traces-host/redact/surrogates";
 import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
@@ -157,6 +162,11 @@ export function createExportService(
         title: collection.title,
         description: collection.description,
         visibility: collection.visibility,
+        name: collection.name,
+        tags: collection.tags,
+        readme: collection.readme
+          ? createHash("sha256").update(collection.readme).digest("hex")
+          : null,
       };
     } else {
       const filter = input.filter!;
@@ -222,7 +232,10 @@ export function createExportService(
       )
       .orderBy(desc(exportsTable.createdAt))
       .limit(1);
-    if (cached) return cached;
+    if (cached) {
+      if (collectionId) await deps.collections.recordDownload(collectionId);
+      return cached;
+    }
 
     // Rate-limit only real builds (cache hits are free).
     await deps.rateLimit.consumeOrThrow(`export:${v.userId}`, 1, RATE_LIMITS.export);
@@ -262,6 +275,7 @@ export function createExportService(
       return e!;
     });
     await ctx.queue.send(JOB_NAMES.exportBuild, { exportId: row.id }, { singletonKey: row.id });
+    if (collectionId) await deps.collections.recordDownload(collectionId);
     return row;
   }
 
@@ -472,7 +486,7 @@ export function createExportService(
         : [];
       const excluded = Object.values(excludedReasons).reduce((a, b) => a + b, 0);
       const manifest: ExportManifest = {
-        name: `traces-host-${collection?.collection.slug ?? "search"}`,
+        name: `traces-host-${collection ? `${collection.owner.username}-${collection.collection.name}`.toLowerCase().replace(/[^a-z0-9._-]+/g, "-") : "search"}`,
         schema: SCHEMA_ID,
         format,
         includeReasoning: e.includeReasoning,
@@ -488,7 +502,9 @@ export function createExportService(
                 id: collection.collection.id,
                 title: collection.collection.title,
                 description: collection.collection.description,
-                url: `${config.appUrl}/c/${collection.collection.id}`,
+                name: collection.collection.name,
+                tags: collection.collection.tags,
+                url: `${config.appUrl}${collectionPath(collection.owner.username, collection.collection.name)}`,
                 owner: collection.owner.username,
               },
             }
@@ -506,9 +522,18 @@ export function createExportService(
         license: "CC0-1.0",
         generator: "traces.host",
       };
-      zip.addBuffer(Buffer.from(renderDatasetCard(manifest, config.appUrl), "utf8"), "README.md", {
-        mtime,
-      });
+      zip.addBuffer(
+        Buffer.from(
+          renderDatasetCard(manifest, config.appUrl, {
+            readme: collection?.collection.readme,
+          }),
+          "utf8",
+        ),
+        "README.md",
+        {
+          mtime,
+        },
+      );
       zip.addBuffer(
         Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8"),
         "manifest.json",

@@ -237,3 +237,28 @@ export function RecomputePricingDialog(c: Controlled) {
     />
   );
 }
+
+export function HideCollectionDialog({
+  collectionId,
+  title,
+  ...c
+}: Controlled & { collectionId: string; title: string }) {
+  return (
+    <AdminDialog
+      {...c}
+      op="hideCollection"
+      hidden={{ collectionId }}
+      title="Hide collection"
+      description={
+        <>
+          <span className="font-medium text-fg">“{title}”</span> disappears from Explore, profiles
+          and its public page. The owner still sees it, with a notice.
+        </>
+      }
+      submitLabel="Hide collection"
+      submitVariant="danger"
+    >
+      <NoteField required hint="Saved in the audit log." placeholder="Why is it hidden?" />
+    </AdminDialog>
+  );
+}

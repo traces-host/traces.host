@@ -122,15 +122,10 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1.5">
-          <h1 id="explore-title" className="text-2xl font-semibold tracking-tight">
-            Explore
-          </h1>
-          <p className="text-fg-muted">
-            Search published traces by agent, model, language, tools and quality.
-          </p>
-        </div>
+      <header className="flex flex-col gap-3">
+        <p className="text-fg-muted">
+          Search published traces by agent, model, language, tools and quality.
+        </p>
         <search>
           <form method="get" action="/explore" className="flex gap-2">
             {Object.entries(params)
