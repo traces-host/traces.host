@@ -59,7 +59,7 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | POST | `/uploads` | required | Start an upload (`CreateUploadRequest`): returns a presigned `putUrl` and headers for the gzipped canonical JSON. Re-uploading the same session (`sourceKeyHash`) updates the same trace. |
 | POST | `/uploads/:id/complete` | required | Mark the PUT complete; the server verifies, re-redacts and indexes it. Returns `{ traceId, status }`. |
 | GET | `/traces` | optional | Search (see below). Returns `{ items: TraceCard[], nextCursor, total }`. |
-| GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. |
+| GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. `costUsd` is the cost the agent reported; `estimatedCostUsd` is the traces.host list-price estimate, which is partial when `costUnpricedModels` is non-empty. |
 | PATCH | `/traces/:id` | owner | `{ title?, description?, tags?, redactStrings? }`. `redactStrings` replaces every exact occurrence with `[REDACTED_MANUAL_n]` and saves a new revision. |
 | DELETE | `/traces/:id` | owner | Delete the trace, all revisions and cached exports containing it. `204`. |
 | GET | `/traces/:id/content` | optional | The full canonical trace (decompressed JSON). Supports `ETag` / `If-None-Match`. |

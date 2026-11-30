@@ -11,6 +11,7 @@ schema `pgboss`) and calls services from `@traces-host/core-server`.
 | `ranking.hot-refresh`  | every 15 min                 | recomputes `hot_score` for traces published in the last 30 days                                                                           |
 | `cleanup`              | hourly                       | expired exports, orphaned `incoming/` uploads, superseded revision blobs (the Railway bucket has no lifecycle rules)                      |
 | `github.refresh`       | Clerk webhook                | fetches GitHub account creation date for vote eligibility                                                                                 |
+| `pricing.recompute`    | daily 04:00 UTC, `/admin`    | re-estimates traces priced with an older price list (new revision when the estimate changed); one batch per job, continues itself        |
 
 Retries follow `JOB_POLICIES` in core-server; on the last attempt, `trace.process`/`export.build`
 mark the trace/export as failed instead of throwing.

@@ -117,6 +117,8 @@ export function toTraceDetail(v: TraceView): TraceDetail {
     cacheWriteTokens: t.cacheWriteTokens,
     reasoningTokens: t.reasoningTokens,
     costUsd: t.costUsd,
+    estimatedCostUsd: t.estimatedCostUsd,
+    costUnpricedModels: t.costUnpricedModels,
     durationMs: t.durationMs,
     toolKinds: t.toolKinds,
     sizeBytes: t.sizeBytes,

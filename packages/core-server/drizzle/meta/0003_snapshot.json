@@ -1,5 +1,5 @@
 {
-  "id": "27f374bf-bd45-41c8-92ed-f6409fb7e986",
+  "id": "bc368559-bb97-496d-ad91-03ab7beba28f",
   "prevId": "22f8331e-1c76-4489-a8c0-fbc88ce937dc",
   "version": "7",
   "dialect": "postgresql",
@@ -629,13 +629,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
-        },
-        "replacements": {
-          "name": "replacements",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'placeholders'"
         },
         "status": {
           "name": "status",
@@ -1541,6 +1534,25 @@
         "cost_usd": {
           "name": "cost_usd",
           "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_cost_usd": {
+          "name": "estimated_cost_usd",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cost_unpriced_models": {
+          "name": "cost_unpriced_models",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "pricing_version": {
+          "name": "pricing_version",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

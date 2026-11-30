@@ -120,6 +120,7 @@ export type {
 // services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
 export type { ModerationService, RemovalReason, ReportResult } from "./services/moderation.js";
+export type { PricingService, RecomputeResult } from "./services/pricing.js";
 export {
   decideStatus,
   ProcessingError,

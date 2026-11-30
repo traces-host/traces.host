@@ -9,6 +9,7 @@ import {
   formatCost,
   formatDate,
   formatDuration,
+  formatEstimatedCost,
   formatInt,
   formatQuality,
   formatRelative,
@@ -126,6 +127,10 @@ describe("number and date formatting", () => {
     expect(formatDuration(3 * 86_400_000)).toBe("3d 0h");
     expect(formatCost(0.004)).toBe("<$0.01");
     expect(formatCost(1.234)).toBe("$1.23");
+    expect(formatEstimatedCost(1.234)).toBe("≈ $1.23");
+    expect(formatEstimatedCost(0.004)).toBe("≈ <$0.01");
+    expect(formatEstimatedCost(0)).toBe("$0");
+    expect(formatEstimatedCost(null)).toBe("—");
     expect(formatQuality(0.724)).toBe("72%");
     expect(pluralize(1, "trace")).toBe("1 trace");
     expect(pluralize(1200, "trace")).toBe("1,200 traces");

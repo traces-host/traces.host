@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import {
   formatBytes,
-  formatCost,
   formatDate,
   formatDuration,
   formatInt,
@@ -12,6 +11,7 @@ import {
   formatTokens,
 } from "@/lib/format";
 import { categoryTone } from "@/lib/placeholders";
+import { TokenBreakdown } from "./token-breakdown";
 import { AgentBadge } from "./trace-card";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -40,55 +40,6 @@ function Section({
       </div>
       {children}
     </section>
-  );
-}
-
-const TOKEN_PARTS = [
-  { key: "inputTokens", label: "Input", color: "bg-fg/70" },
-  { key: "outputTokens", label: "Output", color: "bg-accent" },
-  { key: "cacheReadTokens", label: "Cache read", color: "bg-fg/20" },
-  { key: "cacheWriteTokens", label: "Cache write", color: "bg-fg/40" },
-] as const;
-
-function TokenBreakdown({ trace }: { trace: TraceDetail }) {
-  const parts = TOKEN_PARTS.map((p) => ({ ...p, value: trace[p.key] })).filter(
-    (p): p is typeof p & { value: number } => p.value !== null && p.value > 0,
-  );
-  const sum = parts.reduce((s, p) => s + p.value, 0);
-  return (
-    <div className="flex flex-col gap-3">
-      {sum > 0 ? (
-        <div
-          className="flex h-1.5 gap-px overflow-hidden rounded-full bg-bg-muted"
-          aria-hidden="true"
-        >
-          {parts.map((p) => (
-            <span
-              key={p.key}
-              className={p.color}
-              style={{ width: `${Math.max(1, (p.value / sum) * 100)}%` }}
-            />
-          ))}
-        </div>
-      ) : null}
-      <dl>
-        {parts.map((p) => (
-          <div key={p.key} className="flex items-center justify-between gap-4 py-1">
-            <dt className="flex items-center gap-2 text-fg-subtle">
-              <span aria-hidden="true" className={cn("h-2 w-2 rounded-[2px]", p.color)} />
-              {p.label}
-            </dt>
-            <dd className="tabular-nums">{formatTokens(p.value)}</dd>
-          </div>
-        ))}
-        {trace.reasoningTokens ? (
-          <Row label="of which reasoning">{formatTokens(trace.reasoningTokens)}</Row>
-        ) : null}
-        {trace.costUsd !== null ? (
-          <Row label="Cost (reported)">{formatCost(trace.costUsd)}</Row>
-        ) : null}
-      </dl>
-    </div>
   );
 }
 

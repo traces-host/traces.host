@@ -1,4 +1,4 @@
-import type { JobName, JobPayloads } from "./queue/jobs.js";
+import { JOB_NAMES, type JobName, type JobPayloads } from "./queue/jobs.js";
 import type { Services } from "./services/index.js";
 
 export interface JobRunContext {
@@ -20,5 +20,16 @@ export function createJobRunner(s: Services): JobRunner {
     "ranking.hot-refresh": () => s.ranking.refreshHotScores(),
     cleanup: () => s.cleanup.run(),
     "github.refresh": (d) => s.users.refreshGithubAge(d.userId),
+    "pricing.recompute": async (d) => {
+      const r = await s.pricing.recomputeStale({ afterId: d.afterId ?? null });
+      // One batch per job keeps each run short; the next batch is a fresh job.
+      if (r.nextCursor)
+        await s.ctx.queue.send(
+          JOB_NAMES.pricingRecompute,
+          { afterId: r.nextCursor },
+          { singletonKey: `pricing:${r.nextCursor}` },
+        );
+      return r;
+    },
   };
 }

@@ -6,6 +6,7 @@ import { createCollectionService } from "./collections.js";
 import { createDeviceService, type MintApiKey } from "./device.js";
 import { createExportService } from "./exports.js";
 import { createModerationService } from "./moderation.js";
+import { createPricingService } from "./pricing.js";
 import { createProcessingService } from "./processing.js";
 import { createRateLimitService } from "./rate-limit.js";
 import { createStatsService } from "./stats.js";
@@ -35,6 +36,7 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
   const cleanup = createCleanupService(ctx, { processing });
   const device = createDeviceService(ctx, { mintApiKey: opts.mintApiKey });
   const stats = createStatsService(ctx);
+  const pricing = createPricingService(ctx);
   return {
     ctx,
     rateLimit,
@@ -50,6 +52,7 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
     cleanup,
     device,
     stats,
+    pricing,
   };
 }
 

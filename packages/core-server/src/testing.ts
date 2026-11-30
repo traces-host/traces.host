@@ -183,6 +183,7 @@ export async function createTestContext(
         "reputation.recompute": (d) => runner["reputation.recompute"](d, { finalAttempt: true }),
         "ranking.hot-refresh": (d) => runner["ranking.hot-refresh"](d, { finalAttempt: true }),
         cleanup: (d) => runner.cleanup(d, { finalAttempt: true }),
+        "pricing.recompute": (d) => runner["pricing.recompute"](d, { finalAttempt: true }),
         // github.refresh needs network; tests call users.refreshGithubAge directly.
       }),
     close: () => pg.close(),
@@ -228,6 +229,7 @@ export function makeTrace(o: TraceFixtureOptions = {}): Trace {
         cache_write_tokens: 0,
         reasoning_tokens: null,
         cost_usd: null,
+        estimated_cost_usd: null,
       },
       content: [
         ...(o.reasoning

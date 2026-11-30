@@ -51,6 +51,8 @@ function traceDetail(status: string, over: Record<string, unknown> = {}) {
     cacheWriteTokens: null,
     reasoningTokens: null,
     costUsd: null,
+    estimatedCostUsd: null,
+    costUnpricedModels: [],
     durationMs: null,
     toolKinds: {},
     sizeBytes: 100,

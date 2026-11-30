@@ -39,6 +39,8 @@ export type ToolKind = z.infer<typeof ToolKind>;
  * - cache_read_tokens / cache_write_tokens: separate from input_tokens.
  * - reasoning_tokens: a subset of output_tokens.
  * - null means "the agent did not report this", never 0.
+ * - cost_usd is what the agent reported; estimated_cost_usd is computed by traces.host from the
+ *   token counts and list prices (null when no token counts or no price were available).
  */
 export const Usage = z.object({
   input_tokens: z.number().int().nonnegative().nullable(),
@@ -47,6 +49,8 @@ export const Usage = z.object({
   cache_write_tokens: z.number().int().nonnegative().nullable(),
   reasoning_tokens: z.number().int().nonnegative().nullable(),
   cost_usd: z.number().nonnegative().nullable(),
+  /** Optional on input so traces produced before this field existed still validate. */
+  estimated_cost_usd: z.number().nonnegative().nullable().default(null),
 });
 export type Usage = z.infer<typeof Usage>;
 
@@ -254,5 +258,6 @@ export function emptyUsage(): Usage {
     cache_write_tokens: null,
     reasoning_tokens: null,
     cost_usd: null,
+    estimated_cost_usd: null,
   };
 }

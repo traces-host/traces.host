@@ -16,6 +16,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli |
 | `packages/redact` | Redaction engine: identity hints, secret rules (betterleaks port), entropy, PII, paths, NER hook, verification |
 | `packages/redact-ner` | Local NER backends (bert-base-NER for the CLI, openai/privacy-filter on the server) via onnxruntime-node |
+| `packages/pricing` | Model price list (generated from LiteLLM + models.dev) and trace cost estimates |
 | `packages/core-server` | DB schema (Drizzle/Postgres), services, search, ranking, exports, storage, queue |
 | `packages/api-contract` | Shared REST request/response schemas |
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |

@@ -1,8 +1,17 @@
+import { parseTrace, type Trace } from "@traces-host/format";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
-import { auditLog, exportsTable, exportTraces, type UserRow, users } from "../db/schema.js";
-import { forbidden, notFound, unauthorized } from "../errors.js";
+import {
+  auditLog,
+  exportsTable,
+  exportTraces,
+  type TraceRow,
+  type UserRow,
+  users,
+} from "../db/schema.js";
+import { conflict, forbidden, notFound, unauthorized } from "../errors.js";
+import { gunzipGuarded } from "../util/gzip.js";
 
 /** Who is making a request. `null` = anonymous. */
 export type Viewer = { userId: string; role: "user" | "admin" } | null;
@@ -59,6 +68,22 @@ export async function invalidateExportsForTraces(
     )
     .returning({ blobKey: exportsTable.blobKey });
   return rows.flatMap((r) => (r.blobKey ? [r.blobKey] : []));
+}
+
+/** Reads and validates the stored canonical blob of a processed trace. */
+export async function readCanonical(
+  ctx: Pick<ServiceContext, "blobs" | "config">,
+  t: Pick<TraceRow, "blobKey" | "sizeBytes">,
+): Promise<Trace> {
+  if (!t.blobKey) throw conflict("This trace has not been processed yet");
+  const stream = await ctx.blobs.getStream(t.blobKey);
+  const { data } = await gunzipGuarded(
+    stream,
+    Math.max(ctx.config.limits.maxDecompressedBytes, t.sizeBytes + 1),
+  );
+  const parsed = parseTrace(JSON.parse(data.toString("utf8")));
+  if (!parsed.ok) throw new Error(`stored trace failed validation: ${parsed.issues[0]}`);
+  return parsed.trace;
 }
 
 /** Best-effort blob deletion after a commit; failures are logged (cleanup retries what it can find). */

@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
     "@traces-host/api-contract",
     "@traces-host/core-server",
     "@traces-host/format",
+    "@traces-host/pricing",
     "@traces-host/redact",
   ],
   // Native / runtime-loaded server deps stay external (installed as direct web dependencies).

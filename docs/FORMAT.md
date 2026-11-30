@@ -17,7 +17,8 @@ Every trace on traces.host is stored and downloaded in one canonical JSON format
     "cache_read_tokens": 410233,
     "cache_write_tokens": 38112,
     "reasoning_tokens": 2210,
-    "cost_usd": 1.92
+    "cost_usd": null,
+    "estimated_cost_usd": 1.92
   },
   "stats": {
     "messages": 64,
@@ -46,7 +47,8 @@ Every trace on traces.host is stored and downloaded in one canonical JSON format
         "cache_read_tokens": 18000,
         "cache_write_tokens": 2100,
         "reasoning_tokens": 120,
-        "cost_usd": null
+        "cost_usd": null,
+        "estimated_cost_usd": 0.018411
       },
       "content": [
         {
@@ -128,9 +130,23 @@ Every trace on traces.host is stored and downloaded in one canonical JSON format
 | `cache_read_tokens`  | Input tokens served from the prompt cache.                                                                                              |
 | `cache_write_tokens` | Input tokens written to the prompt cache.                                                                                               |
 | `reasoning_tokens`   | Reasoning tokens (a subset of `output_tokens`).                                                                                         |
-| `cost_usd`           | Cost as reported by the agent, if any. Not computed by traces.host.                                                                     |
+| `cost_usd`           | Cost as reported by the agent, if any (Pi and OpenCode report one). Never computed by traces.host.                                      |
+| `estimated_cost_usd` | Cost estimated by traces.host from the token counts and the model's API list price. See [Cost estimates](#cost-estimates).              |
 
-`null` always means "the agent did not report this", never zero. Totals treat `null` as unknown: a total is `null` only when no message reported the field.
+For token counts and `cost_usd`, `null` always means "the agent did not report this", never zero. Totals treat `null` as unknown: a total is `null` only when no message reported the field. `estimated_cost_usd` is `null` when there were no token counts or no price for the model.
+
+### Cost estimates
+
+traces.host sets `estimated_cost_usd` on every assistant message, every subagent and the trace total when it processes an upload. It never changes `cost_usd`.
+
+- **Prices** come from a bundled list generated from [LiteLLM](https://github.com/BerriAI/litellm) and [models.dev](https://models.dev) (both MIT-licensed). It covers more than 300 providers: first-party APIs, Bedrock, Vertex AI, Azure, OpenRouter, Fireworks, Together, Groq, DeepInfra and many more.
+- **Model ids** match in any common spelling: `claude-sonnet-4-5-20250929`, `anthropic/claude-sonnet-4.5` (OpenRouter), `openrouter/…` and `fireworks_ai/…` route prefixes, `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (Bedrock), `claude-sonnet-4-5@20250929` (Vertex), `accounts/fireworks/models/…`, `models/gemini-2.5-pro`. A provider named in the id is preferred, otherwise the model vendor's own price. OpenRouter `:free` variants cost $0.
+- **Math** (USD): `input × input price + cache_read × cache-read price + cache_write × cache-write price + output × output price`. Reasoning tokens are already part of output. A missing cache price falls back to the input price. Long-context tiers (for example above 200k prompt tokens) apply per message, based on `input + cache_read + cache_write`.
+- **Usage no message carries** (side calls the agent only counted in the session total) is priced with the trace's most used model.
+- **Unknown models**: messages whose model has no price get `null`. The trace total then covers only the priced messages; the site lists the models it left out.
+- **Limits**: estimates use standard list prices. They do not reflect subscriptions, negotiated discounts, batch/flex/priority tiers, or price changes since the session. All cache writes are priced at the 5-minute rate, because the format keeps one `cache_write_tokens` count.
+
+When the price list is refreshed, stored traces are re-estimated in the background, which writes a new revision.
 
 ## Stats
 
