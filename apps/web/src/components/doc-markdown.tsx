@@ -66,7 +66,7 @@ const components: Components = {
 /** Server-rendered Markdown for our own docs (trusted, but raw HTML is still not rendered). */
 export function DocMarkdown({ source }: { source: string }) {
   return (
-    <div className="prose-th">
+    <div className="prose-th prose-docs">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
         {source}
       </ReactMarkdown>

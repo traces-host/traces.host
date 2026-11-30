@@ -219,7 +219,8 @@
     margin-top: 0;
   }
   .prose-th h1 {
-    @apply mt-8 mb-4 text-3xl font-semibold tracking-tight;
+    /* Same scale as the trace page title, so docs don't out-shout every other page's h1. */
+    @apply mt-8 mb-4 text-2xl leading-tight font-semibold tracking-tight sm:text-[28px];
   }
   .prose-th h2 {
     @apply mt-12 mb-3 text-xl font-semibold tracking-tight;
@@ -254,17 +255,34 @@
   }
   .prose-th :not(pre) > code {
     @apply rounded-[5px] border border-border bg-bg-muted px-[0.3em] py-[0.05em] font-mono text-[0.85em];
+    /* A chip that wraps keeps its padding and border on both lines. */
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
   }
+  /*
+   * Tables scroll horizontally instead of squeezing columns. `overflow-wrap: anywhere` (inherited
+   * from .prose-th) lowers every cell's min-content width to a single character, which let the
+   * auto table layout break headers and code mid-word; `break-word` wraps the same overflow
+   * without affecting column sizing.
+   */
   .prose-th table {
-    @apply block w-full overflow-x-auto text-sm;
+    @apply block w-full overflow-x-auto text-sm leading-6;
     border-collapse: collapse;
+    overflow-wrap: break-word;
   }
   .prose-th th,
   .prose-th td {
-    @apply border-b border-border px-3 py-2 text-left align-top first:pl-0;
+    @apply border-b border-border px-3 py-2.5 text-left align-top first:pl-0 last:pr-0;
   }
   .prose-th th {
-    @apply font-medium text-fg-muted;
+    @apply border-border-strong pt-0 font-medium whitespace-nowrap text-fg-muted;
+  }
+  .prose-th td code {
+    @apply whitespace-nowrap;
+  }
+  /* Docs tables lead with a short key column (a command, field or step name); keep it readable. */
+  .prose-docs td:first-child {
+    min-width: 9rem;
   }
   .prose-th hr {
     @apply my-10 border-border;
