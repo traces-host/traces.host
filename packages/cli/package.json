@@ -1,6 +1,6 @@
 {
   "name": "@traces-host/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Upload coding-agent traces (Claude Code, Codex, Pi, OpenCode, Gemini CLI) to traces.host with thorough local redaction.",
   "license": "MIT",
   "repository": {
