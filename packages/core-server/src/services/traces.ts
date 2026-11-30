@@ -234,17 +234,18 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       canonical = r.trace;
       manualCount = r.count;
     }
-    const counts: Record<string, number> = { ...(canonical.redaction?.counts ?? {}) };
-    if (manualCount > 0) counts.manual = (counts.manual ?? 0) + manualCount;
+    // applyManualRedactions already adds its count to `redaction.counts.manual`; only a trace
+    // that had no redaction summary at all needs one created here.
     canonical = refreshDerived({
       ...canonical,
       id: t.id,
-      redaction: canonical.redaction
-        ? { ...canonical.redaction, counts }
-        : manualCount > 0
-          ? { redactor_version: "manual", counts, passes: ["manual"] }
-          : null,
+      redaction:
+        canonical.redaction ??
+        (manualCount > 0
+          ? { redactor_version: "manual", counts: { manual: manualCount }, passes: ["manual"] }
+          : null),
     });
+    const counts: Record<string, number> = { ...(canonical.redaction?.counts ?? {}) };
     const revision = t.revision + 1;
     const { gz, json, jsonBytes } = gzipJson(canonical);
     const blobKey = blobKeys.traceRevision(t.id, revision);

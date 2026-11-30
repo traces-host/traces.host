@@ -10,6 +10,7 @@ import type { BlobStore } from "./storage/blob-store.js";
 /** Redaction engine entry points, injected so tests can mock them. */
 export interface RedactDeps {
   redactTrace(trace: Trace, opts: RedactOptions): Promise<RedactResult>;
+  /** Also adds `count` to the returned trace's `redaction.counts.manual`. */
   applyManualRedactions(trace: Trace, strings: string[]): { trace: Trace; count: number };
   /** Server NER backend (privacy-filter). null → rules-only server pass. */
   ner: NerBackend | null;

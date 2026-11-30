@@ -1,5 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ReplacementShape } from "@traces-host/format";
+import { applyManualRedactions } from "@traces-host/redact";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeRedaction, schema, toTraceDetail } from "../src/index.js";
@@ -293,6 +294,32 @@ describe("upload pipeline", () => {
     const desc = await t.services.traces.update(r.traceId, viewer, { description: "notes" });
     expect(desc.trace.revision).toBe(3);
     expect(desc.trace.description).toBe("notes");
+  });
+
+  it("counts each manual redaction once with the real redactor", async () => {
+    t.redact.applyManualRedactions = applyManualRedactions;
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const r = await uploadTrace(
+      t,
+      jmarlow.id,
+      makeTrace({ title: "Zebra", prompt: "Ask Jane Doe and Max Roe about the zebra migration" }),
+    );
+    const first = await t.services.traces.update(r.traceId, viewer, {
+      redactStrings: ["Jane Doe"],
+    });
+    expect(first.trace.redactionCounts.manual).toBe(1);
+    expect((await t.services.traces.getContent(r.traceId, viewer)).redaction?.counts.manual).toBe(
+      1,
+    );
+
+    const second = await t.services.traces.update(r.traceId, viewer, {
+      redactStrings: ["Max Roe"],
+    });
+    expect(second.trace.redactionCounts.manual).toBe(2);
+    const content = await t.services.traces.getContent(r.traceId, viewer);
+    expect(content.redaction?.counts.manual).toBe(2);
+    expect(JSON.stringify(content)).toContain("[REDACTED_MANUAL_2]");
   });
 
   it("downloads canonical and cached openai-chat conversions", async () => {
