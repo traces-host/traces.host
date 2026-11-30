@@ -29,6 +29,7 @@ export function WindowedList<T>({
   estimate,
   renderItem,
   gap = 16,
+  gapAfter,
   overscanPx = 1200,
   onReady,
 }: {
@@ -37,6 +38,8 @@ export function WindowedList<T>({
   estimate: (item: T) => number;
   renderItem: (item: T, index: number) => ReactNode;
   gap?: number;
+  /** Per-item spacing below item `index` (defaults to `gap`). */
+  gapAfter?: (index: number) => number;
   overscanPx?: number;
   onReady?: (handle: WindowedListHandle) => void;
 }) {
@@ -45,10 +48,10 @@ export function WindowedList<T>({
   const heights = useMemo(() => {
     const h = new Float64Array(items.length);
     items.forEach((it, i) => {
-      h[i] = estimate(it) + gap;
+      h[i] = estimate(it) + (gapAfter ? gapAfter(i) : gap);
     });
     return h;
-  }, [items, estimate, gap]);
+  }, [items, estimate, gap, gapAfter]);
   const [version, setVersion] = useState(0);
   const offsets = useMemo(() => {
     void version;
@@ -188,9 +191,13 @@ export function WindowedList<T>({
 
   if (!windowed) {
     return (
-      <div ref={containerRef} className="flex flex-col" style={{ gap }}>
+      <div ref={containerRef} className="flex flex-col">
         {items.map((it, i) => (
-          <div key={getKey(it, i)} data-row-index={i}>
+          <div
+            key={getKey(it, i)}
+            data-row-index={i}
+            style={{ paddingBottom: i < items.length - 1 ? (gapAfter ? gapAfter(i) : gap) : 0 }}
+          >
             {renderItem(it, i)}
           </div>
         ))}
@@ -213,7 +220,7 @@ export function WindowedList<T>({
             key={getKey(it, i)}
             ref={measureRef(i)}
             data-row-index={i}
-            style={{ paddingBottom: gap }}
+            style={{ paddingBottom: gapAfter ? gapAfter(i) : gap }}
           >
             {renderItem(it, i)}
           </div>
