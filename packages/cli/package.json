@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Upload coding-agent traces (Claude Code, Codex, Pi, OpenCode, Gemini CLI) to traces.host with thorough local redaction.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/traces-host/traces.host.git",
+    "directory": "packages/cli"
+  },
   "type": "module",
   "bin": {
     "traces": "./dist/index.js"
