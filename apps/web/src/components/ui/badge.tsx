@@ -3,14 +3,15 @@ import { cn } from "@/lib/cn";
 
 export type BadgeTone = "neutral" | "accent" | "danger" | "warn" | "info" | "success" | "outline";
 
+/* Static label styled after a compact M3 chip: small shape, label type, container colors. */
 const tones: Record<BadgeTone, string> = {
-  neutral: "bg-bg-muted text-fg-muted",
-  accent: "bg-accent-subtle text-accent-text",
-  danger: "bg-danger-subtle text-danger-text",
-  warn: "bg-warn-subtle text-warn-text",
-  info: "bg-info-subtle text-info-text",
-  success: "bg-success-subtle text-success-text",
-  outline: "text-fg-muted shadow-[inset_0_0_0_1px_var(--border-strong)]",
+  neutral: "bg-surface-container-high text-on-surface-variant",
+  accent: "bg-primary-container text-on-primary-container",
+  danger: "bg-error-container text-on-error-container",
+  warn: "bg-warning-container text-on-warning-container",
+  info: "bg-info-container text-on-info-container",
+  success: "bg-success-container text-on-success-container",
+  outline: "text-on-surface-variant shadow-[inset_0_0_0_1px_var(--md-outline-variant)]",
 };
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
@@ -21,7 +22,7 @@ export function Badge({ tone = "neutral", className, ...rest }: BadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex h-5 max-w-full shrink-0 items-center gap-1 truncate rounded-[5px] px-1.5 text-xs font-medium",
+        "inline-flex h-6 max-w-full shrink-0 items-center gap-1 truncate rounded-sm px-2 text-label-medium",
         tones[tone],
         className,
       )}

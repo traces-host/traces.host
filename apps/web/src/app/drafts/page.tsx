@@ -31,7 +31,7 @@ export default async function DraftsPage() {
           <>
             Uploads from the CLI land here, visible only to you. Review the redactions, then
             publish. Published traces live in{" "}
-            <Link href="/dashboard/traces" className="text-fg underline decoration-border-strong">
+            <Link href="/dashboard/traces" className="text-on-surface underline decoration-outline">
               your dashboard
             </Link>
             .

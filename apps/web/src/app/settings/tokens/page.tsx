@@ -46,7 +46,7 @@ export default async function TokensPage() {
         title="CLI sessions"
         description="How the traces CLI stays signed in on each machine."
       >
-        <div className="flex flex-col gap-3 text-sm leading-relaxed text-fg-muted">
+        <div className="flex flex-col gap-3 text-body-medium text-on-surface-variant">
           <p>
             <Code>traces login</Code> signs the CLI in through Clerk&apos;s OAuth device flow. The
             short-lived access token and refresh token stay in your OS keychain; traces.host never
@@ -78,12 +78,12 @@ export default async function TokensPage() {
           <ApiKeyList keys={active} />
         )}
         {inactive.length ? (
-          <details className="details-reset group text-sm">
-            <summary className="inline-flex cursor-pointer items-center gap-1 text-fg-muted hover:text-fg">
-              <ChevronRightIcon className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+          <details className="details-reset group text-body-medium">
+            <summary className="state-layer -ml-3 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label-large text-on-surface-variant">
+              <ChevronRightIcon className="h-[18px] w-[18px] transition-transform group-open:rotate-90" />
               Revoked and expired ({inactive.length})
             </summary>
-            <div className="mt-3">
+            <div className="mt-2">
               <ApiKeyList keys={inactive} />
             </div>
           </details>
@@ -94,5 +94,9 @@ export default async function TokensPage() {
 }
 
 function Code({ children }: { children: React.ReactNode }) {
-  return <code className="font-mono text-[13px] text-fg">{children}</code>;
+  return (
+    <code className="rounded-xs bg-surface-container-high px-1 py-0.5 font-mono text-[0.9em] text-on-surface">
+      {children}
+    </code>
+  );
 }

@@ -13,6 +13,7 @@ import { AgentBadge, MetaLine, StatusBadge } from "@/components/trace/trace-card
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Card } from "@/components/ui/card";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
@@ -55,22 +56,23 @@ export default async function DraftPage({ params }: Props) {
     <div className="flex flex-col gap-8">
       {processing ? <AutoRefresh /> : null}
       <header className="flex flex-col gap-4">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-fg-subtle">
-          <Link href="/drafts" className="hover:text-fg">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex items-center gap-1 text-label-large text-on-surface-variant"
+        >
+          <Link href="/drafts" className="hover:text-on-surface hover:underline">
             Drafts
           </Link>
-          <ChevronRightIcon className="h-3.5 w-3.5" />
-          <span className="truncate text-fg-muted" aria-current="page">
+          <ChevronRightIcon className="h-4 w-4 text-on-surface-subtle" />
+          <span className="truncate text-on-surface" aria-current="page">
             {detail.title || "Untitled trace"}
           </span>
         </nav>
         <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
           <div className="flex min-w-0 flex-1 basis-96 flex-col gap-2">
-            <h1 className="text-2xl leading-tight font-semibold tracking-tight">
-              {detail.title || "Untitled trace"}
-            </h1>
+            <h1 className="text-headline-medium">{detail.title || "Untitled trace"}</h1>
             <MetaLine
-              className="text-sm"
+              className="text-body-medium"
               items={[
                 <StatusBadge key="s" status={detail.status} />,
                 detail.blocked ? (
@@ -149,7 +151,7 @@ export default async function DraftPage({ params }: Props) {
           {view.trace.blobKey ? (
             <RedactableConversation trace={detail} initial={initial} editable={editable} />
           ) : (
-            <p className="rounded-lg border border-dashed border-border-strong px-6 py-12 text-center text-sm text-fg-muted">
+            <p className="rounded-lg bg-surface-container-low px-6 py-12 text-center text-body-medium text-on-surface-variant">
               {processing
                 ? "The conversation appears here once processing finishes."
                 : "No processed content is available."}
@@ -160,12 +162,14 @@ export default async function DraftPage({ params }: Props) {
           aria-label="Draft details"
           className="flex flex-col gap-8 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pr-1"
         >
-          <section aria-labelledby="details-h" className="rounded-lg border border-border p-4">
-            <h2 id="details-h" className="mb-4 text-sm font-semibold">
-              Details
-            </h2>
-            <DraftDetailsForm trace={detail} disabled={!editable} />
-          </section>
+          <Card>
+            <section aria-labelledby="details-h" className="p-4">
+              <h2 id="details-h" className="mb-4 text-title-medium">
+                Details
+              </h2>
+              <DraftDetailsForm trace={detail} disabled={!editable} />
+            </section>
+          </Card>
           <MetadataSidebar trace={detail} />
         </aside>
       </div>

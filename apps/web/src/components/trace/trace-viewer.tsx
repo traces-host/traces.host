@@ -4,7 +4,7 @@ import type { Trace } from "@traces-host/format";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
-import { ChevronDownIcon } from "@/components/ui/icons";
+import { CheckIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { ApiClientError, api, errorMessage } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { buildRows, estimateRowHeight, type TraceRow } from "@/lib/trace-rows";
@@ -71,10 +71,10 @@ export function TraceViewer({
   if (!trace) {
     return (
       <div
-        className="flex items-center gap-2.5 rounded-lg border border-border px-4 py-10 text-sm text-fg-muted"
+        className="flex items-center gap-2.5 rounded-md bg-surface-container-low px-4 py-10 text-body-medium text-on-surface-variant"
         aria-busy="true"
       >
-        <Spinner className="text-fg-subtle" /> Loading conversation…
+        <Spinner className="text-on-surface-subtle" /> Loading conversation…
       </div>
     );
   }
@@ -114,8 +114,8 @@ function Conversation({ trace }: { trace: Trace }) {
 
   return (
     <ViewerPrefsContext.Provider value={prefs}>
-      <div className="sticky top-14 z-20 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-header py-2.5 backdrop-blur-md">
-        <span className="text-[13px] text-fg-subtle tabular-nums">
+      <div className="sticky top-16 z-20 mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-outline-variant bg-surface py-2.5">
+        <span className="text-body-medium text-on-surface-subtle tabular-nums">
           {turns} {turns === 1 ? "turn" : "turns"} · {rows.length.toLocaleString("en-US")} blocks
           {rows.length > WINDOWING_THRESHOLD ? (
             <span className="sr-only"> (rendered progressively as you scroll)</span>
@@ -126,7 +126,7 @@ function Conversation({ trace }: { trace: Trace }) {
             <label className="relative">
               <span className="sr-only">Jump to turn</span>
               <select
-                className="h-7 cursor-pointer appearance-none rounded-md border border-border bg-bg pr-7 pl-2.5 text-[13px] text-fg-muted transition-colors hover:border-border-strong hover:text-fg"
+                className="state-layer h-8 cursor-pointer appearance-none rounded-sm border border-outline-variant bg-transparent pr-8 pl-3 text-label-large text-on-surface-variant"
                 defaultValue=""
                 onChange={(e) => {
                   const n = Number.parseInt(e.target.value, 10);
@@ -146,7 +146,7 @@ function Conversation({ trace }: { trace: Trace }) {
                   </option>
                 ))}
               </select>
-              <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle" />
+              <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-on-surface-variant" />
             </label>
           ) : null}
           <ToggleChip
@@ -172,7 +172,9 @@ function Conversation({ trace }: { trace: Trace }) {
         </div>
       </div>
       {rows.length === 0 ? (
-        <p className="py-10 text-center text-sm text-fg-muted">This trace has no messages.</p>
+        <p className="py-10 text-center text-body-medium text-on-surface-variant">
+          This trace has no messages.
+        </p>
       ) : (
         <WindowedList
           items={rows}
@@ -186,6 +188,7 @@ function Conversation({ trace }: { trace: Trace }) {
   );
 }
 
+/** M3 filter chip: outlined at rest, secondary-container with a check when selected. */
 function ToggleChip({
   pressed,
   onClick,
@@ -201,12 +204,13 @@ function ToggleChip({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 items-center rounded-md border px-2.5 text-[13px] transition-colors",
+        "state-layer inline-flex h-8 items-center gap-2 rounded-sm border px-3 text-label-large",
         pressed
-          ? "border-border-strong bg-bg-muted text-fg"
-          : "border-border bg-bg text-fg-muted hover:border-border-strong hover:text-fg",
+          ? "border-transparent bg-secondary-container pl-2 text-on-secondary-container"
+          : "border-outline-variant text-on-surface-variant",
       )}
     >
+      {pressed ? <CheckIcon className="h-[18px] w-[18px]" /> : null}
       {children}
     </button>
   );

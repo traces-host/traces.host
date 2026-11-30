@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AdminForm } from "@/components/admin/admin-form";
 import { StatusBadge } from "@/components/trace/trace-card";
 import { Badge } from "@/components/ui/badge";
+import { Card, cardClasses } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input, Select } from "@/components/ui/input";
 import { PageHeader, SectionHeader } from "@/components/ui/page-header";
@@ -74,34 +75,34 @@ export default async function AdminPage() {
       <section aria-labelledby="reports-h" className="flex flex-col gap-3">
         <SectionHeader id="reports-h" title={`Open reports (${reports.length})`} />
         {reports.length ? (
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className={cardClasses({ className: "divide-y divide-outline-variant" })}>
             {reports.map((r) => {
               const v = r.traceId ? views.get(r.traceId) : undefined;
               return (
-                <li key={r.id} className="flex flex-col gap-2.5 p-4">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                <li key={r.id} className="flex flex-col gap-3 px-4 py-4">
+                  <div className="flex flex-wrap items-center gap-2 text-body-medium">
                     <Badge tone={r.reason.endsWith("_leak") ? "danger" : "warn"}>{r.reason}</Badge>
                     {r.status === "auto_quarantined" ? (
                       <Badge tone="info">auto-quarantined</Badge>
                     ) : null}
-                    <span className="text-fg-subtle">
+                    <span className="text-on-surface-subtle">
                       {formatRelative(r.createdAt.toISOString())}
                     </span>
-                    <span className="font-mono text-xs text-fg-subtle">{r.id}</span>
+                    <span className="font-mono text-body-small text-on-surface-subtle">{r.id}</span>
                   </div>
                   {v ? (
-                    <p className="text-sm">
+                    <p className="text-body-large">
                       <Link href={`/t/${v.trace.id}`} className="font-medium hover:underline">
                         {v.trace.title || "Untitled trace"}
                       </Link>{" "}
-                      <span className="text-fg-muted">by @{v.author.username}</span>{" "}
+                      <span className="text-on-surface-variant">by @{v.author.username}</span>{" "}
                       <StatusBadge status={v.trace.status} />
                     </p>
                   ) : (
-                    <p className="text-sm text-fg-muted">Trace deleted.</p>
+                    <p className="text-body-medium text-on-surface-variant">Trace deleted.</p>
                   )}
                   {r.details ? (
-                    <p className="border-l-2 border-border-strong pl-3 text-sm whitespace-pre-line text-fg-muted">
+                    <p className="border-l-4 border-outline-variant pl-3 text-body-medium whitespace-pre-line text-on-surface-variant">
                       {r.details}
                     </p>
                   ) : null}
@@ -138,22 +139,26 @@ export default async function AdminPage() {
       <section aria-labelledby="q-h" className="flex flex-col gap-3">
         <SectionHeader id="q-h" title={`Quarantined traces (${quarantined.length})`} />
         {quarantined.length ? (
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className={cardClasses({ className: "divide-y divide-outline-variant" })}>
             {quarantined.map((t) => {
               const v = views.get(t.id);
               return (
-                <li key={t.id} className="flex flex-col gap-2.5 p-4">
-                  <p className="text-sm">
+                <li key={t.id} className="flex flex-col gap-3 px-4 py-4">
+                  <p className="text-body-large">
                     <Link href={`/t/${t.id}`} className="font-medium hover:underline">
                       {t.title || "Untitled trace"}
                     </Link>{" "}
-                    {v ? <span className="text-fg-muted">by @{v.author.username}</span> : null}{" "}
-                    <span className="text-fg-subtle">
+                    {v ? (
+                      <span className="text-on-surface-variant">by @{v.author.username}</span>
+                    ) : null}{" "}
+                    <span className="text-on-surface-subtle">
                       · {t.quarantinedAt ? formatRelative(t.quarantinedAt.toISOString()) : ""}
                     </span>
                   </p>
                   {t.quarantineReason ? (
-                    <p className="text-sm text-fg-muted">Reason: {t.quarantineReason}</p>
+                    <p className="text-body-medium text-on-surface-variant">
+                      Reason: {t.quarantineReason}
+                    </p>
                   ) : null}
                   <div className="flex flex-wrap gap-2">
                     <AdminForm op="restore" hidden={{ traceId: t.id }} submitLabel="Restore" />
@@ -170,8 +175,8 @@ export default async function AdminPage() {
 
       <section aria-labelledby="users-h" className="grid gap-4 md:grid-cols-2">
         <SectionHeader id="users-h" title="Users and votes" className="md:col-span-2" />
-        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
-          <h3 className="text-sm font-medium">Ban</h3>
+        <Card className="flex flex-col gap-3 p-4">
+          <h3 className="text-title-medium">Ban</h3>
           <AdminForm
             op="ban"
             submitLabel="Ban"
@@ -202,9 +207,9 @@ export default async function AdminPage() {
               className="w-36"
             />
           </AdminForm>
-        </div>
-        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
-          <h3 className="text-sm font-medium">Void votes</h3>
+        </Card>
+        <Card className="flex flex-col gap-3 p-4">
+          <h3 className="text-title-medium">Void votes</h3>
           <AdminForm
             op="voidUserVotes"
             submitLabel="Void votes cast by user"
@@ -231,24 +236,24 @@ export default async function AdminPage() {
               className="w-44"
             />
           </AdminForm>
-        </div>
+        </Card>
       </section>
 
       <section aria-labelledby="pricing-h" className="flex flex-col gap-3">
         <SectionHeader id="pricing-h" title="Cost estimates" />
-        <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
-          <p className="text-sm text-fg-muted">
+        <Card className="flex flex-col gap-3 p-4">
+          <p className="text-body-medium text-on-surface-variant">
             Price list from {PRICES_GENERATED_AT} (
-            <span className="font-mono text-xs">{PRICING_VERSION}</span>). Traces estimated with an
-            older price list are re-estimated daily; run it now after a deploy that refreshed
-            prices.
+            <span className="font-mono text-body-small">{PRICING_VERSION}</span>). Traces estimated
+            with an older price list are re-estimated daily; run it now after a deploy that
+            refreshed prices.
           </p>
           <AdminForm
             op="recomputePricing"
             submitLabel="Recompute stale estimates"
             confirm="Re-estimate every trace priced with an older price list?"
           />
-        </div>
+        </Card>
       </section>
     </div>
   );

@@ -14,7 +14,7 @@ export default async function DashboardCollectionsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
-        <p className="text-sm text-fg-muted">
+        <p className="text-body-medium text-on-surface-variant">
           Curated sets of traces you can share or export as a dataset.
         </p>
         <NewCollectionButton />

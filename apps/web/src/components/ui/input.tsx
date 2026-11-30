@@ -7,32 +7,37 @@ import type {
 import { cn } from "@/lib/cn";
 import { ChevronDownIcon } from "./icons";
 
+/*
+ * M3 outlined text field at dense height (40px): extra-small shape, outline-colored border that
+ * darkens on hover and becomes a 2px primary border on focus (drawn with an inset shadow so the
+ * text doesn't shift). Error state uses the error color.
+ */
 const field =
-  "w-full rounded-md border border-border bg-bg px-3 text-sm text-fg placeholder:text-fg-subtle shadow-[0_1px_1px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] duration-100 hover:border-border-strong focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/15 disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger aria-invalid:focus-visible:ring-danger/15";
+  "w-full rounded-xs border border-outline bg-transparent px-3 text-body-large text-on-surface placeholder:text-on-surface-subtle transition-[border-color,box-shadow] hover:border-on-surface focus-visible:border-primary focus-visible:shadow-[inset_0_0_0_1px_var(--md-primary)] focus-visible:outline-none disabled:cursor-not-allowed disabled:border-on-surface/12 disabled:text-on-surface/38 aria-invalid:border-error aria-invalid:focus-visible:shadow-[inset_0_0_0_1px_var(--md-error)]";
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn(field, "h-9", className)} {...rest} />;
+  return <input className={cn(field, "h-10", className)} {...rest} />;
 }
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={cn(field, "min-h-24 py-2 leading-6", className)} {...rest} />;
+  return <textarea className={cn(field, "min-h-24 py-2", className)} {...rest} />;
 }
 
-/** Native select (accessible by default), styled to match the inputs. */
+/** Native select (accessible by default), styled as an M3 outlined field. */
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <div className={cn("relative", className)}>
-      <select className={cn(field, "h-9 cursor-pointer appearance-none pr-8")} {...rest}>
+      <select className={cn(field, "h-10 cursor-pointer appearance-none pr-9")} {...rest}>
         {children}
       </select>
-      <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-fg-subtle" />
+      <ChevronDownIcon className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-on-surface-variant" />
     </div>
   );
 }
 
 export function Label({ className, ...rest }: LabelHTMLAttributes<HTMLLabelElement>) {
   // biome-ignore lint/a11y/noLabelWithoutControl: callers pass htmlFor or nest the control
-  return <label className={cn("text-[13px] font-medium text-fg", className)} {...rest} />;
+  return <label className={cn("text-label-large text-on-surface-variant", className)} {...rest} />;
 }
 
 export function Checkbox({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
@@ -40,7 +45,7 @@ export function Checkbox({ className, ...rest }: InputHTMLAttributes<HTMLInputEl
     <input
       type="checkbox"
       className={cn(
-        "h-4 w-4 shrink-0 cursor-pointer rounded border-border-strong accent-[var(--accent)]",
+        "h-[18px] w-[18px] shrink-0 cursor-pointer rounded-[2px] accent-[var(--md-primary)]",
         className,
       )}
       {...rest}
@@ -48,7 +53,7 @@ export function Checkbox({ className, ...rest }: InputHTMLAttributes<HTMLInputEl
   );
 }
 
-/** Label + control + hint, stacked. */
+/** Label + control + supporting text, stacked (M3 outlined field with the label above). */
 export function Field({
   label,
   htmlFor,
@@ -72,5 +77,5 @@ export function Field({
 }
 
 export function FieldHint({ className, ...rest }: React.HTMLAttributes<HTMLParagraphElement>) {
-  return <p className={cn("text-xs leading-5 text-fg-subtle", className)} {...rest} />;
+  return <p className={cn("text-body-small text-on-surface-variant", className)} {...rest} />;
 }

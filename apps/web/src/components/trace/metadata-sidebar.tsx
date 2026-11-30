@@ -18,8 +18,8 @@ import { AgentBadge } from "./trace-card";
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-1">
-      <dt className="shrink-0 text-fg-subtle">{label}</dt>
-      <dd className="min-w-0 text-right text-fg tabular-nums">{children}</dd>
+      <dt className="shrink-0 text-on-surface-subtle">{label}</dt>
+      <dd className="min-w-0 text-right text-on-surface tabular-nums">{children}</dd>
     </div>
   );
 }
@@ -34,10 +34,12 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="border-t border-border pt-4 first:border-t-0 first:pt-0">
+    <section className="border-t border-outline-variant pt-4 first:border-t-0 first:pt-0">
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h2 className="text-[13px] font-medium text-fg">{title}</h2>
-        {aside ? <span className="text-xs text-fg-subtle tabular-nums">{aside}</span> : null}
+        <h2 className="text-title-small text-on-surface">{title}</h2>
+        {aside ? (
+          <span className="text-body-small text-on-surface-subtle tabular-nums">{aside}</span>
+        ) : null}
       </div>
       {children}
     </section>
@@ -45,10 +47,10 @@ function Section({
 }
 
 const TOKEN_PARTS = [
-  { key: "inputTokens", label: "Input", color: "bg-fg/70" },
-  { key: "outputTokens", label: "Output", color: "bg-accent" },
-  { key: "cacheReadTokens", label: "Cache read", color: "bg-fg/20" },
-  { key: "cacheWriteTokens", label: "Cache write", color: "bg-fg/40" },
+  { key: "inputTokens", label: "Input", color: "bg-on-surface/70" },
+  { key: "outputTokens", label: "Output", color: "bg-primary" },
+  { key: "cacheReadTokens", label: "Cache read", color: "bg-on-surface/20" },
+  { key: "cacheWriteTokens", label: "Cache write", color: "bg-on-surface/40" },
 ] as const;
 
 function TokenBreakdown({ trace }: { trace: TraceDetail }) {
@@ -60,7 +62,7 @@ function TokenBreakdown({ trace }: { trace: TraceDetail }) {
     <div className="flex flex-col gap-3">
       {sum > 0 ? (
         <div
-          className="flex h-1.5 gap-px overflow-hidden rounded-full bg-bg-muted"
+          className="flex h-1.5 gap-px overflow-hidden rounded-full bg-surface-container"
           aria-hidden="true"
         >
           {parts.map((p) => (
@@ -75,7 +77,7 @@ function TokenBreakdown({ trace }: { trace: TraceDetail }) {
       <dl>
         {parts.map((p) => (
           <div key={p.key} className="flex items-center justify-between gap-4 py-1">
-            <dt className="flex items-center gap-2 text-fg-subtle">
+            <dt className="flex items-center gap-2 text-on-surface-subtle">
               <span aria-hidden="true" className={cn("h-2 w-2 rounded-[2px]", p.color)} />
               {p.label}
             </dt>
@@ -93,7 +95,7 @@ function TokenBreakdown({ trace }: { trace: TraceDetail }) {
         ) : null}
       </dl>
       {trace.estimatedCostUsd !== null || trace.costUnpricedModels.length ? (
-        <div className="flex flex-col gap-1 text-xs text-fg-subtle">
+        <div className="flex flex-col gap-1 text-body-small text-on-surface-subtle">
           {trace.estimatedCostUsd !== null ? (
             <p>
               Estimated from token counts at API list prices; subscriptions, discounts and batch or
@@ -113,10 +115,10 @@ function TokenBreakdown({ trace }: { trace: TraceDetail }) {
 }
 
 const TONE_DOT = {
-  danger: "bg-danger",
-  warn: "bg-warn",
+  danger: "bg-error",
+  warn: "bg-warning",
   info: "bg-info",
-  neutral: "bg-fg-subtle",
+  neutral: "bg-on-surface-subtle",
 } as const;
 
 /** Trace facts: agent, models, tokens (incl. cache/reasoning), cost, tools, redactions, risk flags. */
@@ -130,14 +132,16 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
   const published = trace.status === "published";
 
   return (
-    <div className="flex flex-col gap-5 text-[13px] leading-5">
+    <div className="flex flex-col gap-5 text-body-medium">
       <Section title="Session">
         <dl>
           <Row label="Agent">
             <span className="inline-flex items-center gap-1.5">
               <AgentBadge agent={trace.agent} />
               {trace.agentVersion ? (
-                <span className="font-mono text-xs text-fg-subtle">{trace.agentVersion}</span>
+                <span className="font-mono text-body-small text-on-surface-subtle">
+                  {trace.agentVersion}
+                </span>
               ) : null}
             </span>
           </Row>
@@ -145,7 +149,7 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
             <Row label={trace.models.length === 1 ? "Model" : "Models"}>
               <span className="flex flex-col items-end gap-0.5">
                 {trace.models.map((m) => (
-                  <span key={m} className="font-mono text-xs break-all">
+                  <span key={m} className="font-mono text-body-small break-all">
                     {m}
                   </span>
                 ))}
@@ -172,10 +176,13 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
             <ul className="flex flex-col gap-1.5">
               {toolKinds.map(([k, n]) => (
                 <li key={k} className="grid grid-cols-[5rem_1fr_auto] items-center gap-3">
-                  <span className="truncate text-fg-subtle">{k}</span>
-                  <span className="h-1 overflow-hidden rounded-full bg-bg-muted" aria-hidden="true">
+                  <span className="truncate text-on-surface-subtle">{k}</span>
+                  <span
+                    className="h-1 overflow-hidden rounded-full bg-surface-container"
+                    aria-hidden="true"
+                  >
                     <span
-                      className="block h-full rounded-full bg-fg/35"
+                      className="block h-full rounded-full bg-on-surface/35"
                       style={{ width: `${maxTool ? (n / maxTool) * 100 : 0}%` }}
                     />
                   </span>
@@ -201,7 +208,7 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
           <ul className="flex flex-col">
             {redactions.map(([cat, n]) => (
               <li key={cat} className="flex items-center justify-between gap-3 py-1">
-                <span className="flex min-w-0 items-center gap-2 text-fg-subtle">
+                <span className="flex min-w-0 items-center gap-2 text-on-surface-subtle">
                   <span
                     aria-hidden="true"
                     className={cn(
@@ -216,10 +223,12 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
             ))}
           </ul>
         ) : (
-          <p className="text-fg-subtle">None reported.</p>
+          <p className="text-on-surface-subtle">None reported.</p>
         )}
         {trace.redactorVersions.length ? (
-          <p className="mt-2 text-xs text-fg-subtle">Passes: {trace.redactorVersions.join(", ")}</p>
+          <p className="mt-2 text-body-small text-on-surface-subtle">
+            Passes: {trace.redactorVersions.join(", ")}
+          </p>
         ) : null}
       </Section>
 
@@ -233,13 +242,13 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
                   className={cn(
                     "mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full",
                     f.severity === "high"
-                      ? "bg-danger"
+                      ? "bg-error"
                       : f.severity === "warn"
-                        ? "bg-warn"
-                        : "bg-fg-subtle",
+                        ? "bg-warning"
+                        : "bg-on-surface-subtle",
                   )}
                 />
-                <span className="text-fg-muted">
+                <span className="text-on-surface-variant">
                   <span className="sr-only">{f.severity}: </span>
                   {f.message}
                 </span>
@@ -249,10 +258,10 @@ export function MetadataSidebar({ trace }: { trace: TraceDetail }) {
         </Section>
       ) : null}
 
-      <p className="border-t border-border pt-4 text-xs text-fg-subtle">
+      <p className="border-t border-outline-variant pt-4 text-body-small text-on-surface-subtle">
         <a
           href="https://creativecommons.org/publicdomain/zero/1.0/"
-          className="underline decoration-border-strong hover:text-fg"
+          className="underline decoration-outline hover:text-on-surface"
           rel="noopener noreferrer"
           target="_blank"
         >

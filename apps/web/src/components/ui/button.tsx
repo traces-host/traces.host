@@ -1,6 +1,12 @@
 import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
+/**
+ * M3 common buttons. The variant names predate the M3 pass and map onto M3 types:
+ *   primary → filled, secondary → filled tonal, outline → outlined, ghost → text
+ *   (standard icon button at icon sizes), danger* → the same types in the error color,
+ *   link → inline text link.
+ */
 export type ButtonVariant =
   | "primary"
   | "secondary"
@@ -14,27 +20,39 @@ export type ButtonVariant =
 export type ButtonSize = "sm" | "md" | "lg" | "icon" | "icon-sm" | "icon-xs";
 
 const base =
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[color,background-color,border-color,box-shadow] duration-100 select-none disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  "state-layer inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium select-none disabled:pointer-events-none";
+
+/* M3 disabled styles: container on-surface 12%, content on-surface 38%. */
+const disabledFilled = "disabled:bg-on-surface/12 disabled:text-on-surface/38 disabled:shadow-none";
+const disabledOutlined = "disabled:border-on-surface/12 disabled:text-on-surface/38";
+const disabledText = "disabled:text-on-surface/38";
 
 const variants: Record<ButtonVariant, string> = {
-  primary:
-    "bg-accent text-accent-fg hover:bg-accent-hover shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]",
-  secondary: "bg-bg-muted text-fg hover:bg-bg-inset",
-  outline:
-    "border border-border bg-bg text-fg shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:border-border-strong hover:bg-bg-subtle",
-  ghost: "text-fg-muted hover:bg-bg-muted hover:text-fg",
-  danger: "bg-danger text-white hover:bg-danger/90",
-  "danger-outline":
-    "border border-border bg-bg text-danger-text shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:border-danger/40 hover:bg-danger-subtle",
-  "danger-ghost": "text-danger-text hover:bg-danger-subtle",
-  link: "h-auto! px-0! text-accent-text underline-offset-4 hover:underline",
+  primary: cn("bg-primary text-on-primary hover:shadow-elevation-1", disabledFilled),
+  secondary: cn(
+    "bg-secondary-container text-on-secondary-container hover:shadow-elevation-1",
+    disabledFilled,
+  ),
+  outline: cn("border border-outline-variant text-on-surface-variant", disabledOutlined),
+  ghost: cn("text-primary", disabledText),
+  danger: cn("bg-error text-on-error hover:shadow-elevation-1", disabledFilled),
+  "danger-outline": cn("border border-outline-variant text-error", disabledOutlined),
+  "danger-ghost": cn("text-error", disabledText),
+  link: cn(
+    "h-auto! rounded-xs! bg-none! px-0! text-primary underline-offset-4 hover:underline",
+    disabledText,
+  ),
 };
 
+/* Ghost at icon sizes is an M3 standard icon button: neutral, not primary. */
+const iconGhost = cn("text-on-surface-variant", disabledText);
+
+/* M3 button heights: extra-small 32, small 40 (the default), medium 48 (lg). */
 const sizes: Record<ButtonSize, string> = {
-  sm: "h-8 px-2.5 text-[13px]",
-  md: "h-9 px-3.5 text-sm",
-  lg: "h-10 px-4.5 text-sm",
-  icon: "h-9 w-9",
+  sm: "h-8 px-3 text-label-large",
+  md: "h-10 px-4 text-label-large",
+  lg: "h-12 px-6 text-title-medium",
+  icon: "h-10 w-10",
   "icon-sm": "h-8 w-8",
   "icon-xs": "h-7 w-7",
 };
@@ -43,7 +61,15 @@ const sizes: Record<ButtonSize, string> = {
 export function buttonClasses(
   opts: { variant?: ButtonVariant; size?: ButtonSize; className?: string } = {},
 ): string {
-  return cn(base, variants[opts.variant ?? "primary"], sizes[opts.size ?? "md"], opts.className);
+  const variant = opts.variant ?? "primary";
+  const size = opts.size ?? "md";
+  const isIcon = size.startsWith("icon");
+  return cn(
+    base,
+    variant === "ghost" && isIcon ? iconGhost : variants[variant],
+    sizes[size],
+    opts.className,
+  );
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -76,6 +102,7 @@ export function Button({
   );
 }
 
+/** M3 circular progress indicator (indeterminate). */
 export function Spinner({ className }: { className?: string }) {
   return (
     <svg

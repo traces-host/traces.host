@@ -5,6 +5,30 @@ import { usePathname } from "next/navigation";
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 
+/*
+ * M3 primary tabs: 48px tall, title-small labels, on-surface-variant at rest and primary when
+ * active, a 3px rounded indicator under the label, state layers, and a full-width divider.
+ */
+const tabClass = (active: boolean) =>
+  cn(
+    "state-layer flex h-12 shrink-0 items-center justify-center px-4 text-title-small whitespace-nowrap focus-visible:-outline-offset-3",
+    active ? "text-primary" : "text-on-surface-variant",
+  );
+
+function TabLabel({ active, children }: { active: boolean; children: ReactNode }) {
+  return (
+    <span className="relative flex h-full items-center">
+      {children}
+      {active ? (
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-[3px] bg-primary"
+        />
+      ) : null}
+    </span>
+  );
+}
+
 export interface TabItem {
   id: string;
   label: ReactNode;
@@ -39,7 +63,7 @@ export function Tabs({
 
   return (
     <div className={className}>
-      <div role="tablist" className="flex gap-4 border-b border-border">
+      <div role="tablist" className="flex overflow-x-auto border-b border-outline-variant">
         {items.map((t, i) => {
           const selected = t.id === active;
           return (
@@ -56,12 +80,9 @@ export function Tabs({
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(t.id)}
               onKeyDown={(e) => onKey(e, i)}
-              className={cn(
-                "-mb-px border-b-2 py-2.5 text-sm font-medium transition-colors",
-                selected ? "border-fg text-fg" : "border-transparent text-fg-muted hover:text-fg",
-              )}
+              className={tabClass(selected)}
             >
-              {t.label}
+              <TabLabel active={selected}>{t.label}</TabLabel>
             </button>
           );
         })}
@@ -86,7 +107,7 @@ export function Tabs({
 export function NavTabs({ items }: { items: { href: string; label: ReactNode }[] }) {
   const pathname = usePathname();
   return (
-    <nav aria-label="Sections" className="flex gap-5 overflow-x-auto border-b border-border">
+    <nav aria-label="Sections" className="flex overflow-x-auto border-b border-outline-variant">
       {items.map((t) => {
         const current = pathname === t.href || pathname.startsWith(`${t.href}/`);
         return (
@@ -94,12 +115,9 @@ export function NavTabs({ items }: { items: { href: string; label: ReactNode }[]
             key={t.href}
             href={t.href}
             aria-current={current ? "page" : undefined}
-            className={cn(
-              "-mb-px border-b-2 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
-              current ? "border-fg text-fg" : "border-transparent text-fg-muted hover:text-fg",
-            )}
+            className={tabClass(current)}
           >
-            {t.label}
+            <TabLabel active={current}>{t.label}</TabLabel>
           </Link>
         );
       })}

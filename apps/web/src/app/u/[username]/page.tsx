@@ -77,11 +77,9 @@ export default async function ProfilePage({ params, searchParams }: Props) {
       <header className="flex flex-wrap items-center gap-x-5 gap-y-4">
         <Avatar user={pub} size={64} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {user.displayName ?? user.username}
-          </h1>
+          <h1 className="text-headline-medium">{user.displayName ?? user.username}</h1>
           <MetaLine
-            className="text-sm"
+            className="text-body-medium"
             items={[
               <span key="u">@{user.username}</span>,
               <span key="r" className="inline-flex items-center gap-1.5">
@@ -153,7 +151,7 @@ export default async function ProfilePage({ params, searchParams }: Props) {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-fg-subtle">No public collections.</p>
+            <p className="text-body-medium text-on-surface-subtle">No public collections.</p>
           )}
         </section>
       </div>

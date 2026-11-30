@@ -21,7 +21,7 @@ function heading(Tag: "h2" | "h3" | "h4") {
         {children}
         <a
           href={`#${id}`}
-          className="ml-2 font-normal text-fg-subtle no-underline! opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          className="ml-2 font-normal text-on-surface-subtle no-underline! opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
           aria-label="Link to this section"
         >
           #

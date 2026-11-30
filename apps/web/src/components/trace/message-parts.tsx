@@ -11,6 +11,7 @@ import {
 } from "@traces-host/format";
 import { createContext, memo, type ReactNode, useContext, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { buttonClasses } from "@/components/ui/button";
 import { CheckIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { formatDuration, formatTokens } from "@/lib/format";
@@ -49,11 +50,11 @@ function RoleLabel({
   return (
     <span
       className={cn(
-        "text-[13px] font-medium",
-        tone === "user" && "text-fg",
-        tone === "assistant" && "text-fg",
-        tone === "tool" && "text-fg-muted",
-        tone === "event" && "text-fg-subtle",
+        "text-label-large",
+        tone === "user" && "text-on-surface",
+        tone === "assistant" && "text-on-surface",
+        tone === "tool" && "text-on-surface-variant",
+        tone === "event" && "text-on-surface-subtle",
       )}
     >
       {children}
@@ -64,7 +65,10 @@ function RoleLabel({
 function Offset({ t }: { t?: number | null }) {
   if (t === null || t === undefined) return null;
   return (
-    <span className="font-mono text-[11px] text-fg-subtle tabular-nums" title="Time since start">
+    <span
+      className="font-mono text-label-small font-normal text-on-surface-subtle tabular-nums"
+      title="Time since start"
+    >
       +{formatDuration(t)}
     </span>
   );
@@ -78,12 +82,12 @@ export const UserMessageView = memo(function UserMessageView({
   turn: number;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-bg-subtle px-4 py-3">
+    <div className="rounded-md bg-surface-container px-4 py-3">
       <div className="mb-1 flex items-center gap-2">
         <RoleLabel tone="user">User</RoleLabel>
         <a
           href={`#turn-${turn}`}
-          className="text-xs text-fg-subtle tabular-nums hover:text-fg"
+          className="text-body-small text-on-surface-subtle tabular-nums hover:text-on-surface hover:underline"
           aria-label={`Link to turn ${turn}`}
         >
           Turn {turn}
@@ -107,7 +111,7 @@ export const UserMessageView = memo(function UserMessageView({
 
 function OmittedImage({ mime }: { mime: string | null }) {
   return (
-    <span className="my-1 inline-flex items-center gap-1.5 rounded-md border border-dashed border-border-strong px-2 py-1 text-xs text-fg-subtle">
+    <span className="my-1 inline-flex items-center gap-1.5 rounded-xs border border-dashed border-outline px-2 py-1 text-body-small text-on-surface-subtle">
       Image omitted{mime ? ` (${mime})` : ""} — images are never uploaded
     </span>
   );
@@ -119,7 +123,7 @@ function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" 
   return (
     <details key={prefs.version} open={prefs.expandReasoning} className="details-reset group my-2">
       <summary
-        className="-mx-1.5 flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-fg-subtle select-none hover:bg-bg-muted hover:text-fg-muted"
+        className="state-layer -mx-2 flex cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-body-medium text-on-surface-subtle select-none hover:text-on-surface-variant"
         title={
           form === "raw"
             ? "Raw provider chain-of-thought"
@@ -127,12 +131,12 @@ function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" 
         }
       >
         <Chevron />
-        <span className="shrink-0 font-medium">
+        <span className="shrink-0 text-label-large">
           {form === "raw" ? "Reasoning" : "Reasoning summary"}
         </span>
         <span className="min-w-0 flex-1 truncate italic group-open:hidden">{preview}</span>
       </summary>
-      <div className="mt-1 ml-[7px] border-l-2 border-border pl-4 text-fg-muted">
+      <div className="mt-1 ml-[7px] border-l-2 border-outline-variant pl-4 text-on-surface-variant">
         <Markdown text={clip(text).text} />
       </div>
     </details>
@@ -141,7 +145,7 @@ function ReasoningBlock({ text, form }: { text: string; form: "raw" | "summary" 
 
 function Chevron() {
   return (
-    <ChevronRightIcon className="h-3.5 w-3.5 text-fg-subtle transition-transform duration-150 group-open:rotate-90" />
+    <ChevronRightIcon className="h-3.5 w-3.5 text-on-surface-subtle transition-transform duration-150 group-open:rotate-90" />
   );
 }
 
@@ -193,7 +197,7 @@ function ToolArgs({ call }: { call: ToolCallPart }) {
     return (
       <div className="grid gap-2">
         {path ? (
-          <p className="font-mono text-xs break-all text-fg-muted">
+          <p className="font-mono text-body-small break-all text-on-surface-variant">
             <RichText text={path} />
           </p>
         ) : null}
@@ -205,7 +209,7 @@ function ToolArgs({ call }: { call: ToolCallPart }) {
   if (content !== null && path) {
     return (
       <div className="grid gap-2">
-        <p className="font-mono text-xs break-all text-fg-muted">
+        <p className="font-mono text-body-small break-all text-on-surface-variant">
           <RichText text={path} />
         </p>
         <CodeBlock code={clip(content).text} lang={guessLanguage({ path })} maxHeight="20rem" />
@@ -236,7 +240,7 @@ function ToolResult({ result, call }: { result: ToolMessage; call?: ToolCallPart
     call?.kind === "read" ? guessLanguage({ path, text: shown }) : guessLanguage({ text: shown });
   return (
     <div className="grid gap-1">
-      <div className="flex items-center gap-2 text-xs text-fg-subtle">
+      <div className="flex items-center gap-2 text-body-small text-on-surface-subtle">
         <span className="font-medium">Output</span>
         {result.is_error ? <Badge tone="danger">Error</Badge> : null}
         <Offset t={result.t} />
@@ -245,15 +249,15 @@ function ToolResult({ result, call }: { result: ToolMessage; call?: ToolCallPart
         <CodeBlock
           code={shown}
           lang={lang === "text" ? null : lang}
-          className={result.is_error ? "border-danger/30" : undefined}
+          className={result.is_error ? "border-error/30" : undefined}
           maxHeight="24rem"
           wrap={lang === "text"}
         />
       ) : (
-        <p className="text-xs text-fg-subtle italic">(empty output)</p>
+        <p className="text-body-small text-on-surface-subtle italic">(empty output)</p>
       )}
       {clipped > 0 ? (
-        <p className="text-xs text-fg-subtle">
+        <p className="text-body-small text-on-surface-subtle">
           …{clipped.toLocaleString("en-US")} more characters (download the trace for the full
           output)
         </p>
@@ -283,18 +287,20 @@ function ToolCallView({
         key={prefs.version}
         open={prefs.expandTools}
         className={cn(
-          "details-reset group rounded-md border bg-bg",
-          result?.is_error ? "border-danger/30" : "border-border",
+          "details-reset group rounded-md border bg-surface",
+          result?.is_error ? "border-error/30" : "border-outline-variant",
         )}
       >
         <summary
-          className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] select-none hover:bg-bg-subtle group-open:rounded-b-none"
+          className="state-layer flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-body-medium select-none group-open:rounded-b-none"
           title={`${call.kind} tool`}
         >
           <Chevron />
-          <span className="shrink-0 font-mono text-xs font-medium text-fg">{call.name}</span>
+          <span className="shrink-0 font-mono text-body-small font-medium text-on-surface">
+            {call.name}
+          </span>
           {summary ? (
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-subtle">
+            <span className="min-w-0 flex-1 truncate font-mono text-body-small text-on-surface-subtle">
               <RichText text={summary} />
             </span>
           ) : (
@@ -310,10 +316,10 @@ function ToolCallView({
               </span>
             )
           ) : (
-            <span className="text-xs text-fg-subtle">No result</span>
+            <span className="text-body-small text-on-surface-subtle">No result</span>
           )}
         </summary>
-        <div className="grid gap-3 border-t border-border p-3">
+        <div className="grid gap-3 border-t border-outline-variant p-3">
           <ToolArgs call={call} />
           {result ? <ToolResult result={result} call={call} /> : null}
         </div>
@@ -340,12 +346,14 @@ export const AssistantMessageView = memo(function AssistantMessageView({
       <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <RoleLabel tone="assistant">Assistant</RoleLabel>
         {message.model ? (
-          <span className="font-mono text-[11px] text-fg-subtle">{message.model}</span>
+          <span className="font-mono text-label-small font-normal text-on-surface-subtle">
+            {message.model}
+          </span>
         ) : null}
         <span className="ml-auto flex items-center gap-3">
           {u && (u.input_tokens !== null || u.output_tokens !== null) ? (
             <span
-              className="font-mono text-[11px] text-fg-subtle tabular-nums"
+              className="font-mono text-label-small font-normal text-on-surface-subtle tabular-nums"
               title="input / output tokens for this message"
             >
               {formatTokens(u.input_tokens)} in · {formatTokens(u.output_tokens)} out
@@ -384,10 +392,10 @@ export const AssistantMessageView = memo(function AssistantMessageView({
 
 export function OrphanToolView({ message }: { message: ToolMessage }) {
   return (
-    <div className="rounded-md border border-border p-3">
+    <div className="rounded-md border border-outline-variant p-3">
       <div className="mb-1.5 flex items-center gap-2">
         <RoleLabel tone="tool">Tool</RoleLabel>
-        <span className="font-mono text-xs text-fg">{message.name}</span>
+        <span className="font-mono text-body-small text-on-surface">{message.name}</span>
       </div>
       <ToolResult result={message} />
     </div>
@@ -408,18 +416,20 @@ export function EventView({ message }: { message: EventMessage }) {
   const long = message.event === "compaction" && text.length > 0;
   return (
     <div className="flex items-start gap-3 py-1">
-      <div className="mt-2.5 h-px min-w-6 flex-1 bg-border" aria-hidden="true" />
+      <div className="mt-2.5 h-px min-w-6 flex-1 bg-outline-variant" aria-hidden="true" />
       <div
         className={cn(
-          "max-w-[85%] text-center text-xs",
-          message.event === "error" ? "text-danger-text" : "text-fg-subtle",
+          "max-w-[85%] text-center text-body-small",
+          message.event === "error" ? "text-error" : "text-on-surface-subtle",
         )}
       >
         <span className="font-medium">{EVENT_LABELS[message.event]}</span>
         {long ? (
           <details className="mt-1 text-left">
-            <summary className="cursor-pointer text-center hover:text-fg">Show summary</summary>
-            <div className="mt-2 rounded-md border border-border bg-bg-subtle p-3 text-fg-muted">
+            <summary className="cursor-pointer text-center hover:text-on-surface hover:underline">
+              Show summary
+            </summary>
+            <div className="mt-2 rounded-md bg-surface-container-low p-3 text-on-surface-variant">
               <Markdown text={clip(text).text} />
             </div>
           </details>
@@ -430,7 +440,7 @@ export function EventView({ message }: { message: EventMessage }) {
           </span>
         ) : null}
       </div>
-      <div className="mt-2.5 h-px min-w-6 flex-1 bg-border" aria-hidden="true" />
+      <div className="mt-2.5 h-px min-w-6 flex-1 bg-outline-variant" aria-hidden="true" />
     </div>
   );
 }
@@ -444,20 +454,22 @@ export function SubagentView({ subagent, depth = 1 }: { subagent: Subagent; dept
   const [limit, setLimit] = useState(40);
   const u = subagent.usage;
   return (
-    <details className="details-reset group mt-1.5 ml-3 rounded-md border border-border bg-bg-subtle sm:ml-5">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] select-none hover:bg-bg-muted group-open:rounded-b-none">
+    <details className="details-reset group mt-1.5 ml-3 rounded-md border border-outline-variant bg-surface-container-low sm:ml-5">
+      <summary className="state-layer flex cursor-pointer flex-wrap items-center gap-2 rounded-md px-3 py-2 text-body-medium select-none group-open:rounded-b-none">
         <Chevron />
-        <span className="font-medium">Subagent</span>
+        <span className="text-label-large">Subagent</span>
         {subagent.agent_type ? (
-          <span className="font-mono text-xs text-fg-muted">{subagent.agent_type}</span>
+          <span className="font-mono text-body-small text-on-surface-variant">
+            {subagent.agent_type}
+          </span>
         ) : null}
-        <span className="text-xs text-fg-subtle">
+        <span className="text-body-small text-on-surface-subtle">
           {rows.length} {rows.length === 1 ? "message" : "messages"}
           {subagent.models[0] ? ` · ${subagent.models[0]}` : ""}
           {u ? ` · ${formatTokens(u.output_tokens)} out` : ""}
         </span>
       </summary>
-      <div className="grid gap-3 border-t border-border p-3">
+      <div className="grid gap-3 border-t border-outline-variant p-3">
         {rows.slice(0, limit).map((row) => (
           <RowView key={row.key} row={row} depth={depth + 1} />
         ))}
@@ -465,7 +477,11 @@ export function SubagentView({ subagent, depth = 1 }: { subagent: Subagent; dept
           <button
             type="button"
             onClick={() => setLimit((l) => l + 80)}
-            className="justify-self-start rounded-md px-2 py-1 text-[13px] font-medium text-fg-muted hover:bg-bg-muted hover:text-fg"
+            className={buttonClasses({
+              variant: "ghost",
+              size: "sm",
+              className: "justify-self-start",
+            })}
           >
             Show {Math.min(80, rows.length - limit)} more of {rows.length - limit} remaining
           </button>
@@ -500,7 +516,9 @@ export const RowView = memo(function RowView({
       return <EventView message={row.message} />;
     case "subagent":
       return depth > 6 ? (
-        <p className="text-xs text-fg-subtle">Nested subagent (too deep to display)</p>
+        <p className="text-body-small text-on-surface-subtle">
+          Nested subagent (too deep to display)
+        </p>
       ) : (
         <SubagentView subagent={row.subagent} depth={depth + 1} />
       );
