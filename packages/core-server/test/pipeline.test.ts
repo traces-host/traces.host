@@ -1,7 +1,9 @@
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type { ReplacementShape } from "@traces-host/format";
+import { applyManualRedactions } from "@traces-host/redact";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { schema, toTraceDetail } from "../src/index.js";
+import { mergeRedaction, schema, toTraceDetail } from "../src/index.js";
 import { blobKeys } from "../src/storage/blob-store.js";
 import {
   createTestContext,
@@ -294,16 +296,100 @@ describe("upload pipeline", () => {
     expect(desc.trace.description).toBe("notes");
   });
 
+  it("counts each manual redaction once with the real redactor", async () => {
+    t.redact.applyManualRedactions = applyManualRedactions;
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const r = await uploadTrace(
+      t,
+      jmarlow.id,
+      makeTrace({ title: "Zebra", prompt: "Ask Jane Doe and Max Roe about the zebra migration" }),
+    );
+    const first = await t.services.traces.update(r.traceId, viewer, {
+      redactStrings: ["Jane Doe"],
+    });
+    expect(first.trace.redactionCounts.manual).toBe(1);
+    expect((await t.services.traces.getContent(r.traceId, viewer)).redaction?.counts.manual).toBe(
+      1,
+    );
+
+    const second = await t.services.traces.update(r.traceId, viewer, {
+      redactStrings: ["Max Roe"],
+    });
+    expect(second.trace.redactionCounts.manual).toBe(2);
+    const content = await t.services.traces.getContent(r.traceId, viewer);
+    expect(content.redaction?.counts.manual).toBe(2);
+    expect(JSON.stringify(content)).toContain("[REDACTED_MANUAL_2]");
+  });
+
   it("downloads canonical and cached openai-chat conversions", async () => {
     const jmarlow = await createUser(t, "jmarlow");
     const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
-    const c = await t.services.traces.download(r.traceId, null, "canonical");
+    const raw = { replacements: "placeholders" as const };
+    const c = await t.services.traces.download(r.traceId, null, "canonical", raw);
     expect(c.url).toContain(blobKeys.traceRevision(r.traceId, 1));
     expect(c.filename).toBe(`${r.traceId}.json.gz`);
-    const o = await t.services.traces.download(r.traceId, null, "openai-chat");
+    const o = await t.services.traces.download(r.traceId, null, "openai-chat", raw);
     expect(o.filename).toBe(`${r.traceId}.openai-chat.json.gz`);
     expect(t.blobs.keys()).toContain(blobKeys.traceConverted(r.traceId, 1, "openai-chat"));
     expect((await t.services.traces.get(r.traceId, null)).trace.downloadCount).toBe(2);
+  });
+
+  it("downloads synthetic replacements by default, cached per revision and invalidated by edits", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const viewer = { userId: jmarlow.id, role: "user" as const };
+    const base = makeTrace({
+      prompt: "Email [REDACTED_EMAIL_1] about Apollo; key [REDACTED_SECRET_X_1]",
+    });
+    const shapes = {
+      "[REDACTED_EMAIL_1]": { kind: "email", local: "first.last", domain: "public" },
+      "[REDACTED_SECRET_X_1]": { kind: "token", prefix: "ghp_", length: 40, charset: "b62" },
+    };
+    const trace = {
+      ...base,
+      redaction: {
+        redactor_version: "redact@0.2.0",
+        counts: { email: 1, secret: 1 },
+        passes: [],
+        shapes,
+      },
+    };
+    const r = await uploadTrace(t, jmarlow.id, trace, { publish: true });
+    const read = async (key: string) =>
+      JSON.parse(gunzipSync(await t.blobs.getBytes(key)).toString("utf8"));
+
+    // The stored canonical trace keeps placeholders (and the validated shapes).
+    const stored = await read(blobKeys.traceRevision(r.traceId, 1));
+    expect(JSON.stringify(stored.messages)).toContain("[REDACTED_EMAIL_1]");
+    expect(stored.redaction.shapes).toEqual(shapes);
+
+    const d = await t.services.traces.download(r.traceId, null, "canonical");
+    const key = blobKeys.traceConverted(r.traceId, 1, "canonical-surrogates");
+    expect(d.url).toContain(key);
+    const out = await read(key);
+    const prompt = out.messages[0].content[0].text as string;
+    expect(prompt).toMatch(
+      /^Email [a-z]+\.[a-z]+@example\.(?:com|org|net) about Apollo; key ghp_[A-Za-z0-9]{36}$/,
+    );
+    expect(out.redaction.surrogates.version).toBe("surrogates@1");
+    expect(Object.keys(out.redaction.surrogates.map).sort()).toEqual(Object.keys(shapes).sort());
+
+    // Deterministic per trace id: a rebuilt cache is byte-identical.
+    const first = await t.blobs.getBytes(key);
+    await t.blobs.delete(key);
+    await t.services.traces.download(r.traceId, null, "canonical");
+    expect(gunzipSync(await t.blobs.getBytes(key)).equals(gunzipSync(first))).toBe(true);
+
+    await t.services.traces.download(r.traceId, null, "openai-chat", { includeReasoning: false });
+    const chatKey = blobKeys.traceConverted(r.traceId, 1, "openai-chat-noreasoning-surrogates");
+    const chat = await read(chatKey);
+    expect(chat.messages[0].content).toBe(prompt);
+    expect(chat.surrogates.map).toEqual(out.redaction.surrogates.map);
+
+    // A manual redaction creates revision 2 and deletes every cached variant of revision 1.
+    await t.services.traces.update(r.traceId, viewer, { redactStrings: ["Apollo"] });
+    expect(t.blobs.keys()).not.toContain(key);
+    expect(t.blobs.keys()).not.toContain(chatKey);
   });
 
   it("delete removes rows, blobs and cascades", async () => {
@@ -367,5 +453,33 @@ describe("upload pipeline", () => {
     expect(next.nextCursor).toBeNull();
     const pub = await t.services.traces.listByOwner(jmarlow.id, null);
     expect(pub.items.map((i) => i.trace.title)).toEqual(["T2", "T0"]);
+  });
+});
+
+describe("mergeRedaction", () => {
+  const report = (shapes?: Record<string, ReplacementShape>) => ({
+    redactorVersion: "redact@0.2.0",
+    mode: "server" as const,
+    counts: { email: 1 },
+    riskFlags: [],
+    verification: { passed: true, findings: [] },
+    ner: { backend: null, bytesScanned: 0, skippedBytes: 0 },
+    ...(shapes ? { shapes } : {}),
+  });
+  const client = {
+    redactor_version: "redact@0.2.0",
+    counts: { secret: 1 },
+    passes: ["redact@0.2.0 (client)"],
+    shapes: { "[REDACTED_SECRET_X_1]": { kind: "jwt" } as ReplacementShape },
+  };
+
+  it("takes the server pass's merged shapes, falling back to the client's", () => {
+    const serverShapes: Record<string, ReplacementShape> = {
+      ...client.shapes,
+      "[REDACTED_EMAIL_1]": { kind: "email", local: "first", domain: "org" },
+    };
+    expect(mergeRedaction(client, report(serverShapes)).shapes).toEqual(serverShapes);
+    expect(mergeRedaction(client, report()).shapes).toEqual(client.shapes);
+    expect(mergeRedaction(null, report())).not.toHaveProperty("shapes");
   });
 });

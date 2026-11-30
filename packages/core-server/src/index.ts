@@ -64,6 +64,12 @@ export {
 } from "./exports/dataset-card.js";
 // exports (zip datasets)
 export { CC0_LEGAL_CODE } from "./exports/license.js";
+export {
+  isPassthrough,
+  type MaterializeOptions,
+  materializeTrace,
+  stripReasoning,
+} from "./exports/materialize.js";
 export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
 export { DEFAULT_LIMITS, HIGH_SEVERITY_CATEGORIES, type Limits } from "./limits.js";
@@ -106,11 +112,10 @@ export {
   type MintApiKey,
   normalizeUserCode,
 } from "./services/device.js";
-export {
-  type CreateExportInput,
-  type ExportService,
-  type ExportView,
-  stripReasoning,
+export type {
+  CreateExportInput,
+  ExportService,
+  ExportView,
 } from "./services/exports.js";
 // services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";

@@ -16,6 +16,8 @@ export interface HintTerm {
   /** Placeholder identity: all variants of one hint share it. */
   key: string;
   rule: string;
+  /** The uploader's own identity (name, emails, usernames). */
+  persona?: true;
 }
 
 interface PathVariant {
@@ -184,7 +186,13 @@ class HintMatcher implements CompiledHints {
       const name = raw.trim().replace(/\s+/g, " ");
       if (name.length < 3 || allowed(name)) continue;
       const key = name.toLowerCase();
-      const term: HintTerm = { label: "PERSON", category: "person", key, rule: "hint-full-name" };
+      const term: HintTerm = {
+        label: "PERSON",
+        category: "person",
+        key,
+        rule: "hint-full-name",
+        persona: true,
+      };
       const parts = name.split(" ");
       this.addTerm(
         name,
@@ -199,7 +207,7 @@ class HintMatcher implements CompiledHints {
       const key = email.toLowerCase();
       this.addTerm(
         email,
-        { label: "EMAIL", category: "email", key, rule: "hint-email" },
+        { label: "EMAIL", category: "email", key, rule: "hint-email", persona: true },
         [email, email.replace("@", "%40")],
         true,
       );
@@ -213,7 +221,13 @@ class HintMatcher implements CompiledHints {
       this.usernames.add(u.toLowerCase());
       this.addTerm(
         u,
-        { label: "USERNAME", category: "username", key: u.toLowerCase(), rule: "hint-username" },
+        {
+          label: "USERNAME",
+          category: "username",
+          key: u.toLowerCase(),
+          rule: "hint-username",
+          persona: true,
+        },
         [u],
         this.freeOk(u),
       );
@@ -222,7 +236,7 @@ class HintMatcher implements CompiledHints {
       if (!this.terms.has(u) && !allowed(u))
         this.addTerm(
           u,
-          { label: "USERNAME", category: "username", key: u, rule: "hint-username" },
+          { label: "USERNAME", category: "username", key: u, rule: "hint-username", persona: true },
           [u],
           this.freeOk(u),
         );
@@ -254,6 +268,7 @@ class HintMatcher implements CompiledHints {
           category: "username" as const,
           key: local,
           rule: "hint-email-local",
+          persona: true as const,
         };
         this.addTerm(local, t, [local], true);
       }
@@ -280,7 +295,13 @@ class HintMatcher implements CompiledHints {
       const free = o.length >= 4 && this.freeOk(o) && !TECH_TERMS.has(lower);
       this.addTerm(
         o,
-        { label: "GIT_OWNER", category: "git_remote", key: lower, rule: "hint-git-owner" },
+        {
+          label: "GIT_OWNER",
+          category: "git_remote",
+          key: lower,
+          rule: "hint-git-owner",
+          ...(this.usernames.has(lower) ? { persona: true as const } : {}),
+        },
         [o],
         free,
       );
@@ -421,6 +442,7 @@ class HintMatcher implements CompiledHints {
             confidence: "high",
             priority: PRIORITY.hint,
             key: term?.key ?? m[0].toLowerCase(),
+            persona: true,
           });
         }
       }
@@ -443,6 +465,7 @@ class HintMatcher implements CompiledHints {
         confidence: "high",
         priority: PRIORITY.hint,
         key: term.key,
+        ...(term.persona ? { persona: true } : {}),
       });
     }
   }

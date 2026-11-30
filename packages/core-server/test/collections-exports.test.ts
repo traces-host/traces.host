@@ -242,6 +242,58 @@ describe("exports", () => {
     expect(t.blobs.keys().some((k) => k.startsWith("exports/"))).toBe(false);
   });
 
+  it("replaces placeholders with synthetic values unless placeholders are requested", async () => {
+    const trace = {
+      ...makeTrace({ title: "Mail", prompt: "Ask [REDACTED_PERSON_1] at [REDACTED_EMAIL_1]" }),
+      redaction: {
+        redactor_version: "redact@0.2.0",
+        counts: { person: 1, email: 1 },
+        passes: [],
+        shapes: {
+          "[REDACTED_PERSON_1]": { kind: "name", entity: "person", tokens: 2, case: "title" },
+          "[REDACTED_EMAIL_1]": { kind: "email", local: "first.last", domain: "public" },
+        },
+      },
+    };
+    const { traceId } = await uploadTrace(t, ada.id, trace, { publish: true });
+    const c = await t.services.collections.create(as(jmarlow), { title: "Mail set" });
+    await t.services.collections.addItem(c.collection.id, as(jmarlow), traceId);
+
+    const build = async (replacements?: "surrogates" | "placeholders") => {
+      const e = await t.services.exports.createExport(as(jmarlow), {
+        collectionId: c.collection.id,
+        format: "openai-chat",
+        ...(replacements ? { replacements } : {}),
+      });
+      await t.drain();
+      const files = await unzip(await t.blobs.getBytes(`exports/${e.id}.zip`));
+      const manifest = JSON.parse(files.get("manifest.json")!.toString());
+      const line = JSON.parse(files.get(manifest.shards[0].path)!.toString().trim());
+      return { e, manifest, line, readme: files.get("README.md")!.toString() };
+    };
+
+    const syn = await build();
+    expect(toExportJob(syn.e, null).replacements).toBe("surrogates");
+    expect(syn.manifest).toMatchObject({
+      replacements: "surrogates",
+      surrogateVersion: "surrogates@1",
+    });
+    expect(syn.readme).toContain("**synthetic** value");
+    const text = syn.line.messages[0].content as string;
+    expect(text).toMatch(
+      /^Ask [A-Z][a-z]+ [A-Z][a-z]+ at [a-z]+\.[a-z]+@example\.(?:com|org|net)$/,
+    );
+    expect(syn.line.surrogates.map["[REDACTED_PERSON_1]"]).toBe(text.split(" at ")[0]!.slice(4));
+
+    const ph = await build("placeholders");
+    expect(ph.e.id).not.toBe(syn.e.id);
+    expect(ph.manifest.replacements).toBe("placeholders");
+    expect(ph.manifest.surrogateVersion).toBeUndefined();
+    expect(ph.readme).toContain("typed placeholders");
+    expect(ph.line.messages[0].content).toBe("Ask [REDACTED_PERSON_1] at [REDACTED_EMAIL_1]");
+    expect(ph.line.surrogates).toBeUndefined();
+  });
+
   it("openai-chat filter exports without reasoning; private-collection exports are restricted", async () => {
     for (let i = 0; i < 2; i++) {
       await uploadTrace(

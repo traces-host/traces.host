@@ -99,7 +99,15 @@ export function mergeRedaction(
   for (const [k, v] of Object.entries(report.counts)) counts[k] = (counts[k] ?? 0) + (v ?? 0);
   const serverPass = `${report.redactorVersion} (server)`;
   const passes = [...(client?.passes ?? []).filter((p) => p !== serverPass), serverPass];
-  return { redactor_version: report.redactorVersion, counts, passes };
+  // The server pass already merged the client's (schema-validated) shapes and pruned them to
+  // placeholders present in its output; older engines report none, so keep the client's.
+  const shapes = report.shapes ?? client?.shapes;
+  return {
+    redactor_version: report.redactorVersion,
+    counts,
+    passes,
+    ...(shapes ? { shapes } : {}),
+  };
 }
 
 /** True when the server pass found something the client missed that is serious enough to hold publication. */

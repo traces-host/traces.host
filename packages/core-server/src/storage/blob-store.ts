@@ -81,6 +81,19 @@ export function attachmentDisposition(filename: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+/**
+ * Cached per-revision conversions of a trace (downloads). Every variant must be listed here so
+ * superseded revisions and manual redactions delete all of them.
+ */
+export const CONVERTED_VARIANTS = [
+  "openai-chat",
+  "openai-chat-noreasoning",
+  "canonical-surrogates",
+  "openai-chat-surrogates",
+  "openai-chat-noreasoning-surrogates",
+] as const;
+export type ConvertedVariant = (typeof CONVERTED_VARIANTS)[number];
+
 /** Bucket key layout (PLAN §10). */
 export const blobKeys = {
   incoming: (uploadId: string) => `incoming/${uploadId}.json.gz`,
@@ -93,8 +106,11 @@ export const blobKeys = {
     tag
       ? `traces/${traceId}/r${revision}-${tag}.json.gz`
       : `traces/${traceId}/r${revision}.json.gz`,
-  traceConverted: (traceId: string, revision: number, format: string) =>
-    `traces/${traceId}/r${revision}.${format}.json.gz`,
+  traceConverted: (traceId: string, revision: number, variant: ConvertedVariant) =>
+    `traces/${traceId}/r${revision}.${variant}.json.gz`,
+  /** Every cached conversion of one revision. */
+  traceConvertedAll: (traceId: string, revision: number) =>
+    CONVERTED_VARIANTS.map((v) => `traces/${traceId}/r${revision}.${v}.json.gz`),
   tracePrefix: (traceId: string) => `traces/${traceId}/`,
   export: (exportId: string) => `exports/${exportId}.zip`,
 } as const;

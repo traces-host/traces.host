@@ -119,6 +119,10 @@ export function buildProgram(
     .option("-o, --out <file>", "write the JSON to a file instead of stdout")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
+    .option(
+      "--surrogates",
+      "show the training-ready form instead: placeholders replaced by synthetic values",
+    )
     .action(async (session: string, o, cmd: Command) => {
       const code = await runPreview(ctxFor(cmd), session, o);
       if (code) setExit(code);
@@ -182,6 +186,11 @@ export function buildProgram(
       new Option("--format <format>", "export format")
         .choices(["canonical", "openai-chat"])
         .default("canonical"),
+    )
+    .addOption(
+      new Option("--replacements <mode>", "redacted values as synthetic values or placeholders")
+        .choices(["surrogates", "placeholders"])
+        .default("surrogates"),
     )
     .option("-o, --out <file>", "output zip path")
     .action(async (target: string, o, cmd: Command) => {

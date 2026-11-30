@@ -16,8 +16,8 @@ describe("structured PII", () => {
     ["mac", "ether 3c:22:fb:1a:9e:04"],
     ["credit_card", "card 4532 0151 1283 0366"],
     ["ssn", "ssn: 219-09-9999"],
-    ["iban", "IBAN DE89 3704 0044 0532 0130 00"],
-    ["iban", "GB82WEST12345698765432"],
+    ["iban", "IBAN DE44 5001 0517 5407 3249 31"],
+    ["iban", "GB29NWBK60161331926819"],
     ["geo", "my location: 37.774929, -122.419416"],
     ["geo", '{"lat": 48.85837, "lng": 2.29448}'],
     ["address", "Send it to 1600 Amphitheatre Parkway, Mountain View, CA 94043"],
@@ -44,6 +44,8 @@ describe("structured PII", () => {
     "icon@2x.png",
     "pid 48213 port 5432",
     "commit 3 Way merge strategy",
+    "fictional phone: call (415) 555-0137 or +44 7700 900123",
+    "registry example IBAN GB82WEST12345698765432",
   ])("ignores %s", (text) => {
     expect(scanText(text)).toEqual([]);
   });

@@ -10,6 +10,7 @@ export const GET = route<{ id: string }>(async (req, { params }) => {
   const services = await getServices();
   const link = await services.traces.download(id, await getViewerOrNull(), q.format, {
     includeReasoning: q.includeReasoning,
+    replacements: q.replacements,
   });
   if (wantsJson(req)) {
     const body: DownloadResponse = link;

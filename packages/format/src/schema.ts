@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ReplacementShapes, SurrogateInfo } from "./shapes.js";
 
 /** Schema identifier embedded in every canonical trace. */
 export const SCHEMA_ID = "traces.host/v1" as const;
@@ -208,6 +209,10 @@ export const RedactionSummary = z.object({
   counts: z.partialRecord(RedactionCategory, z.number().int().nonnegative()),
   /** Versions of every redaction pass applied, e.g. ["redact@1.0.0 (cli)", "redact@1.0.0+server"]. */
   passes: z.array(z.string()),
+  /** Format-only descriptions of redacted values, keyed by placeholder (see shapes.ts). */
+  shapes: ReplacementShapes.optional(),
+  /** Set only on output where placeholders were replaced by synthetic values. */
+  surrogates: SurrogateInfo.optional(),
 });
 export type RedactionSummary = z.infer<typeof RedactionSummary>;
 

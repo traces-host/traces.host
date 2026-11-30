@@ -179,6 +179,7 @@ export function detectGitRemotes(text: string, hints: CompiledHints, out: Detect
         confidence: "high",
         priority: PRIORITY.gitRemote,
         key: ownerTerm?.key ?? owner.replace(/^~/, "").toLowerCase(),
+        ...(ownerTerm?.persona ? { persona: true } : {}),
       });
     }
     if (repo && !hints.isAllowed(repo) && !hints.isAllowed(`${owner}/${repo}`)) {
@@ -225,6 +226,7 @@ export function detectGitRemotes(text: string, hints: CompiledHints, out: Detect
         confidence: "high",
         priority: PRIORITY.gitRemote,
         key: t?.key ?? user.toLowerCase(),
+        ...(t?.persona ? { persona: true } : {}),
       });
     }
   };
