@@ -45,23 +45,23 @@ export function ExportRow({ initial }: { initial: ExportJob }) {
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           {current.collectionId ? (
             <Link
               href={`/c/${current.collectionId}`}
-              className="text-sm font-medium hover:underline"
+              className="text-body-large text-on-surface hover:underline"
             >
               Collection export
             </Link>
           ) : (
-            <span className="text-sm font-medium">Search export</span>
+            <span className="text-body-large text-on-surface">Search export</span>
           )}
           <Badge tone={STATUS[current.status].tone}>{STATUS[current.status].label}</Badge>
-          <span className="font-mono text-xs text-fg-subtle">{current.format}</span>
+          <span className="font-mono text-body-small text-on-surface-subtle">{current.format}</span>
         </div>
-        <p className="text-[13px] text-fg-subtle">
+        <p className="text-body-medium text-on-surface-variant">
           {current.traceCount !== null ? `${formatInt(current.traceCount)} traces` : "counting…"}
           {current.excludedCount ? ` · ${formatInt(current.excludedCount)} excluded` : ""}
           {current.sizeBytes ? ` · ${formatBytes(current.sizeBytes)}` : ""} · created{" "}
@@ -70,7 +70,7 @@ export function ExportRow({ initial }: { initial: ExportJob }) {
             ? ` · expires ${formatRelative(current.expiresAt)}`
             : ""}
         </p>
-        {current.error ? <p className="text-sm text-danger-text">{current.error}</p> : null}
+        {current.error ? <p className="text-body-medium text-error">{current.error}</p> : null}
       </div>
       {current.status === "ready" ? (
         <Button size="sm" variant="outline" onClick={download} loading={busy}>

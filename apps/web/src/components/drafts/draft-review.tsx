@@ -132,10 +132,7 @@ export function DraftDetailsForm({ trace, disabled }: { trace: TraceDetail; disa
           aria-invalid={parsed.invalid.length > 0 || undefined}
           aria-describedby="d-tags-hint"
         />
-        <FieldHint
-          id="d-tags-hint"
-          className={parsed.invalid.length ? "text-danger-text" : undefined}
-        >
+        <FieldHint id="d-tags-hint" className={parsed.invalid.length ? "text-error" : undefined}>
           {parsed.invalid.length
             ? `Invalid: ${parsed.invalid.join(", ")} (lowercase letters, digits and dashes)`
             : "Up to 10, lowercase letters, digits and dashes."}
@@ -248,7 +245,7 @@ export function RedactableConversation({
           <p>
             Select text anywhere in the conversation to redact it. Every exact occurrence (messages,
             tool input and output, subagents) becomes{" "}
-            <code className="font-mono text-[13px] text-fg">[REDACTED_MANUAL_n]</code>.
+            <code className="font-mono text-[0.9em] text-on-surface">[REDACTED_MANUAL_n]</code>.
           </p>
         </Callout>
       ) : null}
@@ -258,13 +255,13 @@ export function RedactableConversation({
       {editable && (sel || pending.length) ? (
         <section
           aria-label="Manual redaction"
-          className="sticky bottom-4 z-30 flex flex-wrap items-center gap-2 rounded-lg bg-bg p-3 shadow-overlay animate-fade-in"
+          className="sticky bottom-4 z-30 flex flex-wrap items-center gap-2 rounded-lg bg-surface-container-high p-3 pl-4 shadow-elevation-3 animate-fade-in"
         >
           {sel ? (
             <>
-              <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">
+              <span className="min-w-0 flex-1 truncate text-body-medium text-on-surface-variant">
                 Selected{" "}
-                <span className="font-mono text-[13px] text-fg">
+                <span className="font-mono text-on-surface">
                   {sel.length > 80 ? `${sel.slice(0, 80)}…` : sel}
                 </span>
               </span>
@@ -278,26 +275,26 @@ export function RedactableConversation({
               </Button>
             </>
           ) : (
-            <span className="flex-1 text-sm text-fg-muted">
+            <span className="flex-1 text-body-medium text-on-surface-variant">
               {pending.length} pending redaction{pending.length === 1 ? "" : "s"}
             </span>
           )}
           {pending.length ? (
             <>
-              <ul className="flex w-full flex-wrap gap-1.5" aria-label="Pending redactions">
+              <ul className="flex w-full flex-wrap gap-2" aria-label="Pending redactions">
                 {pending.map((p) => (
                   <li
                     key={p}
-                    className="inline-flex h-6 max-w-full items-center gap-1 rounded-[5px] bg-danger-subtle pr-1 pl-2 font-mono text-xs text-danger-text"
+                    className="inline-flex h-8 max-w-full items-center gap-1 rounded-sm bg-error-container pr-1 pl-3 font-mono text-body-small text-on-error-container"
                   >
                     <span className="truncate">{p.length > 40 ? `${p.slice(0, 40)}…` : p}</span>
                     <button
                       type="button"
                       aria-label={`Remove pending redaction ${p.slice(0, 40)}`}
-                      className="rounded p-0.5 hover:bg-danger/10"
+                      className="state-layer inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                       onClick={() => setPending((cur) => cur.filter((x) => x !== p))}
                     >
-                      <XIcon className="h-3 w-3" />
+                      <XIcon className="h-[18px] w-[18px]" />
                     </button>
                   </li>
                 ))}

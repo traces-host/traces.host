@@ -28,13 +28,10 @@ export default async function DocPage({ params }: Props) {
 
   return (
     <div className="grid gap-10 lg:grid-cols-[12rem_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)_12rem]">
-      <nav
-        aria-label="Docs"
-        className="flex flex-col gap-0.5 text-sm lg:sticky lg:top-24 lg:self-start"
-      >
+      <nav aria-label="Docs" className="flex flex-col gap-0.5 lg:sticky lg:top-24 lg:self-start">
         <Link
           href="/docs"
-          className="mb-2 px-2 text-[13px] font-medium text-fg-subtle hover:text-fg"
+          className="mb-2 px-4 text-title-small text-on-surface-variant hover:text-on-surface"
         >
           Documentation
         </Link>
@@ -44,10 +41,10 @@ export default async function DocPage({ params }: Props) {
             href={`/docs/${d.slug}`}
             aria-current={d.slug === doc.slug ? "page" : undefined}
             className={cn(
-              "rounded-md px-2 py-1.5 transition-colors",
+              "state-layer flex h-10 items-center rounded-full px-4 text-label-large",
               d.slug === doc.slug
-                ? "bg-bg-muted font-medium text-fg"
-                : "text-fg-muted hover:bg-bg-subtle hover:text-fg",
+                ? "bg-secondary-container text-on-secondary-container"
+                : "text-on-surface-variant",
             )}
           >
             {d.title}
@@ -60,15 +57,15 @@ export default async function DocPage({ params }: Props) {
       {toc.length ? (
         <nav
           aria-label="On this page"
-          className="hidden flex-col gap-2 border-l border-border pl-4 text-[13px] xl:sticky xl:top-24 xl:flex xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto"
+          className="hidden flex-col gap-2 border-l border-outline-variant pl-4 text-body-medium xl:sticky xl:top-24 xl:flex xl:max-h-[calc(100vh-7rem)] xl:self-start xl:overflow-y-auto"
         >
-          <span className="mb-1 font-medium text-fg">On this page</span>
+          <span className="mb-1 text-title-small text-on-surface">On this page</span>
           {toc.map((h) => (
             <a
               key={`${h.id}-${h.depth}`}
               href={`#${h.id}`}
               className={cn(
-                "text-fg-subtle transition-colors hover:text-fg",
+                "text-on-surface-subtle transition-colors hover:text-on-surface",
                 h.depth === 3 && "pl-3",
               )}
             >

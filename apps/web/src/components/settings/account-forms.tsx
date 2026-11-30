@@ -16,7 +16,7 @@ export function AcceptTosForm() {
   const [checked, setChecked] = useState(false);
   return (
     <form action={action} className="flex flex-col gap-3">
-      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed text-fg-muted">
+      <label className="state-layer flex cursor-pointer items-start gap-3 rounded-md border border-outline-variant p-4 text-body-medium text-on-surface-variant">
         <Checkbox
           checked={checked}
           onChange={(e) => setChecked(e.target.checked)}
@@ -26,21 +26,21 @@ export function AcceptTosForm() {
           I have read and accept the{" "}
           <Link
             href="/terms"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
+            className="font-medium text-on-surface underline decoration-outline hover:decoration-on-surface"
           >
             Terms
           </Link>
           ,{" "}
           <Link
             href="/privacy"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
+            className="font-medium text-on-surface underline decoration-outline hover:decoration-on-surface"
           >
             Privacy notice
           </Link>{" "}
           and{" "}
           <Link
             href="/disclaimer"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
+            className="font-medium text-on-surface underline decoration-outline hover:decoration-on-surface"
           >
             Disclaimer
           </Link>
@@ -54,7 +54,7 @@ export function AcceptTosForm() {
         </Button>
       </div>
       {state.status === "error" ? (
-        <p role="alert" className="text-sm text-danger-text">
+        <p role="alert" className="text-body-medium text-error">
           {state.error}
         </p>
       ) : null}
@@ -89,12 +89,14 @@ export function DeleteAccountForm({ username }: { username: string }) {
           <Input id="confirm-username" name="confirm" autoComplete="off" required />
           <FieldHint>Your GitHub account is not affected.</FieldHint>
           {state.status === "error" ? (
-            <p role="alert" className="text-sm text-danger-text">
+            <p role="alert" className="text-body-medium text-error">
               {state.error}
             </p>
           ) : null}
           {state.status === "ok" ? (
-            <p className="text-sm text-fg-muted">Account deleted. Signing you out…</p>
+            <p className="text-body-medium text-on-surface-variant">
+              Account deleted. Signing you out…
+            </p>
           ) : null}
           <div className="flex justify-end gap-2 pt-3">
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>

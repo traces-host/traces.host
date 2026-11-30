@@ -8,10 +8,10 @@ import {
 } from "@/lib/placeholders";
 
 const toneClasses = {
-  danger: "bg-danger-subtle text-danger-text ring-danger/20",
-  warn: "bg-warn-subtle text-warn-text ring-warn/25",
-  info: "bg-info-subtle text-info-text ring-info/20",
-  neutral: "bg-bg-muted text-fg-muted ring-border-strong",
+  danger: "bg-error-container text-error ring-error/20",
+  warn: "bg-warning-container text-warning ring-warning/25",
+  info: "bg-info-container text-info ring-info/20",
+  neutral: "bg-surface-container text-on-surface-variant ring-outline",
 } as const;
 
 /**
@@ -35,9 +35,9 @@ export function RedactionChip({
       title={title}
       data-redaction={segment.category}
       className={cn(
-        "mx-px inline-flex items-baseline rounded-[4px] px-1 py-px align-baseline font-mono text-[0.8em] leading-tight ring-1 ring-inset whitespace-nowrap",
+        "mx-px inline-flex items-baseline rounded-xs px-1 py-px align-baseline font-mono text-[0.8em] leading-tight ring-1 ring-inset whitespace-nowrap",
         toneClasses[tone],
-        highlight && "outline-2 outline-offset-1 outline-warn",
+        highlight && "outline-2 outline-offset-1 outline-warning",
       )}
     >
       <span className="sr-only">{title}: </span>

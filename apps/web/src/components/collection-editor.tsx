@@ -108,10 +108,10 @@ export function CollectionSettingsButton({ collection }: { collection: Collectio
               Private collections can still contain only public traces (or your own drafts).
             </FieldHint>
           </div>
-          <div className="flex items-center gap-2 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             {confirmDelete ? (
               <>
-                <span className="text-sm text-danger-text">Delete for good?</span>
+                <span className="text-body-medium text-error">Delete for good?</span>
                 <Button
                   type="button"
                   variant="danger"
@@ -187,7 +187,7 @@ function NoteEditor({
   }
 
   return (
-    <div className="flex items-center gap-2 border-t border-border bg-bg-subtle px-4 py-3">
+    <div className="flex items-center gap-2 border-t border-outline-variant bg-surface-container-low px-4 py-3">
       <Label htmlFor={`note-${item.trace.id}`} className="sr-only">
         Note
       </Label>
@@ -264,7 +264,7 @@ export function CollectionEditor({ collection }: { collection: CollectionDetail 
                 showStatus={item.trace.status !== "published"}
                 actions={
                   <>
-                    <span className="mr-1 w-6 text-right font-mono text-xs text-fg-subtle tabular-nums">
+                    <span className="mr-1 w-6 text-right font-mono text-label-medium text-on-surface-subtle tabular-nums">
                       {i + 1}
                     </span>
                     <Button
@@ -330,7 +330,7 @@ export function CollectionEditor({ collection }: { collection: CollectionDetail 
           Use “Add to collection” on any trace in Explore.
         </EmptyState>
       )}
-      <p className="h-5 text-xs text-fg-subtle" aria-live="polite">
+      <p className="h-5 text-body-small text-on-surface-subtle" aria-live="polite">
         {saving ? "Saving order…" : ""}
       </p>
     </div>

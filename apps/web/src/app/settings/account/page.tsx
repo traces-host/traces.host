@@ -18,13 +18,13 @@ export default async function AccountPage() {
         <div className="flex items-center gap-3.5">
           <Avatar user={user} size={44} />
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="flex items-center gap-2 font-medium">
+            <span className="flex items-center gap-2 text-title-medium">
               {user.displayName ?? user.username} <RepBadge reputation={user.reputation} />
             </span>
-            <span className="text-sm text-fg-muted">
+            <span className="text-body-medium text-on-surface-variant">
               <Link
                 href={`/u/${encodeURIComponent(user.username)}`}
-                className="hover:text-fg hover:underline"
+                className="hover:text-on-surface hover:underline"
               >
                 @{user.username}
               </Link>{" "}
@@ -41,7 +41,7 @@ export default async function AccountPage() {
         description="Required before you publish. Each publish also asks you to confirm the CC0 dedication."
       >
         {user.tosAcceptedAt ? (
-          <p className="flex items-center gap-2 text-sm text-fg-muted">
+          <p className="flex items-center gap-2 text-body-medium text-on-surface-variant">
             <CircleCheckIcon className="text-success" />
             Accepted the Terms, Privacy notice and Disclaimer on{" "}
             {formatDate(user.tosAcceptedAt.toISOString())}.
@@ -53,7 +53,7 @@ export default async function AccountPage() {
 
       <SettingsSection
         id="danger-h"
-        title={<span className="text-danger-text">Delete account</span>}
+        title={<span className="text-error">Delete account</span>}
         description="Deletes all your traces, collections, exports and votes, then your traces.host sign-in. This cannot be undone."
       >
         <div>

@@ -1,174 +1,321 @@
 @import "tailwindcss";
 
 /*
- * Design tokens. Light is the default; dark applies when the OS prefers it (no explicit
- * choice) or when <html data-theme="dark"> is set by the theme toggle (cookie-backed, rendered
- * on the server, so there is no flash and no inline script under the strict CSP).
+ * Material 3 design tokens.
  *
- * The accent (orange) is reserved for primary actions, focus, the active state of navigation
- * and links inside prose. Everything else is built from the neutral ramp.
+ * Color roles follow the M3 scheme (primary, surface containers, on-* colors, outline, error,
+ * inverse). The values are a custom M3 scheme, generated offline with Material Color Utilities
+ * from the brand seed #ea580c and kept as fixed hex values:
+ *   primary            seed hue and chroma (fidelity): light tone 48, dark tone 65
+ *   secondary          seed hue, chroma 16
+ *   neutral / variant  hue 60, chroma 1.8 / 3.5 (the warm stone grays the brand already used)
+ *   error              M3 error palette; warning / info / success are custom colors whose
+ *                      containers are capped at chroma 36
+ * Deviations from the baseline tones keep the brand orange vivid while meeting WCAG AA:
+ * light primary is tone 48 (4.8:1 against on-primary) instead of 40, and dark primary is
+ * tone 65 with a tone 10 on-primary. `on-surface-subtle` (neutral variant 42 / 65) is a project
+ * addition for tertiary text such as timestamps and hints.
+ *
+ * Light is the default; dark applies when the OS prefers it (no explicit choice) or when
+ * <html data-theme="dark"> is set by the theme toggle (cookie-backed, rendered on the server,
+ * so there is no flash and no inline script under the strict CSP).
  */
 :root {
   color-scheme: light;
-  --bg: #ffffff;
-  --bg-subtle: #fafaf9;
-  --bg-muted: #f4f4f3;
-  --bg-inset: #ebeae8;
-  --fg: #1c1917;
-  --fg-muted: #57534e;
-  --fg-subtle: #78716c;
-  --border: #e9e7e5;
-  --border-strong: #d6d3d1;
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
-  --accent-fg: #ffffff;
-  --accent-subtle: #fff4ed;
-  --accent-text: #c2410c;
-  --danger: #dc2626;
-  --danger-subtle: #fef2f2;
-  --danger-text: #b91c1c;
-  --warn: #d97706;
-  --warn-subtle: #fffbeb;
-  --warn-text: #92400e;
-  --info: #2563eb;
-  --info-subtle: #eff6ff;
-  --info-text: #1d4ed8;
-  --success: #16a34a;
-  --success-subtle: #f0fdf4;
-  --success-text: #15803d;
-  --ring: #ea580c;
-  --shadow-overlay:
-    0 0 0 1px rgb(28 25 23 / 0.04), 0 4px 8px -2px rgb(28 25 23 / 0.08),
-    0 16px 32px -8px rgb(28 25 23 / 0.12);
-  --code-bg: #fafaf9;
-  --shiki-fallback: #1c1917;
-  --header-bg: rgb(255 255 255 / 0.8);
+  --md-primary: #c84700;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #ffdbce;
+  --md-on-primary-container: #7f2b00;
+  --md-secondary: #77574b;
+  --md-secondary-container: #ffdbce;
+  --md-on-secondary-container: #5d4035;
+  --md-surface: #fff8f5;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f9f2ef;
+  --md-surface-container: #f4ece9;
+  --md-surface-container-high: #eee7e3;
+  --md-surface-container-highest: #e8e1de;
+  --md-on-surface: #1e1b19;
+  --md-on-surface-variant: #4c4641;
+  --md-on-surface-subtle: #69625d;
+  --md-outline: #7d7671;
+  --md-outline-variant: #cec5bf;
+  --md-inverse-surface: #33302e;
+  --md-inverse-on-surface: #f7efec;
+  --md-inverse-primary: #ffb599;
+  --md-error: #bf0715;
+  --md-on-error: #ffffff;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #93000b;
+  --md-warning: #904d00;
+  --md-warning-container: #ffdcc3;
+  --md-on-warning-container: #6c3a07;
+  --md-info: #0053db;
+  --md-info-container: #dbe1ff;
+  --md-on-info-container: #324478;
+  --md-success: #006e2d;
+  --md-success-container: #b7f1ba;
+  --md-on-success-container: #1c5128;
+  --md-scrim: #000000;
+  --shiki-fallback: var(--md-on-surface);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0e0d0c;
-    --bg-subtle: #151412;
-    --bg-muted: #1c1a18;
-    --bg-inset: #252321;
-    --fg: #f5f5f4;
-    --fg-muted: #b3aca6;
-    --fg-subtle: #8a837d;
-    --border: #262422;
-    --border-strong: #37332f;
-    --accent: #f97316;
-    --accent-hover: #fb923c;
-    --accent-fg: #160a03;
-    --accent-subtle: #2a1609;
-    --accent-text: #fb923c;
-    --danger: #f87171;
-    --danger-subtle: #2a1212;
-    --danger-text: #fca5a5;
-    --warn: #fbbf24;
-    --warn-subtle: #261d0b;
-    --warn-text: #fcd34d;
-    --info: #60a5fa;
-    --info-subtle: #0f1a2e;
-    --info-text: #93c5fd;
-    --success: #4ade80;
-    --success-subtle: #0d2116;
-    --success-text: #86efac;
-    --ring: #f97316;
-    --shadow-overlay:
-      0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 16px -4px rgb(0 0 0 / 0.5),
-      0 20px 40px -8px rgb(0 0 0 / 0.5);
-    --code-bg: #131210;
-    --shiki-fallback: #e7e5e4;
-    --header-bg: rgb(14 13 12 / 0.8);
+    --md-primary: #ff7438;
+    --md-on-primary: #370e00;
+    --md-primary-container: #7f2b00;
+    --md-on-primary-container: #ffdbce;
+    --md-secondary: #e7beaf;
+    --md-secondary-container: #5d4035;
+    --md-on-secondary-container: #ffdbce;
+    --md-surface: #151311;
+    --md-surface-container-lowest: #100e0c;
+    --md-surface-container-low: #1e1b19;
+    --md-surface-container: #221f1d;
+    --md-surface-container-high: #2c2927;
+    --md-surface-container-highest: #373432;
+    --md-on-surface: #e8e1de;
+    --md-on-surface-variant: #cec5bf;
+    --md-on-surface-subtle: #a59c97;
+    --md-outline: #978f8a;
+    --md-outline-variant: #4c4641;
+    --md-inverse-surface: #e8e1de;
+    --md-inverse-on-surface: #33302e;
+    --md-inverse-primary: #a73a00;
+    --md-error: #ffb4ab;
+    --md-on-error: #690005;
+    --md-error-container: #93000b;
+    --md-on-error-container: #ffdad6;
+    --md-warning: #ffb77d;
+    --md-warning-container: #6c3a07;
+    --md-on-warning-container: #ffdcc3;
+    --md-info: #b4c5ff;
+    --md-info-container: #324478;
+    --md-on-info-container: #dbe1ff;
+    --md-success: #62df7d;
+    --md-success-container: #1c5128;
+    --md-on-success-container: #b7f1ba;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e0d0c;
-  --bg-subtle: #151412;
-  --bg-muted: #1c1a18;
-  --bg-inset: #252321;
-  --fg: #f5f5f4;
-  --fg-muted: #b3aca6;
-  --fg-subtle: #8a837d;
-  --border: #262422;
-  --border-strong: #37332f;
-  --accent: #f97316;
-  --accent-hover: #fb923c;
-  --accent-fg: #160a03;
-  --accent-subtle: #2a1609;
-  --accent-text: #fb923c;
-  --danger: #f87171;
-  --danger-subtle: #2a1212;
-  --danger-text: #fca5a5;
-  --warn: #fbbf24;
-  --warn-subtle: #261d0b;
-  --warn-text: #fcd34d;
-  --info: #60a5fa;
-  --info-subtle: #0f1a2e;
-  --info-text: #93c5fd;
-  --success: #4ade80;
-  --success-subtle: #0d2116;
-  --success-text: #86efac;
-  --ring: #f97316;
-  --shadow-overlay:
-    0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 16px -4px rgb(0 0 0 / 0.5),
-    0 20px 40px -8px rgb(0 0 0 / 0.5);
-  --code-bg: #131210;
-  --shiki-fallback: #e7e5e4;
-  --header-bg: rgb(14 13 12 / 0.8);
+  --md-primary: #ff7438;
+  --md-on-primary: #370e00;
+  --md-primary-container: #7f2b00;
+  --md-on-primary-container: #ffdbce;
+  --md-secondary: #e7beaf;
+  --md-secondary-container: #5d4035;
+  --md-on-secondary-container: #ffdbce;
+  --md-surface: #151311;
+  --md-surface-container-lowest: #100e0c;
+  --md-surface-container-low: #1e1b19;
+  --md-surface-container: #221f1d;
+  --md-surface-container-high: #2c2927;
+  --md-surface-container-highest: #373432;
+  --md-on-surface: #e8e1de;
+  --md-on-surface-variant: #cec5bf;
+  --md-on-surface-subtle: #a59c97;
+  --md-outline: #978f8a;
+  --md-outline-variant: #4c4641;
+  --md-inverse-surface: #e8e1de;
+  --md-inverse-on-surface: #33302e;
+  --md-inverse-primary: #a73a00;
+  --md-error: #ffb4ab;
+  --md-on-error: #690005;
+  --md-error-container: #93000b;
+  --md-on-error-container: #ffdad6;
+  --md-warning: #ffb77d;
+  --md-warning-container: #6c3a07;
+  --md-on-warning-container: #ffdcc3;
+  --md-info: #b4c5ff;
+  --md-info-container: #324478;
+  --md-on-info-container: #dbe1ff;
+  --md-success: #62df7d;
+  --md-success-container: #1c5128;
+  --md-on-success-container: #b7f1ba;
 }
 
 @theme inline {
-  --color-bg: var(--bg);
-  --color-bg-subtle: var(--bg-subtle);
-  --color-bg-muted: var(--bg-muted);
-  --color-bg-inset: var(--bg-inset);
-  --color-fg: var(--fg);
-  --color-fg-muted: var(--fg-muted);
-  --color-fg-subtle: var(--fg-subtle);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-fg: var(--accent-fg);
-  --color-accent-subtle: var(--accent-subtle);
-  --color-accent-text: var(--accent-text);
-  --color-danger: var(--danger);
-  --color-danger-subtle: var(--danger-subtle);
-  --color-danger-text: var(--danger-text);
-  --color-warn: var(--warn);
-  --color-warn-subtle: var(--warn-subtle);
-  --color-warn-text: var(--warn-text);
-  --color-info: var(--info);
-  --color-info-subtle: var(--info-subtle);
-  --color-info-text: var(--info-text);
-  --color-success: var(--success);
-  --color-success-subtle: var(--success-subtle);
-  --color-success-text: var(--success-text);
-  --color-ring: var(--ring);
-  --color-code: var(--code-bg);
-  --color-header: var(--header-bg);
-  --shadow-overlay: var(--shadow-overlay);
+  /* Color roles (bg-surface, text-on-surface-variant, border-outline-variant, ...). */
+  --color-primary: var(--md-primary);
+  --color-on-primary: var(--md-on-primary);
+  --color-primary-container: var(--md-primary-container);
+  --color-on-primary-container: var(--md-on-primary-container);
+  --color-secondary: var(--md-secondary);
+  --color-secondary-container: var(--md-secondary-container);
+  --color-on-secondary-container: var(--md-on-secondary-container);
+  --color-surface: var(--md-surface);
+  --color-surface-container-lowest: var(--md-surface-container-lowest);
+  --color-surface-container-low: var(--md-surface-container-low);
+  --color-surface-container: var(--md-surface-container);
+  --color-surface-container-high: var(--md-surface-container-high);
+  --color-surface-container-highest: var(--md-surface-container-highest);
+  --color-on-surface: var(--md-on-surface);
+  --color-on-surface-variant: var(--md-on-surface-variant);
+  --color-on-surface-subtle: var(--md-on-surface-subtle);
+  --color-outline: var(--md-outline);
+  --color-outline-variant: var(--md-outline-variant);
+  --color-inverse-surface: var(--md-inverse-surface);
+  --color-inverse-on-surface: var(--md-inverse-on-surface);
+  --color-inverse-primary: var(--md-inverse-primary);
+  --color-error: var(--md-error);
+  --color-on-error: var(--md-on-error);
+  --color-error-container: var(--md-error-container);
+  --color-on-error-container: var(--md-on-error-container);
+  --color-warning: var(--md-warning);
+  --color-warning-container: var(--md-warning-container);
+  --color-on-warning-container: var(--md-on-warning-container);
+  --color-info: var(--md-info);
+  --color-info-container: var(--md-info-container);
+  --color-on-info-container: var(--md-on-info-container);
+  --color-success: var(--md-success);
+  --color-success-container: var(--md-success-container);
+  --color-on-success-container: var(--md-on-success-container);
+  --color-scrim: var(--md-scrim);
+}
+
+@theme {
+  /*
+   * M3 shape scale. Tailwind's default radius scale is replaced so the class names read as the
+   * M3 tokens: rounded-xs (extra-small, 4px), rounded-sm (small, 8px), rounded-md (medium,
+   * 12px), rounded-lg (large, 16px), rounded-xl (extra-large, 28px) and rounded-full.
+   */
+  --radius-*: initial;
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+
+  /* M3 elevation levels 1-5 (key + ambient shadow): shadow-elevation-1 ... shadow-elevation-5. */
+  --shadow-elevation-1: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+  --shadow-elevation-2: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+  --shadow-elevation-3: 0 1px 3px 0 rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15);
+  --shadow-elevation-4: 0 2px 3px 0 rgb(0 0 0 / 0.3), 0 6px 10px 4px rgb(0 0 0 / 0.15);
+  --shadow-elevation-5: 0 4px 4px 0 rgb(0 0 0 / 0.3), 0 8px 12px 6px rgb(0 0 0 / 0.15);
+
+  /*
+   * M3 type scale: text-display-small ... text-label-small. Sizes, line heights and weights
+   * follow M3; display and headline use the emphasized (heavier) weights and slightly tight
+   * tracking to keep the brand's headings, and letter spacing is otherwise left at the system
+   * font's defaults (M3's tracking values are tuned for Roboto).
+   */
+  --text-display-small: 2.25rem;
+  --text-display-small--line-height: 2.75rem;
+  --text-display-small--font-weight: 600;
+  --text-display-small--letter-spacing: -0.02em;
+  --text-headline-large: 2rem;
+  --text-headline-large--line-height: 2.5rem;
+  --text-headline-large--font-weight: 600;
+  --text-headline-large--letter-spacing: -0.015em;
+  --text-headline-medium: 1.75rem;
+  --text-headline-medium--line-height: 2.25rem;
+  --text-headline-medium--font-weight: 600;
+  --text-headline-medium--letter-spacing: -0.015em;
+  --text-headline-small: 1.5rem;
+  --text-headline-small--line-height: 2rem;
+  --text-headline-small--font-weight: 600;
+  --text-headline-small--letter-spacing: -0.01em;
+  --text-title-large: 1.375rem;
+  --text-title-large--line-height: 1.75rem;
+  --text-title-large--font-weight: 600;
+  --text-title-medium: 1rem;
+  --text-title-medium--line-height: 1.5rem;
+  --text-title-medium--font-weight: 500;
+  --text-title-small: 0.875rem;
+  --text-title-small--line-height: 1.25rem;
+  --text-title-small--font-weight: 500;
+  --text-body-large: 1rem;
+  --text-body-large--line-height: 1.5rem;
+  --text-body-medium: 0.875rem;
+  --text-body-medium--line-height: 1.25rem;
+  --text-body-small: 0.75rem;
+  --text-body-small--line-height: 1rem;
+  --text-label-large: 0.875rem;
+  --text-label-large--line-height: 1.25rem;
+  --text-label-large--font-weight: 500;
+  --text-label-medium: 0.75rem;
+  --text-label-medium--line-height: 1rem;
+  --text-label-medium--font-weight: 500;
+  --text-label-small: 0.6875rem;
+  --text-label-small--line-height: 1rem;
+  --text-label-small--font-weight: 500;
+
+  /* M3 motion: easing tokens (ease-standard, ease-emphasized-decelerate, ...). */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-standard-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ease-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --ease-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+
+  --animate-fade-in: md-fade-in 200ms cubic-bezier(0.05, 0.7, 0.1, 1);
+  --animate-scrim-in: md-scrim-in 250ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-drawer-in: md-drawer-in 350ms cubic-bezier(0.05, 0.7, 0.1, 1);
+  --animate-menu-in: md-menu-in 200ms cubic-bezier(0.05, 0.7, 0.1, 1);
+
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --animate-fade-in: th-fade-in 140ms ease-out;
+}
+
+/*
+ * M3 state layer: a translucent overlay of the content color drawn over the container
+ * (hover 8%, focus 10%, pressed 10%). It is a background-image, so it needs no extra element
+ * or positioning and always sits between the container color and the content. Elements using
+ * it should not add their own transition-* utilities (this sets the transition list).
+ */
+@property --md-state {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@utility state-layer {
+  /*
+   * Wrapped in @supports on purpose: Tailwind's automatic color-mix() fallback would be a solid
+   * currentColor gradient that hides the content. Without color-mix() there is simply no layer.
+   */
+  @supports (color: color-mix(in srgb, red, red)) {
+    background-image: linear-gradient(
+      color-mix(in srgb, currentColor var(--md-state), transparent),
+      color-mix(in srgb, currentColor var(--md-state), transparent)
+    );
+  }
+  transition-property: --md-state, color, background-color, border-color, box-shadow, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-standard);
+  @media (hover: hover) {
+    &:hover {
+      --md-state: 8%;
+    }
+  }
+  &:focus-visible,
+  &:active,
+  &[aria-expanded="true"] {
+    --md-state: 10%;
+  }
+  &:disabled,
+  &[aria-disabled="true"] {
+    --md-state: 0%;
+  }
 }
 
 @layer base {
   html {
-    background: var(--bg);
-    color: var(--fg);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;
     scrollbar-gutter: stable;
   }
   body {
-    @apply min-h-dvh bg-bg font-sans text-[15px] leading-6 text-fg antialiased;
+    @apply min-h-dvh bg-surface font-sans text-body-large text-on-surface antialiased;
   }
   h1,
   h2,
@@ -176,10 +323,11 @@
     text-wrap: balance;
   }
   ::selection {
-    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    background: color-mix(in srgb, var(--md-primary) 24%, transparent);
   }
+  /* M3 focus indicator: 3px secondary-color outline, 2px offset. */
   :focus-visible {
-    outline: 2px solid var(--ring);
+    outline: 3px solid var(--md-secondary);
     outline-offset: 2px;
   }
   a {
@@ -207,9 +355,24 @@
 }
 
 @layer components {
-  /* Long-form markdown (docs, legal, trace text). */
+  /*
+   * M3 small top app bar: surface color at rest, surface-container once the page scrolls
+   * (scroll-driven, no JS; browsers without scroll timelines keep the resting color).
+   */
+  .top-app-bar {
+    background-color: var(--md-surface);
+  }
+  @supports (animation-timeline: scroll()) {
+    .top-app-bar {
+      animation: md-app-bar-scrolled linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 24px;
+    }
+  }
+
+  /* Long-form markdown (docs, legal, trace text): M3 body-large on a 28px reading rhythm. */
   .prose-th {
-    @apply text-[15px] leading-7 text-fg;
+    @apply text-body-large leading-7 text-on-surface;
     overflow-wrap: anywhere;
   }
   .prose-th > * + * {
@@ -219,28 +382,28 @@
     margin-top: 0;
   }
   .prose-th h1 {
-    @apply mt-8 mb-4 text-3xl font-semibold tracking-tight;
+    @apply mt-8 mb-4 text-headline-medium;
   }
   .prose-th h2 {
-    @apply mt-12 mb-3 text-xl font-semibold tracking-tight;
+    @apply mt-12 mb-3 text-title-large;
   }
   .prose-th h3 {
-    @apply mt-8 mb-2 text-base font-semibold;
+    @apply mt-8 mb-2 text-title-medium font-semibold;
   }
   .prose-th h4 {
-    @apply mt-6 mb-2 text-[15px] font-semibold;
+    @apply mt-6 mb-2 text-title-small font-semibold;
   }
   .prose-th a {
-    @apply font-medium text-accent-text underline decoration-accent/30 underline-offset-[3px] hover:decoration-accent;
+    @apply font-medium text-primary underline decoration-primary/40 underline-offset-[3px] hover:decoration-primary;
   }
   .prose-th strong {
     @apply font-semibold;
   }
   .prose-th ul {
-    @apply list-disc pl-5 marker:text-fg-subtle;
+    @apply list-disc pl-5 marker:text-on-surface-subtle;
   }
   .prose-th ol {
-    @apply list-decimal pl-5 marker:text-fg-subtle;
+    @apply list-decimal pl-5 marker:text-on-surface-subtle;
   }
   .prose-th li + li {
     margin-top: 0.3em;
@@ -250,27 +413,27 @@
     margin-top: 0.3em;
   }
   .prose-th blockquote {
-    @apply border-l-2 border-border-strong pl-4 text-fg-muted;
+    @apply border-l-4 border-outline-variant pl-4 text-on-surface-variant;
   }
   .prose-th :not(pre) > code {
-    @apply rounded-[5px] border border-border bg-bg-muted px-[0.3em] py-[0.05em] font-mono text-[0.85em];
+    @apply rounded-xs bg-surface-container-high px-[0.35em] py-[0.1em] font-mono text-[0.85em];
   }
   .prose-th table {
-    @apply block w-full overflow-x-auto text-sm;
+    @apply block w-full overflow-x-auto text-body-medium;
     border-collapse: collapse;
   }
   .prose-th th,
   .prose-th td {
-    @apply border-b border-border px-3 py-2 text-left align-top first:pl-0;
+    @apply border-b border-outline-variant px-3 py-2 text-left align-top first:pl-0;
   }
   .prose-th th {
-    @apply font-medium text-fg-muted;
+    @apply font-medium text-on-surface-variant;
   }
   .prose-th hr {
-    @apply my-10 border-border;
+    @apply my-10 border-outline-variant;
   }
   .prose-sm-th {
-    @apply text-sm leading-6;
+    @apply text-body-medium leading-6;
   }
   .prose-sm-th > * + * {
     margin-top: 0.75em;
@@ -279,7 +442,7 @@
   .prose-sm-th h2,
   .prose-sm-th h3,
   .prose-sm-th h4 {
-    @apply mt-5 mb-1.5 text-[15px] font-semibold tracking-normal;
+    @apply mt-5 mb-1.5 text-title-small font-semibold tracking-normal;
   }
 
   /* Shiki dual-theme tokens: colors come from CSS variables set per token. */
@@ -310,7 +473,7 @@
   }
 }
 
-@keyframes th-fade-in {
+@keyframes md-fade-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -318,6 +481,35 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes md-menu-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes md-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes md-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes md-app-bar-scrolled {
+  to {
+    background-color: var(--md-surface-container);
   }
 }
 

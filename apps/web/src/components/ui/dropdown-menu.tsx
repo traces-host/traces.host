@@ -27,7 +27,7 @@ export type MenuItem =
   | { type: "separator" }
   | { type: "label"; label: ReactNode };
 
-/** Accessible menu button (WAI-ARIA menu pattern): arrows, Home/End, Escape, outside click. */
+/** M3 menu on an accessible menu button (WAI-ARIA menu pattern): arrows, Home/End, Escape, outside click. */
 export function DropdownMenu({
   trigger,
   items,
@@ -129,38 +129,47 @@ export function DropdownMenu({
           tabIndex={-1}
           onKeyDown={onMenuKey}
           className={cn(
-            "absolute z-50 mt-1.5 min-w-52 overflow-hidden rounded-lg bg-bg p-1 shadow-overlay animate-fade-in",
+            "absolute z-50 mt-1 min-w-52 origin-top overflow-hidden rounded-xs bg-surface-container py-2 shadow-elevation-2 animate-menu-in",
             align === "end" ? "right-0" : "left-0",
           )}
         >
           {items.map((it, i) => {
             if (it.type === "separator")
               // biome-ignore lint/suspicious/noArrayIndexKey: static menu structure
-              return <hr key={i} className="-mx-1 my-1 border-border" />;
+              return <hr key={i} className="my-2 border-outline-variant" />;
             if (it.type === "label")
               return (
                 <div
                   // biome-ignore lint/suspicious/noArrayIndexKey: static menu structure
                   key={i}
-                  className="truncate px-2 pt-1.5 pb-1 text-xs text-fg-subtle"
+                  className="truncate px-3 pt-2 pb-1 text-label-medium text-on-surface-variant"
                 >
                   {it.label}
                 </div>
               );
             const cls = cn(
-              "flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-bg-muted focus-visible:bg-bg-muted",
-              it.danger ? "text-danger-text" : "text-fg",
-              it.disabled && "pointer-events-none opacity-50",
+              "state-layer flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left text-label-large outline-none focus-visible:outline-none",
+              it.danger ? "text-error" : "text-on-surface",
+              it.disabled && "pointer-events-none opacity-38",
             );
             const body = (
               <>
                 {it.icon ? (
-                  <span className={cn("mt-0.5", it.danger ? "" : "text-fg-subtle")}>{it.icon}</span>
+                  <span
+                    className={cn(
+                      "[&>svg]:h-5 [&>svg]:w-5",
+                      it.danger ? "" : "text-on-surface-variant",
+                    )}
+                  >
+                    {it.icon}
+                  </span>
                 ) : null}
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span>{it.label}</span>
                   {it.description ? (
-                    <span className="text-xs text-fg-subtle">{it.description}</span>
+                    <span className="text-body-small text-on-surface-variant">
+                      {it.description}
+                    </span>
                   ) : null}
                 </span>
               </>

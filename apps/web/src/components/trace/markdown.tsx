@@ -58,7 +58,7 @@ const components: Components = {
   // Remote images are never loaded from trace content (tracking pixels / privacy).
   img({ alt, src }) {
     return (
-      <span className="rounded bg-bg-muted px-1.5 py-0.5 text-xs text-fg-muted">
+      <span className="rounded-xs bg-surface-container px-1.5 py-0.5 text-body-small text-on-surface-variant">
         [image{alt ? `: ${alt}` : ""}
         {typeof src === "string" && src ? ` — ${src.slice(0, 80)}` : ""}]
       </span>

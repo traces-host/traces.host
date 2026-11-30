@@ -9,14 +9,16 @@ export function CopyCommand({ command, className }: { command: string; className
   return (
     <div
       className={cn(
-        "flex h-10 items-center gap-2.5 rounded-lg border border-border bg-code pr-1 pl-3.5 font-mono text-[13px]",
+        "flex h-10 items-center gap-2.5 rounded-sm bg-surface-container-highest pr-1 pl-3.5 font-mono text-body-medium",
         className,
       )}
     >
-      <span aria-hidden="true" className="text-fg-subtle select-none">
+      <span aria-hidden="true" className="text-on-surface-subtle select-none">
         $
       </span>
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-fg">{command}</code>
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-on-surface">
+        {command}
+      </code>
       <button
         type="button"
         onClick={async () => {
@@ -28,7 +30,7 @@ export function CopyCommand({ command, className }: { command: string; className
             /* ignore */
           }
         }}
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-bg-muted hover:text-fg"
+        className="state-layer inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant"
         aria-label={copied ? "Copied" : `Copy command: ${command}`}
         title={copied ? "Copied" : "Copy"}
       >
