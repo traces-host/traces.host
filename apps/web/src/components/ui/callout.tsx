@@ -4,26 +4,21 @@ import { AlertIcon, CircleCheckIcon, CircleXIcon, InfoIcon } from "./icons";
 
 export type CalloutTone = "neutral" | "info" | "warn" | "danger" | "success";
 
-/* M3 container colors: no border, the tone's container fill with its on-container text. */
 const tones: Record<CalloutTone, { box: string; icon: string; Icon: typeof InfoIcon }> = {
   neutral: {
-    box: "bg-surface-container-high text-on-surface-variant",
-    icon: "text-on-surface-variant",
+    box: "border-border bg-bg-subtle text-fg-muted",
+    icon: "text-fg-subtle",
     Icon: InfoIcon,
   },
-  info: { box: "bg-info-container text-on-info-container", icon: "text-info", Icon: InfoIcon },
-  warn: {
-    box: "bg-warning-container text-on-warning-container",
-    icon: "text-warning",
-    Icon: AlertIcon,
-  },
+  info: { box: "border-info/20 bg-info-subtle text-info-text", icon: "text-info", Icon: InfoIcon },
+  warn: { box: "border-warn/25 bg-warn-subtle text-warn-text", icon: "text-warn", Icon: AlertIcon },
   danger: {
-    box: "bg-error-container text-on-error-container",
-    icon: "text-error",
+    box: "border-danger/20 bg-danger-subtle text-danger-text",
+    icon: "text-danger",
     Icon: CircleXIcon,
   },
   success: {
-    box: "bg-success-container text-on-success-container",
+    box: "border-success/20 bg-success-subtle text-success-text",
     icon: "text-success",
     Icon: CircleCheckIcon,
   },
@@ -49,11 +44,11 @@ export function Callout({
   return (
     <div
       role={role}
-      className={cn("flex gap-3 rounded-md px-4 py-3 text-body-medium", t.box, className)}
+      className={cn("flex gap-3 rounded-lg border px-4 py-3 text-sm leading-6", t.box, className)}
     >
-      <span className={cn("mt-0.5", t.icon)}>{icon ?? <t.Icon />}</span>
+      <span className={cn("mt-1", t.icon)}>{icon ?? <t.Icon />}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {title ? <p className="text-title-small">{title}</p> : null}
+        {title ? <p className="font-medium">{title}</p> : null}
         {children ? <div className="flex flex-col gap-1.5">{children}</div> : null}
       </div>
     </div>

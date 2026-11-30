@@ -71,20 +71,20 @@ export function VoteButtons({
   const title = !signedIn ? "Sign in to vote" : (disabledReason ?? undefined);
   const btn = (active: boolean, tone: "up" | "down") =>
     cn(
-      "state-layer inline-flex items-center gap-1 px-3 tabular-nums disabled:cursor-not-allowed",
-      compact ? "h-7 text-label-medium" : "h-8 text-label-large",
+      "inline-flex items-center gap-1 px-2 font-medium tabular-nums transition-colors disabled:cursor-not-allowed",
+      compact ? "h-7 text-xs" : "h-8 text-[13px]",
       active
         ? tone === "up"
-          ? "bg-success-container text-on-success-container"
-          : "bg-error-container text-on-error-container"
-        : "text-on-surface-variant",
-      disabled && !active && "text-on-surface-subtle",
+          ? "bg-success-subtle text-success-text"
+          : "bg-danger-subtle text-danger-text"
+        : "text-fg-muted enabled:hover:bg-bg-muted enabled:hover:text-fg",
+      disabled && !active && "text-fg-subtle",
     );
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of two toggle buttons
     <div
-      className="inline-flex items-stretch divide-x divide-outline-variant overflow-hidden rounded-full border border-outline-variant"
+      className="inline-flex items-stretch divide-x divide-border overflow-hidden rounded-md border border-border bg-bg"
       role="group"
       aria-label="Vote on this trace"
       title={title}

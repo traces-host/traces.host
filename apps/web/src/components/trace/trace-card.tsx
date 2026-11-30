@@ -3,7 +3,6 @@ import { AGENT_LABELS, type AgentId } from "@traces-host/format";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
-import { cardClasses } from "@/components/ui/card";
 import { TriangleUpIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { formatRelative, formatTokens, pluralize, repTier } from "@/lib/format";
@@ -33,7 +32,7 @@ export function AgentBadge({ agent, className }: { agent: string; className?: st
       <span
         aria-hidden="true"
         className="h-2 w-2 shrink-0 rounded-full"
-        style={{ backgroundColor: AGENT_COLORS[agent] ?? "var(--md-on-surface-subtle)" }}
+        style={{ backgroundColor: AGENT_COLORS[agent] ?? "var(--fg-subtle)" }}
       />
       {agentLabel(agent)}
     </span>
@@ -51,7 +50,7 @@ export function Avatar({
     return (
       <span
         aria-hidden="true"
-        className="inline-flex shrink-0 items-center justify-center rounded-full bg-surface-container-highest font-semibold text-on-surface-variant uppercase"
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-bg-inset font-semibold text-fg-muted uppercase"
         style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.4)) }}
       >
         {user.username.slice(0, 2)}
@@ -67,7 +66,7 @@ export function Avatar({
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
-      className="shrink-0 rounded-full bg-surface-container-highest"
+      className="shrink-0 rounded-full bg-bg-inset"
     />
   );
 }
@@ -86,11 +85,11 @@ export function RepBadge({ reputation }: { reputation: number }) {
     <span
       title={`Reputation ${reputation} · ${TIER_LABEL[tier]}`}
       className={cn(
-        "inline-flex h-[18px] items-center rounded-xs px-1 font-mono text-label-small tabular-nums",
-        tier === "veteran" && "bg-primary-container text-on-primary-container",
-        tier === "trusted" && "bg-success-container text-on-success-container",
-        tier === "member" && "bg-surface-container text-on-surface-variant",
-        tier === "new" && "bg-surface-container text-on-surface-subtle",
+        "inline-flex h-[18px] items-center rounded px-1 font-mono text-[11px] tabular-nums",
+        tier === "veteran" && "bg-accent-subtle text-accent-text",
+        tier === "trusted" && "bg-success-subtle text-success-text",
+        tier === "member" && "bg-bg-muted text-fg-muted",
+        tier === "new" && "bg-bg-muted text-fg-subtle",
       )}
     >
       {reputation}
@@ -110,7 +109,7 @@ export function AuthorLink({
   return (
     <Link
       href={`/u/${encodeURIComponent(user.username)}`}
-      className="inline-flex min-w-0 items-center gap-1.5 text-on-surface-variant transition-colors hover:text-on-surface"
+      className="inline-flex min-w-0 items-center gap-1.5 text-fg-muted transition-colors hover:text-fg"
     >
       <Avatar user={user} size={size} />
       <span className="truncate">{user.username}</span>
@@ -123,7 +122,7 @@ export function AuthorLink({
 export function Snippet({ text }: { text: string }) {
   const parts = text.split(SNIPPET_START);
   return (
-    <p className="line-clamp-2 text-body-medium text-on-surface-variant">
+    <p className="line-clamp-2 text-sm text-fg-muted">
       {parts.map((part, i) => {
         // biome-ignore lint/suspicious/noArrayIndexKey: positional segments of an immutable string
         if (i === 0) return <RichText key={i} text={part} />;
@@ -131,9 +130,7 @@ export function Snippet({ text }: { text: string }) {
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: positional segments of an immutable string
           <Fragment key={i}>
-            <mark className="rounded-xs bg-primary-container px-0.5 text-on-primary-container">
-              {hit}
-            </mark>
+            <mark className="rounded-[3px] bg-accent-subtle px-0.5 text-fg">{hit}</mark>
             <RichText text={rest} />
           </Fragment>
         );
@@ -163,7 +160,7 @@ export function MetaLine({ items, className }: { items: ReactNode[]; className?:
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-body-medium text-on-surface-subtle",
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-subtle",
         className,
       )}
     >
@@ -171,7 +168,7 @@ export function MetaLine({ items, className }: { items: ReactNode[]; className?:
         // biome-ignore lint/suspicious/noArrayIndexKey: static positional list
         <Fragment key={i}>
           {i > 0 ? (
-            <span aria-hidden="true" className="text-outline">
+            <span aria-hidden="true" className="text-border-strong">
               ·
             </span>
           ) : null}
@@ -203,10 +200,10 @@ export function TraceCardView({
   const link = href ?? (trace.status === "published" ? `/t/${trace.id}` : `/drafts/${trace.id}`);
   const score = trace.upvotes - trace.downvotes;
   return (
-    <article className="state-layer group relative flex flex-col gap-3 px-4 py-4 has-[h3_a:focus-visible]:[--md-state:10%] has-[h3_a:focus-visible]:outline-3 has-[h3_a:focus-visible]:-outline-offset-2 has-[h3_a:focus-visible]:outline-secondary sm:flex-row sm:items-start sm:gap-6">
+    <article className="group relative flex flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-bg-subtle has-[h3_a:focus-visible]:bg-bg-subtle has-[h3_a:focus-visible]:outline-2 has-[h3_a:focus-visible]:-outline-offset-2 has-[h3_a:focus-visible]:outline-ring sm:flex-row sm:items-start sm:gap-6">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-start gap-2">
-          <h3 className="min-w-0 flex-1 text-title-medium text-on-surface">
+          <h3 className="min-w-0 flex-1 text-[15px] leading-snug font-medium text-fg">
             <Link href={link} className="after:absolute after:inset-0 focus-visible:outline-none">
               {trace.title || "Untitled trace"}
             </Link>
@@ -215,9 +212,7 @@ export function TraceCardView({
         </div>
         {trace.snippet ? <Snippet text={trace.snippet} /> : null}
         {note ? (
-          <p className="border-l-2 border-outline pl-2.5 text-body-medium text-on-surface-variant">
-            {note}
-          </p>
+          <p className="border-l-2 border-border-strong pl-2.5 text-sm text-fg-muted">{note}</p>
         ) : null}
         <MetaLine
           className="mt-1"
@@ -227,7 +222,7 @@ export function TraceCardView({
             </span>,
             <AgentBadge key="g" agent={trace.agent} />,
             trace.primaryModel ? (
-              <span key="m" className="max-w-[16rem] truncate font-mono text-body-small">
+              <span key="m" className="max-w-[16rem] truncate font-mono text-xs">
                 {trace.primaryModel}
               </span>
             ) : null,
@@ -249,7 +244,7 @@ export function TraceCardView({
         </div>
       ) : trace.status === "published" ? (
         <span
-          className="hidden shrink-0 items-center gap-1 pt-0.5 text-label-large text-on-surface-subtle tabular-nums sm:inline-flex"
+          className="hidden shrink-0 items-center gap-1 pt-0.5 text-[13px] text-fg-subtle tabular-nums sm:inline-flex"
           title={`${trace.upvotes} up · ${trace.downvotes} down`}
         >
           <TriangleUpIcon className="h-3.5 w-3.5" />
@@ -260,7 +255,7 @@ export function TraceCardView({
   );
 }
 
-/** M3 list on an outlined card: dividers between TraceCardView rows. */
+/** Bordered list with dividers for TraceCardView rows. */
 export function TraceList({
   children,
   ordered = false,
@@ -270,11 +265,9 @@ export function TraceList({
   ordered?: boolean;
   className?: string;
 }) {
-  const cls = cardClasses({
-    className: cn(
-      "divide-y divide-outline-variant [&>li:first-child_article]:rounded-t-md [&>li:last-child_article]:rounded-b-md",
-      className,
-    ),
-  });
+  const cls = cn(
+    "divide-y divide-border rounded-lg border border-border bg-bg [&>li:first-child_article]:rounded-t-lg [&>li:last-child_article]:rounded-b-lg",
+    className,
+  );
   return ordered ? <ol className={cls}>{children}</ol> : <ul className={cls}>{children}</ul>;
 }

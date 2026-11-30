@@ -4,7 +4,6 @@ import { useActionState, useEffect, useState } from "react";
 import { createApiKeyAction, revokeApiKeyAction } from "@/app/settings/tokens/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { cardClasses } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { FieldHint, Input, Label, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -48,10 +47,7 @@ export function CreateApiKeyForm() {
     <>
       <form
         action={action}
-        className={cardClasses({
-          variant: "filled",
-          className: "flex flex-wrap items-end gap-3 p-4",
-        })}
+        className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-bg-subtle p-4"
       >
         <div className="flex min-w-48 flex-1 flex-col gap-1.5">
           <Label htmlFor="key-name">New key name</Label>
@@ -70,7 +66,7 @@ export function CreateApiKeyForm() {
           Create key
         </Button>
         {state.status === "error" ? (
-          <p role="alert" className="w-full text-body-medium text-error">
+          <p role="alert" className="w-full text-sm text-danger-text">
             {state.error}
           </p>
         ) : null}
@@ -86,9 +82,9 @@ export function CreateApiKeyForm() {
       >
         {secret ? (
           <div className="flex flex-col gap-3">
-            <p className="text-title-small">{secret.name}</p>
+            <p className="text-sm font-medium">{secret.name}</p>
             <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 overflow-x-auto rounded-sm bg-surface-container-highest px-3 py-2 font-mono text-body-small break-all">
+              <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-code px-3 py-2 font-mono text-xs break-all">
                 {secret.secret}
               </code>
               <Button
@@ -144,20 +140,19 @@ function RevokeButton({ id, name }: { id: string; name: string }) {
 }
 
 export function ApiKeyList({ keys }: { keys: ApiKeyRow[] }) {
-  if (!keys.length)
-    return <p className="text-body-medium text-on-surface-subtle">No API keys yet.</p>;
+  if (!keys.length) return <p className="text-sm text-fg-subtle">No API keys yet.</p>;
   return (
-    <ul className={cardClasses({ className: "divide-y divide-outline-variant" })}>
+    <ul className="divide-y divide-border rounded-lg border border-border">
       {keys.map((k) => {
         const state = k.revoked ? "Revoked" : k.expired ? "Expired" : null;
         return (
           <li key={k.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex items-center gap-2 text-body-large text-on-surface">
+              <span className="flex items-center gap-2 text-sm font-medium">
                 {k.name}
                 {state ? <Badge tone="outline">{state}</Badge> : null}
               </span>
-              <span className="text-body-medium text-on-surface-variant">
+              <span className="text-xs text-fg-subtle">
                 created {fmt(k.createdAt)} · last used {fmt(k.lastUsedAt)} · expires{" "}
                 {k.expiration ? fmt(k.expiration) : "never"}
                 {k.description ? ` · ${k.description}` : ""}

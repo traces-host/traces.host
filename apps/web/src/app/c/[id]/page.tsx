@@ -39,24 +39,24 @@ export default async function CollectionPage({ params }: Props) {
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-8">
       <header className="flex flex-col gap-3">
-        <p className="flex items-center gap-1.5 text-label-large text-on-surface-variant">
+        <p className="flex items-center gap-1.5 text-sm text-fg-subtle">
           {detail.visibility === "private" ? (
-            <LockIcon className="h-4 w-4" />
+            <LockIcon className="h-3.5 w-3.5" />
           ) : (
-            <ListIcon className="h-4 w-4" />
+            <ListIcon className="h-3.5 w-3.5" />
           )}
           {detail.visibility === "private" ? "Private collection" : "Collection"}
         </p>
         <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
           <div className="flex min-w-0 flex-1 basis-96 flex-col gap-3">
-            <h1 className="text-headline-small sm:text-headline-medium">{detail.title}</h1>
+            <h1 className="text-2xl leading-tight font-semibold tracking-tight sm:text-[28px]">
+              {detail.title}
+            </h1>
             {detail.description ? (
-              <p className="max-w-3xl text-body-large whitespace-pre-line text-on-surface-variant">
-                {detail.description}
-              </p>
+              <p className="max-w-3xl whitespace-pre-line text-fg-muted">{detail.description}</p>
             ) : null}
             <MetaLine
-              className="text-body-medium"
+              className="text-sm"
               items={[
                 <AuthorLink key="o" user={detail.owner} showRep size={20} />,
                 <span key="n" className="tabular-nums">

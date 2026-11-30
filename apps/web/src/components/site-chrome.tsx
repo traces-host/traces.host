@@ -3,15 +3,9 @@ import { buttonClasses } from "@/components/ui/button";
 import { GitHubIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { getViewer } from "@/server/auth";
-import { type DrawerDestination, NavDrawer } from "./nav-drawer";
 import { NavLink } from "./nav-link";
 import { type ThemeChoice, ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
-
-/**
- * Site chrome: an M3 small top app bar (destinations inline from the medium breakpoint, a modal
- * navigation drawer below it) and the footer.
- */
 
 /** The traces.host mark: a path from a start node to an (accent) end node. */
 export function LogoMark({ className }: { className?: string }) {
@@ -24,7 +18,7 @@ export function LogoMark({ className }: { className?: string }) {
         strokeLinecap="round"
       />
       <circle cx="6" cy="5.5" r="2.5" fill="currentColor" />
-      <circle cx="18.5" cy="17" r="2.5" fill="var(--md-primary)" />
+      <circle cx="18.5" cy="17" r="2.5" fill="var(--accent)" />
     </svg>
   );
 }
@@ -40,7 +34,7 @@ export function Wordmark({
     <span className={cn("inline-flex items-center gap-2 font-semibold tracking-tight", className)}>
       <LogoMark className="h-[22px] w-[22px]" />
       <span className={textClassName}>
-        traces<span className="font-normal text-on-surface-subtle">.host</span>
+        traces<span className="font-normal text-fg-subtle">.host</span>
       </span>
     </span>
   );
@@ -54,41 +48,41 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
     // Header must render even if the DB is briefly unavailable.
     console.error("[header] viewer lookup failed", err);
   }
-  const destinations: DrawerDestination[] = [
-    { href: "/explore", label: "Explore", icon: "explore" },
-    { href: "/docs", label: "Docs", icon: "docs" },
-    ...(viewer
-      ? ([
-          { href: "/drafts", label: "Drafts", icon: "drafts" },
-          { href: "/dashboard/traces", label: "Dashboard", icon: "dashboard", match: "/dashboard" },
-        ] satisfies DrawerDestination[])
-      : []),
-  ];
   return (
-    <header className="top-app-bar sticky top-0 z-40">
+    <header className="sticky top-0 z-40 border-b border-border bg-header backdrop-blur-md">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-surface-container-high focus:px-4 focus:py-2.5 focus:text-label-large focus:shadow-elevation-2"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-bg focus:px-3 focus:py-2 focus:shadow-overlay"
       >
         Skip to content
       </a>
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-1 px-2 sm:px-4">
-        <NavDrawer destinations={destinations} className="md:hidden" />
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 sm:px-6">
         <Link
           href="/"
-          className="mr-2 flex h-10 items-center rounded-full px-2 md:mr-4"
+          className="mr-2 flex items-center rounded-md sm:mr-4"
           aria-label="traces.host home"
         >
-          <Wordmark className="text-title-medium font-semibold" />
+          <Wordmark className="text-[15px]" textClassName="hidden sm:inline" />
         </Link>
-        <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
-          {destinations.map((d) => (
-            <NavLink key={d.href} href={d.href} match={d.match}>
-              {d.label}
-            </NavLink>
-          ))}
+        <nav aria-label="Main" className="flex items-center">
+          <NavLink href="/explore">Explore</NavLink>
+          <NavLink href="/docs">Docs</NavLink>
+          {viewer ? (
+            <>
+              <NavLink href="/drafts" className="hidden sm:inline-flex">
+                Drafts
+              </NavLink>
+              <NavLink
+                href="/dashboard/traces"
+                match="/dashboard"
+                className="hidden md:inline-flex"
+              >
+                Dashboard
+              </NavLink>
+            </>
+          ) : null}
         </nav>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1.5">
           <ThemeToggle initial={theme} />
           {viewer ? (
             <UserMenu
@@ -99,7 +93,7 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
           ) : (
             <Link
               href="/sign-in"
-              className={buttonClasses({ variant: "secondary", size: "sm", className: "ml-1" })}
+              className={buttonClasses({ variant: "outline", size: "sm" })}
               aria-label="Sign in with GitHub"
             >
               <GitHubIcon />
@@ -144,34 +138,26 @@ const FOOTER_GROUPS: {
 
 export function SiteFooter() {
   return (
-    <footer className="mt-24 bg-surface-container-low">
+    <footer className="mt-24 border-t border-border">
       <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-12 sm:flex-row sm:justify-between sm:px-6">
         <div className="flex max-w-xs flex-col gap-3">
-          <Wordmark className="text-title-small font-semibold" />
-          <p className="text-body-medium text-on-surface-variant">
+          <Wordmark className="text-sm" />
+          <p className="text-[13px] leading-5 text-fg-subtle">
             Coding-agent traces, redacted locally and dedicated to the public domain under CC0.
             Provided as is; use at your own risk.
           </p>
         </div>
-        <nav aria-label="Footer" className="grid grid-cols-3 gap-x-12 gap-y-2 text-body-medium">
+        <nav aria-label="Footer" className="grid grid-cols-3 gap-x-12 gap-y-2 text-[13px]">
           {FOOTER_GROUPS.map((g) => (
-            <div key={g.title} className="flex flex-col gap-3">
-              <p className="text-title-small text-on-surface">{g.title}</p>
+            <div key={g.title} className="flex flex-col gap-2.5">
+              <p className="font-medium text-fg">{g.title}</p>
               {g.links.map((l) =>
                 l.plain ? (
-                  <a
-                    key={l.href}
-                    href={l.href}
-                    className="text-on-surface-variant hover:text-on-surface hover:underline"
-                  >
+                  <a key={l.href} href={l.href} className="text-fg-muted hover:text-fg">
                     {l.label}
                   </a>
                 ) : (
-                  <Link
-                    key={l.href}
-                    href={l.href}
-                    className="text-on-surface-variant hover:text-on-surface hover:underline"
-                  >
+                  <Link key={l.href} href={l.href} className="text-fg-muted hover:text-fg">
                     {l.label}
                   </Link>
                 ),

@@ -44,7 +44,7 @@ export function ExportStatus({ job }: { job: ExportJob }) {
   if (job.status === "ready") {
     const excluded = job.excludedCount ?? 0;
     return (
-      <div className="flex flex-col gap-3 text-body-medium">
+      <div className="flex flex-col gap-3 text-sm">
         <Callout tone="success" title="Dataset ready">
           <p>
             {formatInt(job.traceCount)} traces
@@ -76,20 +76,20 @@ export function ExportStatus({ job }: { job: ExportJob }) {
     );
   if (job.status === "expired")
     return (
-      <p className="text-body-medium text-on-surface-variant">
+      <p className="text-sm text-fg-muted">
         This export expired. Build it again to get a fresh link.
       </p>
     );
   return (
-    <div className="flex items-start gap-3 text-body-medium" aria-live="polite">
-      <Spinner className="mt-0.5 h-5 w-5 text-primary" />
+    <div className="flex items-start gap-3 text-sm" aria-live="polite">
+      <Spinner className="mt-0.5 text-fg-subtle" />
       <div className="flex flex-col gap-0.5">
-        <p className="text-title-small">
+        <p className="font-medium">
           {job.status === "queued" ? "Queued…" : "Building the dataset…"}
         </p>
-        <p className="text-on-surface-variant">
+        <p className="text-fg-muted">
           You can leave this page; it will also appear in{" "}
-          <Link href="/dashboard/exports" className="text-on-surface underline decoration-outline">
+          <Link href="/dashboard/exports" className="text-fg underline decoration-border-strong">
             your exports
           </Link>
           .
@@ -185,7 +185,7 @@ export function ExportButton({
                 <option value="openai-chat">OpenAI chat (messages + tool_calls)</option>
               </Select>
             </div>
-            <label className="flex cursor-pointer items-center gap-3 text-body-medium">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
               <Checkbox
                 checked={includeReasoning}
                 onChange={(e) => setIncludeReasoning(e.target.checked)}
@@ -198,7 +198,7 @@ export function ExportButton({
               a trace is later removed.
             </FieldHint>
             {error ? (
-              <p role="alert" className="text-body-medium text-error">
+              <p role="alert" className="text-sm text-danger-text">
                 {error}
               </p>
             ) : null}

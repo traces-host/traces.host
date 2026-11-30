@@ -1,7 +1,6 @@
 import { toExportJob } from "@traces-host/core-server";
 import Link from "next/link";
 import { ExportRow } from "@/components/dashboard/export-row";
-import { cardClasses } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
@@ -13,12 +12,12 @@ export default async function DashboardExportsPage() {
   const jobs = rows.map((r) => toExportJob(r, null));
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-body-medium text-on-surface-variant">
+      <p className="text-sm text-fg-muted">
         Zips of JSONL shards with a dataset card, manifest and CC0 license. Links expire; build
         again for a fresh copy. Downloaded files can&apos;t be recalled if a trace is later removed.
       </p>
       {jobs.length ? (
-        <ul className={cardClasses({ className: "divide-y divide-outline-variant" })}>
+        <ul className="divide-y divide-border rounded-lg border border-border">
           {jobs.map((j) => (
             <ExportRow key={j.id} initial={j} />
           ))}
@@ -28,12 +27,12 @@ export default async function DashboardExportsPage() {
           Export a{" "}
           <Link
             href="/dashboard/collections"
-            className="text-on-surface underline decoration-outline"
+            className="text-fg underline decoration-border-strong"
           >
             collection
           </Link>{" "}
           or a set of{" "}
-          <Link href="/explore" className="text-on-surface underline decoration-outline">
+          <Link href="/explore" className="text-fg underline decoration-border-strong">
             search results
           </Link>{" "}
           as a dataset.

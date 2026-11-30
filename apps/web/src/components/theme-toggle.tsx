@@ -39,11 +39,11 @@ export function ThemeToggle({ initial }: { initial: ThemeChoice }) {
     <button
       type="button"
       onClick={cycle}
-      className="state-layer inline-flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-bg-muted hover:text-fg"
       aria-label={`${LABEL[theme]} (click to change)`}
       title={LABEL[theme]}
     >
-      <Icon className="h-5 w-5" />
+      <Icon className="h-[17px] w-[17px]" />
     </button>
   );
 }

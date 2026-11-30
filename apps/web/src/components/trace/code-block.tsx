@@ -69,12 +69,12 @@ export const CodeBlock = memo(function CodeBlock({
   return (
     <div
       className={cn(
-        "group/code relative overflow-hidden rounded-sm border border-outline-variant bg-surface-container-low",
+        "group/code relative overflow-hidden rounded-md border border-border bg-code",
         className,
       )}
     >
       {label || resolved ? (
-        <div className="flex h-8 items-center justify-between gap-2 border-b border-outline-variant pr-1 pl-3 text-body-small text-on-surface-subtle">
+        <div className="flex h-8 items-center justify-between gap-2 border-b border-border pr-1 pl-3 text-xs text-fg-subtle">
           <span className="truncate font-mono">{label ?? resolved}</span>
           <CopyButton copied={copied} onCopy={copy} />
         </div>
@@ -82,7 +82,7 @@ export const CodeBlock = memo(function CodeBlock({
         <CopyButton
           copied={copied}
           onCopy={copy}
-          className="absolute top-1 right-1 bg-surface-container-low opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
+          className="absolute top-1 right-1 bg-code opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100"
         />
       )}
       <pre
@@ -141,7 +141,7 @@ function CopyButton({
       type="button"
       onClick={onCopy}
       className={cn(
-        "state-layer inline-flex h-6 items-center gap-1 rounded-full px-2 text-label-medium text-on-surface-variant hover:text-on-surface",
+        "inline-flex h-6 items-center gap-1 rounded px-1.5 text-xs text-fg-subtle transition-[color,opacity] hover:text-fg",
         className,
       )}
       aria-label={copied ? "Copied" : "Copy code"}
