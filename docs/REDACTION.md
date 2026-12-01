@@ -81,14 +81,14 @@ Secrets without a known format are caught by how random they look (their entropy
 
 ### Names (NER)
 
-Rules can't recognize a person's name in a sentence. For that, the CLI runs a named-entity recognition (NER) model on your computer. It reads natural-language text: prompts, replies, reasoning, and comments inside code. It does not scan plain tool output. There are two models to choose from with `ner_model`:
+Rules can't recognize a person's name in a sentence. For that, the CLI runs a named-entity recognition (NER) model on your computer. It reads natural-language text: prompts, replies, reasoning, and comments inside code. It does not scan plain tool output. How thoroughly it looks is set with `strength`:
 
-| Model | Size | Finds |
-| --- | --- | --- |
-| `small` (default), bert-base-NER | about 110 MB | Names of people, organizations and places |
-| `large`, openai/privacy-filter | about 950 MB | Names of people, emails, phone numbers, street addresses, account numbers, private URLs, dates and secrets |
+| Strength | Models | Size | Finds |
+| --- | --- | --- | --- |
+| `low` (default) | bert-base-NER | about 110 MB | Names of people, organizations and places |
+| `high` | bert-base-NER and openai/privacy-filter | about 1.06 GB | Everything `low` finds, plus emails, phone numbers, street addresses, account numbers, private URLs, dates and secrets |
 
-The large model catches more kinds of personal data, but it doesn't look for organization or place names. It's also slower and can use about 4 GB of memory. Turn NER off with `ner = false` or `--no-ner`; you then rely on your identity details and deny list for names. See [NER models](CLI.md#ner-models) for downloading and switching.
+High strength runs both models and redacts what either one finds. It needs both downloaded, and without them the run goes without NER rather than falling back to the small model. The large model is slower and can use about 4 GB of memory. Turn NER off with `ner = false` or `--no-ner`; you then rely on your identity details and deny list for names. See [Redaction strength](CLI.md#redaction-strength) for downloading and switching.
 
 ### Metadata
 
@@ -177,7 +177,7 @@ Your settings live in `~/.config/traces/redact.toml`:
 deny = ["Acme Corp", "project-falcon", "internal.acme.dev"]
 allow = ["my-public-oss-name"]
 ner = true
-ner_model = "small"   # or "large"
+strength = "low"   # or "high"
 keep_project_name = false
 ```
 

@@ -97,3 +97,21 @@ export async function isNerModelCached(
   if (!def) return false;
   return (await missingFiles(def, cacheDir)).length === 0;
 }
+
+/**
+ * Bytes still to download for the model (0 when cached), or null when a missing file has no
+ * pinned size.
+ */
+export async function nerModelMissingBytes(
+  model: NerModelSpec["id"],
+  cacheDir: string,
+): Promise<number | null> {
+  const def = MODELS[model];
+  if (!def) return null;
+  let total = 0;
+  for (const f of await missingFiles(def, cacheDir)) {
+    if (f.bytes === null) return null;
+    total += f.bytes;
+  }
+  return total;
+}

@@ -10,9 +10,9 @@ import {
   listWritableCollections,
   resolveWritableCollection,
 } from "../core/collections.js";
-import type { NerModelChoice } from "../core/config.js";
+import type { Strength } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
-import { loadNer, nerModelInfo, prepareTrace, RedactionContext } from "../core/redaction.js";
+import { loadNer, prepareTrace, RedactionContext, strengthInfo } from "../core/redaction.js";
 import { discover, SummaryCache, sessionState } from "../core/sessions.js";
 import type { LocalState } from "../core/state.js";
 import { acceptTerms, needsTermsAcceptance, termsLinks } from "../core/terms.js";
@@ -23,8 +23,8 @@ export interface TuiOptions {
   agent?: AgentId | null;
   publish?: boolean;
   ner: boolean;
-  /** --ner-model; overrides `ner_model` from redact.toml. */
-  nerModel?: NerModelChoice;
+  /** --strength; overrides `strength` from redact.toml. */
+  strength?: Strength;
   /** --collection (owner/name, URL or id); resolved before the picker opens. */
   collection?: string;
 }
@@ -73,16 +73,16 @@ export async function createTuiDeps(
   }
 
   const nerEnabled = config.ner && opts.ner;
-  const model = opts.nerModel ?? config.ner_model;
-  const nerModel = nerModelInfo(model);
-  // Naming the model on the command line is an explicit ask, so it is offered even if declined before.
-  const declined = () => state.nerDeclined.includes(model) && opts.nerModel === undefined;
+  const strength = opts.strength ?? config.strength;
+  const nerStrength = strengthInfo(strength);
+  // Naming the strength on the command line is an explicit ask, so it is offered even if declined before.
+  const declined = () => state.nerDeclined.includes(strength) && opts.strength === undefined;
   let termsVersion: string | undefined;
 
   return {
     warnings,
     notice,
-    nerModel,
+    nerStrength,
     initialAgent: opts.agent ?? null,
     initialPublish: opts.publish,
     initialCollection,
@@ -95,9 +95,9 @@ export async function createTuiDeps(
       if (!nerEnabled || declined()) return "off";
       try {
         const mod = await import("@traces-host/redact-ner");
-        return (await mod.isNerModelCached(nerModel.id, ctx.paths.modelsDir))
-          ? "ready"
-          : "needs-download";
+        for (const m of nerStrength.models)
+          if (!(await mod.isNerModelCached(m.id, ctx.paths.modelsDir))) return "needs-download";
+        return "ready";
       } catch {
         return "off";
       }
@@ -106,18 +106,18 @@ export async function createTuiDeps(
       await mePromise;
       const { backend, status } = await loadNer({
         enabled: nerEnabled && (allowDownload || !declined()),
-        model,
+        strength,
         modelsDir: ctx.paths.modelsDir,
         warn: (m) => warnings.push(m),
         confirmDownload: async () => allowDownload,
         onProgress,
       });
-      if (status === "declined" || (status === "loaded" && state.nerDeclined.includes(model))) {
+      if (status === "declined" || (status === "loaded" && state.nerDeclined.includes(strength))) {
         state = await ctx.state.update((s) => {
           s.nerDeclined =
             status === "declined"
-              ? [...new Set([...s.nerDeclined, model])]
-              : s.nerDeclined.filter((m) => m !== model);
+              ? [...new Set([...s.nerDeclined, strength])]
+              : s.nerDeclined.filter((v) => v !== strength);
         });
       }
       rctx = new RedactionContext(config, githubUsername, backend);

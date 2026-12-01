@@ -405,7 +405,7 @@ describe("App flow", () => {
       timeout: 10_000,
     });
     await type(ui.stdin, " ", "j", " ", KEYS.enter);
-    expect(ui.lastFrame()).toContain("Download the small local NER model?");
+    expect(ui.lastFrame()).toContain("Download the local NER model for low redaction strength?");
     expect(ui.lastFrame()).toContain("bert-base-NER");
     await type(ui.stdin, "n");
     expect(deps.initRedaction).toHaveBeenCalledWith(false, expect.any(Function));

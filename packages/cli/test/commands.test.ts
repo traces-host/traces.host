@@ -292,21 +292,21 @@ describe("traces config", () => {
   it("re-enabling NER clears every declined download", async () => {
     const ctx = await testContext();
     await ctx.state.update((s) => {
-      s.nerDeclined = ["small", "large"];
+      s.nerDeclined = ["low", "high"];
     });
     await runConfigSet(ctx, "ner", ["true"]);
     expect((await ctx.state.read()).nerDeclined).toEqual([]);
   });
 
-  it("choosing a NER model clears only that model's declined download", async () => {
+  it("choosing a strength clears only that strength's declined download", async () => {
     const ctx = await testContext();
     await ctx.state.update((s) => {
-      s.nerDeclined = ["small", "large"];
+      s.nerDeclined = ["low", "high"];
     });
-    await runConfigSet(ctx, "ner_model", ["large"]);
-    expect((await ctx.loadConfig()).ner_model).toBe("large");
-    expect((await ctx.state.read()).nerDeclined).toEqual(["small"]);
-    await expect(runConfigSet(ctx, "ner_model", ["xl"])).rejects.toThrow(/small, large/);
+    await runConfigSet(ctx, "strength", ["high"]);
+    expect((await ctx.loadConfig()).strength).toBe("high");
+    expect((await ctx.state.read()).nerDeclined).toEqual(["low"]);
+    await expect(runConfigSet(ctx, "strength", ["max"])).rejects.toThrow(/low, high/);
   });
 });
 

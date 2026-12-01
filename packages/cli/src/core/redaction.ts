@@ -4,18 +4,22 @@ import {
   collectIdentityHints,
   type IdentityHints,
   type NerBackend,
+  type NerEntity,
   type RedactionReport,
   redactTrace,
 } from "@traces-host/redact";
 import { sha256Hex } from "../util/hash.js";
 import { debug } from "../util/log.js";
-import type { NerModelChoice, RedactConfig } from "./config.js";
+import type { RedactConfig, Strength } from "./config.js";
 import { DisplayRedactor } from "./display.js";
 import { sessionKey } from "./sessions.js";
 import { sourceKeyHash } from "./state.js";
 
+/** A local NER model, as named inside the CLI. */
+export type NerModelKey = "small" | "large";
+
 export interface NerModelInfo {
-  choice: NerModelChoice;
+  key: NerModelKey;
   /** Model id in @traces-host/redact-ner. */
   id: "bert-base-ner" | "privacy-filter";
   /** Display name, e.g. "bert-base-NER". */
@@ -29,12 +33,12 @@ export interface NerModelInfo {
 }
 
 /**
- * The local NER models. Redaction happens only on the user's machine, so the model chosen
- * here is the only name/PII model a trace ever passes through.
+ * The local NER models. Redaction happens only on the user's machine, so the models picked by
+ * the strength are the only name/PII models a trace ever passes through.
  */
-export const NER_MODELS: Record<NerModelChoice, NerModelInfo> = {
+export const NER_MODELS: Record<NerModelKey, NerModelInfo> = {
   small: {
-    choice: "small",
+    key: "small",
     id: "bert-base-ner",
     name: "bert-base-NER",
     approxMb: 110,
@@ -42,18 +46,78 @@ export const NER_MODELS: Record<NerModelChoice, NerModelInfo> = {
     resourceNote: null,
   },
   large: {
-    choice: "large",
+    key: "large",
     id: "privacy-filter",
     name: "openai/privacy-filter",
     approxMb: 950,
     detects:
       "names, emails, phone numbers, addresses, account numbers, private URLs, dates and secrets",
-    resourceNote: "It is slower than the small model and can use about 4 GB of memory.",
+    resourceNote:
+      "openai/privacy-filter is slower than bert-base-NER and can use about 4 GB of memory.",
   },
 };
 
-export function nerModelInfo(choice: NerModelChoice): NerModelInfo {
-  return NER_MODELS[choice];
+export interface StrengthInfo {
+  strength: Strength;
+  /** Models run at this strength. All of them must be downloaded for NER to run. */
+  models: NerModelInfo[];
+  /** What the models find together, for prompts. */
+  detects: string;
+}
+
+/** Which local NER models each redaction strength runs. */
+export const STRENGTH_INFO: Record<Strength, StrengthInfo> = {
+  low: {
+    strength: "low",
+    models: [NER_MODELS.small],
+    detects: NER_MODELS.small.detects,
+  },
+  high: {
+    strength: "high",
+    models: [NER_MODELS.small, NER_MODELS.large],
+    detects:
+      "person, organization and location names, emails, phone numbers, addresses, account " +
+      "numbers, private URLs, dates and secrets",
+  },
+};
+
+export function strengthInfo(strength: Strength): StrengthInfo {
+  return STRENGTH_INFO[strength];
+}
+
+/** Sum of the approximate download sizes, in MB. */
+export function approxMb(models: NerModelInfo[]): number {
+  return models.reduce((n, m) => n + m.approxMb, 0);
+}
+
+/**
+ * Runs several NER backends over the same texts and merges what they find. An entity found by
+ * more than one backend (same span and label) is kept once, with the higher score; other
+ * overlaps are resolved by the redactor like any overlapping detections.
+ */
+export function combineNerBackends(backends: NerBackend[]): NerBackend {
+  if (backends.length === 1) return backends[0]!;
+  return {
+    name: backends.map((b) => b.name).join(" + "),
+    labels: [...new Set(backends.flatMap((b) => b.labels))],
+    async detect(texts) {
+      const merged = texts.map(() => new Map<string, NerEntity>());
+      // One model at a time keeps peak memory near the larger model's, not their sum.
+      for (const b of backends) {
+        const results = await b.detect(texts);
+        merged.forEach((byKey, i) => {
+          for (const e of results[i] ?? []) {
+            const key = `${e.start}:${e.end}:${e.label}`;
+            const prev = byKey.get(key);
+            if (!prev || e.score > prev.score) byKey.set(key, e);
+          }
+        });
+      }
+      return merged.map((byKey) =>
+        [...byKey.values()].sort((a, b) => a.start - b.start || a.end - b.end),
+      );
+    },
+  };
 }
 
 export interface PreparedTrace {
@@ -148,13 +212,14 @@ export async function prepareTrace(
 
 export interface NerLoadOptions {
   enabled: boolean;
-  model: NerModelChoice;
+  strength: Strength;
   modelsDir: string;
   /**
-   * Asked before downloading the model. Omit to never download (non-interactive runs): the
-   * model is then used only when already cached.
+   * Asked once before downloading the strength's missing models (all of them or none). Omit to
+   * never download (non-interactive runs): NER then runs only when every model is cached.
    */
-  confirmDownload?: (totalBytes: number | null) => Promise<boolean>;
+  confirmDownload?: (missing: NerModelInfo[], totalBytes: number | null) => Promise<boolean>;
+  /** Download progress across all the missing models. */
   onProgress?: (downloaded: number, total: number | null) => void;
   warn: (message: string) => void;
   /** Test hook. */
@@ -167,16 +232,27 @@ export type NerStatus = "disabled" | "loaded" | "unavailable" | "not-downloaded"
 const WITHOUT_NER =
   "names are then caught only by identity hints and your deny list (there is no server-side pass)";
 
+/** "The low-strength NER model bert-base-NER (~110 MB) isn't downloaded", and the like. */
+function notDownloaded(info: StrengthInfo, missing: NerModelInfo[]): string {
+  const list = missing.map((m) => `${m.name} (~${m.approxMb} MB)`).join(" and ");
+  const verb = missing.length === 1 ? "isn't" : "aren't";
+  if (info.models.length === 1)
+    return `The ${info.strength}-strength NER model ${list} ${verb} downloaded`;
+  const strength = info.strength[0]!.toUpperCase() + info.strength.slice(1);
+  return `${strength} strength needs all ${info.models.length} NER models, and ${list} ${verb} downloaded`;
+}
+
 /**
- * Loads the optional local NER backend. Any failure (missing optional deps, unsupported
- * platform, download error) produces a warning and `null`; redaction continues without NER and
- * the trace carries a `ner_disabled` risk flag.
+ * Loads the local NER backend for a redaction strength. Every model the strength uses must be
+ * downloaded and load, or NER doesn't run at all. Any failure (missing optional deps,
+ * unsupported platform, download error) produces a warning and `null`; redaction continues
+ * without NER and the trace carries a `ner_disabled` risk flag.
  */
 export async function loadNer(
   opts: NerLoadOptions,
 ): Promise<{ backend: NerBackend | null; status: NerStatus }> {
   if (!opts.enabled) return { backend: null, status: "disabled" };
-  const info = nerModelInfo(opts.model);
+  const info = strengthInfo(opts.strength);
   let mod: typeof import("@traces-host/redact-ner");
   try {
     mod = await (opts.importNer ?? (() => import("@traces-host/redact-ner")))();
@@ -185,41 +261,75 @@ export async function loadNer(
     opts.warn(`Local NER is unavailable on this system; continuing without it, so ${WITHOUT_NER}.`);
     return { backend: null, status: "unavailable" };
   }
-  let cached = false;
-  try {
-    cached = await mod.isNerModelCached(info.id, opts.modelsDir);
-  } catch {}
-  if (!cached && !opts.confirmDownload) {
+  const missing: NerModelInfo[] = [];
+  for (const m of info.models) {
+    let cached = false;
+    try {
+      cached = await mod.isNerModelCached(m.id, opts.modelsDir);
+    } catch {}
+    if (!cached) missing.push(m);
+  }
+  const warnNotDownloaded = (models: NerModelInfo[]) =>
     opts.warn(
-      `The ${opts.model} NER model (${info.name}, ~${info.approxMb} MB) isn't downloaded, so ${WITHOUT_NER}. ` +
-        "Run `traces` or `traces preview` interactively once to download it, or pass --no-ner to silence this.",
+      `${notDownloaded(info, models)}, so ${WITHOUT_NER}. Run \`traces\` or \`traces preview\` ` +
+        `interactively once to download ${models.length === 1 ? "it" : "them"}, or pass --no-ner to silence this.`,
     );
+  if (missing.length > 0 && !opts.confirmDownload) {
+    warnNotDownloaded(missing);
     return { backend: null, status: "not-downloaded" };
   }
-  let declined = false;
-  try {
-    const backend = await mod.loadNerBackend({
-      model: info.id,
-      cacheDir: opts.modelsDir,
-      confirmDownload: async (_spec, total) => {
-        const ok = opts.confirmDownload ? await opts.confirmDownload(total) : false;
-        declined = !ok;
-        return ok;
-      },
-      onProgress: opts.onProgress,
-    });
-    if (backend) return { backend, status: "loaded" };
-    if (declined) return { backend: null, status: "declined" };
-    opts.warn(
-      `Local NER could not start on this platform; continuing without it, so ${WITHOUT_NER}.`,
-    );
-    return { backend: null, status: "unavailable" };
-  } catch (err) {
-    opts.warn(
-      `Local NER failed to load (${(err as Error).message}); continuing without it, so ${WITHOUT_NER}.`,
-    );
-    return { backend: null, status: "unavailable" };
+
+  // Bytes each missing model still needs (null when unknown), for one prompt and one progress bar.
+  const missingBytes = new Map<NerModelKey, number | null>();
+  for (const m of missing) {
+    let bytes: number | null = null;
+    try {
+      bytes = await mod.nerModelMissingBytes(m.id, opts.modelsDir);
+    } catch {}
+    missingBytes.set(m.key, bytes);
   }
+  const sizes = [...missingBytes.values()];
+  const total = sizes.every((b) => b !== null) ? sizes.reduce<number>((n, b) => n + b!, 0) : null;
+  if (missing.length > 0 && !(await opts.confirmDownload!(missing, total)))
+    return { backend: null, status: "declined" };
+
+  const backends: NerBackend[] = [];
+  let base = 0;
+  for (const m of info.models) {
+    const agreed = missing.includes(m);
+    // A model that was cached at the check is never downloaded without asking: if its files
+    // went missing since, loading stops instead.
+    let filesGone = false;
+    try {
+      const backend = await mod.loadNerBackend({
+        model: m.id,
+        cacheDir: opts.modelsDir,
+        confirmDownload: async () => {
+          filesGone = !agreed;
+          return agreed;
+        },
+        onProgress: opts.onProgress ? (done) => opts.onProgress!(base + done, total) : undefined,
+      });
+      if (!backend) {
+        if (filesGone) {
+          warnNotDownloaded([m]);
+          return { backend: null, status: "not-downloaded" };
+        }
+        opts.warn(
+          `Local NER could not start on this platform; continuing without it, so ${WITHOUT_NER}.`,
+        );
+        return { backend: null, status: "unavailable" };
+      }
+      backends.push(backend);
+    } catch (err) {
+      opts.warn(
+        `Local NER failed to load (${(err as Error).message}); continuing without it, so ${WITHOUT_NER}.`,
+      );
+      return { backend: null, status: "unavailable" };
+    }
+    base += missingBytes.get(m.key) ?? 0;
+  }
+  return { backend: combineNerBackends(backends), status: "loaded" };
 }
 
 /** One-line summary of redaction counts, e.g. "3 path, 1 secret". */

@@ -8,7 +8,7 @@ import {
   type CollectionChoice,
   resolveWritableCollection,
 } from "../core/collections.js";
-import type { NerModelChoice } from "../core/config.js";
+import type { Strength } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
 import { type PreparedTrace, prepareTrace } from "../core/redaction.js";
@@ -33,7 +33,7 @@ export interface UploadOptions {
   title?: string;
   agent?: AgentId;
   ner: boolean;
-  nerModel?: NerModelChoice;
+  strength?: Strength;
   json?: boolean;
   force?: boolean;
   /** `owner/name`, a collection URL or id to upload into. */
@@ -176,7 +176,7 @@ export async function runUpload(
   const me = await fetchMe(ctx.client);
   const rctx = await setupRedaction(ctx, {
     ner: opts.ner,
-    nerModel: opts.nerModel,
+    strength: opts.strength,
     allowDownloadPrompt: !opts.yes && !opts.json,
     fetchGithub: true,
     me,

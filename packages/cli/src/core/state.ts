@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readJsonFile, writeFileAtomic } from "../util/fs.js";
 import { sha256Hex } from "../util/hash.js";
-import { NerModelChoice } from "./config.js";
+import { Strength } from "./config.js";
 
 export const UploadRecord = z.object({
   traceId: z.string(),
@@ -27,18 +27,30 @@ const LocalStateObject = z.object({
   /** Last GitHub username seen from /me (lets offline previews use it as a redaction hint). */
   githubUsername: z.string().nullable().default(null),
   /**
-   * NER models whose download the user declined; they are not offered again. Cleared by
-   * `config set ner true`; `config set ner_model <m>` clears that model.
+   * Strengths whose NER model download the user declined; they are not offered again. Cleared
+   * by `config set ner true`; `config set strength <s>` clears that strength.
    */
-  nerDeclined: z.array(NerModelChoice).default([]),
+  nerDeclined: z.array(Strength).default([]),
 });
 
-/** Older CLIs stored `nerDownload: "declined"`; there was only the small model then. */
+/** Older CLIs stored declined models ("small"/"large"); each maps to the strength that needs it. */
+const LEGACY_DECLINED: Record<string, Strength> = { small: "low", large: "high" };
+
+/**
+ * Older CLIs stored `nerDownload: "declined"` (there was only the small model then), and later
+ * `nerDeclined` as model names rather than strengths.
+ */
 function migrateLegacy(raw: unknown): unknown {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const { nerDownload, ...rest } = raw as Record<string, unknown>;
   if (nerDownload === "declined" && !("nerDeclined" in rest))
-    return { ...rest, nerDeclined: ["small"] };
+    return { ...rest, nerDeclined: ["low"] };
+  if (Array.isArray(rest.nerDeclined)) {
+    const mapped = rest.nerDeclined.map((v) =>
+      typeof v === "string" && Object.hasOwn(LEGACY_DECLINED, v) ? LEGACY_DECLINED[v] : v,
+    );
+    return { ...rest, nerDeclined: [...new Set(mapped)] };
+  }
   return rest;
 }
 

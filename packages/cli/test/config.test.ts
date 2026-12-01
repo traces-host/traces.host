@@ -8,6 +8,7 @@ import {
   loadRedactConfig,
   parseRedactConfig,
   saveRedactConfig,
+  serializeRedactConfig,
   setConfigValue,
 } from "../src/core/config.js";
 import { resolvePaths } from "../src/paths.js";
@@ -26,19 +27,37 @@ describe("redact.toml", () => {
       deny: ["Acme Corp", "project-falcon"],
       allow: ["my-oss"],
       ner: false,
-      ner_model: "small",
+      strength: "low",
       keep_project_name: true,
     });
-    expect(parseRedactConfig('ner_model = "large"').ner_model).toBe("large");
+    expect(parseRedactConfig('strength = "high"').strength).toBe("high");
     expect(parseRedactConfig("ner = true")).toEqual({ ...DEFAULT_CONFIG, ner: true });
   });
 
   it("rejects invalid TOML, wrong types, empty entries and unknown keys", () => {
     expect(() => parseRedactConfig("deny = [")).toThrow(ConfigError);
     expect(() => parseRedactConfig('ner = "yes"')).toThrow(/ner/);
-    expect(() => parseRedactConfig('ner_model = "huge"')).toThrow(/ner_model/);
+    expect(() => parseRedactConfig('strength = "max"')).toThrow(/strength/);
     expect(() => parseRedactConfig('deny = ["", "x"]')).toThrow(/empty/);
     expect(() => parseRedactConfig("colour = true")).toThrow(/unknown key/);
+  });
+
+  it("reads the older ner_model as the strength that runs that model", () => {
+    expect(parseRedactConfig('ner_model = "small"')).toEqual(DEFAULT_CONFIG);
+    expect(parseRedactConfig('ner_model = "large"\nner = false')).toEqual({
+      ...DEFAULT_CONFIG,
+      ner: false,
+      strength: "high",
+    });
+    // An explicit strength wins over a leftover ner_model.
+    expect(parseRedactConfig('ner_model = "large"\nstrength = "low"').strength).toBe("low");
+    expect(() => parseRedactConfig('ner_model = "huge"')).toThrow(
+      /ner_model was replaced by strength \("low" or "high"\)/,
+    );
+    // Saving writes strength, not ner_model.
+    const text = serializeRedactConfig(parseRedactConfig('ner_model = "large"'));
+    expect(text).toMatch(/^strength = "high"$/m);
+    expect(text).not.toMatch(/^ner_model/m);
   });
 
   it("set/add/remove keep the config valid", () => {
@@ -54,9 +73,10 @@ describe("redact.toml", () => {
     expect(cfg.deny).toEqual([]);
     expect(() => setConfigValue(cfg, "ner", ["true", "false"])).toThrow(/exactly one/);
     expect(() => editConfigList(cfg, "ner", "add", ["x"])).toThrow(/deny or allow/);
-    expect(setConfigValue(cfg, "ner_model", [" Large "]).ner_model).toBe("large");
-    expect(() => setConfigValue(cfg, "ner_model", ["medium"])).toThrow(/small, large/);
-    expect(() => setConfigValue(cfg, "ner_model", ["small", "large"])).toThrow(/small, large/);
+    expect(setConfigValue(cfg, "strength", [" High "]).strength).toBe("high");
+    expect(() => setConfigValue(cfg, "strength", ["medium"])).toThrow(/low, high/);
+    expect(() => setConfigValue(cfg, "strength", ["low", "high"])).toThrow(/low, high/);
+    expect(() => setConfigValue(cfg, "ner_model", ["large"])).toThrow(/unknown key/);
     expect(() => setConfigValue(cfg, "deny", ["x".repeat(201)])).toThrow();
   });
 

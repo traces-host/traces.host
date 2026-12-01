@@ -15,7 +15,7 @@ import { runList } from "./commands/list.js";
 import { runPreview } from "./commands/preview.js";
 import { runPull } from "./commands/pull.js";
 import { runUpload } from "./commands/upload.js";
-import { NER_MODEL_CHOICES, type NerModelChoice } from "./core/config.js";
+import { STRENGTHS, type Strength } from "./core/config.js";
 import { type CliContext, createContext, DEFAULT_API_URL } from "./core/context.js";
 import { setDebug } from "./util/log.js";
 import { CLI_VERSION } from "./version.js";
@@ -33,20 +33,20 @@ function parseLimit(v: string): number {
 
 const agentOption = () =>
   new Option("--agent <agent>", "only sessions from this agent").choices(LOCAL_AGENT_IDS);
-const nerModelOption = () =>
+const strengthOption = () =>
   new Option(
-    "--ner-model <model>",
-    "local NER model: small (names, ~110 MB) or large (names and other personal data, ~950 MB); default from redact.toml",
-  ).choices(NER_MODEL_CHOICES);
+    "--strength <strength>",
+    "redaction strength: low (small NER model for names, ~110 MB) or high (small and large models for names and other personal data, ~1.06 GB); default from redact.toml",
+  ).choices(STRENGTHS);
 
 interface RedactionOpts {
   agent?: AgentId;
   ner: boolean;
-  nerModel?: NerModelChoice;
+  strength?: Strength;
 }
 
 /**
- * `--agent`, `--no-ner` and `--ner-model` are defined on the root (for the bare `traces` picker)
+ * `--agent`, `--no-ner` and `--strength` are defined on the root (for the bare `traces` picker)
  * and on `upload`, `preview` and `list`. Commander matches root options anywhere on the command
  * line, so in `traces upload x --no-ner` the root receives the flag and the subcommand only sees
  * its defaults. Merge both, so a flag counts wherever it is written.
@@ -56,7 +56,7 @@ export function redactionOpts(cmd: Command, own: Partial<RedactionOpts>): Redact
   return {
     agent: own.agent ?? root.agent,
     ner: own.ner !== false && root.ner !== false,
-    nerModel: own.nerModel ?? root.nerModel,
+    strength: own.strength ?? root.strength,
   };
 }
 
@@ -79,17 +79,15 @@ export function buildProgram(
     .showHelpAfterError("(run `traces --help` for usage)")
     .addOption(agentOption().hideHelp())
     .option("--no-ner", "skip local NER (names are then redacted only by hints and your deny list)")
-    .addOption(nerModelOption())
+    .addOption(strengthOption())
     .allowExcessArguments(true)
-    .action(
-      async (o: { agent?: AgentId; ner: boolean; nerModel?: NerModelChoice }, cmd: Command) => {
-        if (cmd.args.length > 0) {
-          throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
-        }
-        const { runTui } = await import("./tui/run.js");
-        await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner, nerModel: o.nerModel });
-      },
-    );
+    .action(async (o: { agent?: AgentId; ner: boolean; strength?: Strength }, cmd: Command) => {
+      if (cmd.args.length > 0) {
+        throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
+      }
+      const { runTui } = await import("./tui/run.js");
+      await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner, strength: o.strength });
+    });
 
   program
     .command("upload")
@@ -100,7 +98,7 @@ export function buildProgram(
     .option("--title <title>", "title for the trace (single session only)")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
-    .addOption(nerModelOption())
+    .addOption(strengthOption())
     .option("--json", "print results as JSON")
     .option("--force", "upload even if the session hasn't changed since the last upload")
     .option(
@@ -120,7 +118,7 @@ export function buildProgram(
           agent: o.agent ?? null,
           publish: o.publish,
           ner: o.ner,
-          nerModel: o.nerModel,
+          strength: o.strength,
           collection: o.collection,
         });
         return;
@@ -163,7 +161,7 @@ export function buildProgram(
     .option("-o, --out <file>", "write the JSON to a file instead of stdout")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
-    .addOption(nerModelOption())
+    .addOption(strengthOption())
     .option(
       "--surrogates",
       "show the training-ready form instead: placeholders replaced by synthetic values",
@@ -179,13 +177,13 @@ export function buildProgram(
     .action(async (_o, cmd: Command) => runConfigShow(ctxFor(cmd)));
   config
     .command("get")
-    .description("Print a setting (deny, allow, ner, ner_model, keep_project_name) or all settings")
+    .description("Print a setting (deny, allow, ner, strength, keep_project_name) or all settings")
     .argument("[key]")
     .action(async (key: string | undefined, _o, cmd: Command) => runConfigGet(ctxFor(cmd), key));
   config
     .command("set")
     .description(
-      'Set a value, e.g. `set ner_model large`, `set ner false` or `set deny "Acme Corp" falcon`',
+      'Set a value, e.g. `set strength high`, `set ner false` or `set deny "Acme Corp" falcon`',
     )
     .argument("<key>")
     .argument("[values...]")

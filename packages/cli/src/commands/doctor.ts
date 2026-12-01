@@ -5,9 +5,9 @@ import { LOCAL_AGENT_IDS } from "@traces-host/format";
 import { detectAgents, discoverSessions, PARSER_VERSION } from "@traces-host/parsers";
 import { REDACTOR_VERSION } from "@traces-host/redact";
 import { fetchCliConfig } from "../core/auth.js";
-import type { NerModelChoice } from "../core/config.js";
+import type { Strength } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
-import { NER_MODELS } from "../core/redaction.js";
+import { NER_MODELS, strengthInfo } from "../core/redaction.js";
 import type { Env } from "../paths.js";
 import { out } from "../util/style.js";
 import { bareVersion, CLI_VERSION } from "../version.js";
@@ -80,13 +80,13 @@ export async function runDoctor(ctx: CliContext): Promise<number> {
   line();
   line(out.bold("Redaction"));
   let cfgNer = true;
-  let selected: NerModelChoice = "small";
+  let strength: Strength = "low";
   try {
     const cfg = await ctx.loadConfig();
     cfgNer = cfg.ner;
-    selected = cfg.ner_model;
+    strength = cfg.strength;
     line(
-      `  ${ok} redact.toml: ${cfg.deny.length} deny, ${cfg.allow.length} allow, ner=${cfg.ner}, ner_model=${cfg.ner_model}, keep_project_name=${cfg.keep_project_name}`,
+      `  ${ok} redact.toml: ${cfg.deny.length} deny, ${cfg.allow.length} allow, ner=${cfg.ner}, strength=${cfg.strength}, keep_project_name=${cfg.keep_project_name}`,
     );
   } catch (e) {
     problems++;
@@ -102,13 +102,14 @@ export async function runDoctor(ctx: CliContext): Promise<number> {
     line(
       `  ${runtime ? ok : warnIcon} onnxruntime ${runtime ? "available" : "unavailable"}${cfgNer ? "" : " (NER disabled in config)"}`,
     );
+    const used = strengthInfo(strength).models;
     for (const m of Object.values(NER_MODELS)) {
       const cached = await ner.isNerModelCached(m.id, ctx.paths.modelsDir);
-      const active = m.choice === selected && cfgNer;
-      const icon = !active ? out.dim("-") : cached && runtime ? ok : warnIcon;
+      const inUse = used.includes(m);
+      const icon = !(inUse && cfgNer) ? out.dim("-") : cached && runtime ? ok : warnIcon;
       line(
-        `  ${icon} NER model ${m.choice.padEnd(5)} ${m.name}: ${cached ? "downloaded" : "not downloaded"}` +
-          `${m.choice === selected ? " (selected)" : ""}`,
+        `  ${icon} NER model ${m.key.padEnd(5)} ${m.name}: ${cached ? "downloaded" : "not downloaded"}` +
+          `${inUse ? ` (used at ${strength} strength)` : ""}`,
       );
     }
   } catch {
