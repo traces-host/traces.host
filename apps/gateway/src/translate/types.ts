@@ -57,6 +57,7 @@ export interface AnthropicRequest {
   tools?: AnthropicTool[];
   tool_choice?: AnthropicToolChoice;
   thinking?: { type: string; budget_tokens?: number };
+  output_config?: { effort?: string | null; [k: string]: unknown };
   metadata?: unknown;
   [k: string]: unknown;
 }

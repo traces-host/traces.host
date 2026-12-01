@@ -76,11 +76,13 @@ export function model(item: Cached["catalog"]["models"][number]): Model.Info {
     limit: { context: item.contextWindow, output: item.maxOutputTokens },
   }
   if (!item.reasoning) return base
-  // Thinking budgets work for every upstream: Anthropic takes them as sent, and the gateway turns them into a
-  // reasoning effort for Chat Completions upstreams.
+  // Effort variants let the Anthropic protocol pick the dialect per model: adaptive thinking with `output_config.effort`
+  // for current Claude models (which reject `thinking.type: "enabled"`) and for non-Claude IDs, thinking budgets for
+  // Claude 3.7 through 4.5. Anthropic upstreams take either as sent; the gateway turns both into a reasoning effort for
+  // Chat Completions upstreams.
   return {
     ...base,
-    variants: Variant.resolve({ ...base, package: packageName }, [{ type: "budget_tokens", min: 1024 }]),
+    variants: Variant.resolve({ ...base, package: packageName }, [{ type: "effort" }]),
   }
 }
 
