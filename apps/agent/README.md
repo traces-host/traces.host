@@ -101,8 +101,9 @@ multi-gigabyte install, `prepare.mjs` mirrors every `node_modules` of an install
 `--deps <checkout>` (defaults to `--from` when that clone has `node_modules`), or `--no-deps`. Bun's workspace links
 are relative, so they resolve to `.upstream`'s own patched packages; everything else points into the source checkout.
 Because `.upstream` sits inside our pnpm workspace, TypeScript would also find our root `node_modules/@types` (a newer
-`@types/node`); `prepare.mjs` links upstream's copies into `.upstream/node_modules/@types` so they win. Running
-`bun install` inside `.upstream` works too; mirrors are only replaced when they carry the `.traces-code-mirror` marker.
+`@types/node` without exports upstream imports); `prepare.mjs --deps` and `check.mjs` link upstream's copies into
+`.upstream/node_modules/@types` so they win. Running `bun install` inside `.upstream` works too (it keeps those links);
+mirrors are only replaced when they carry the `.traces-code-mirror` marker.
 
 ### Check
 
