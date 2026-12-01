@@ -11,6 +11,8 @@ import { sqlNow } from "./shared.js";
 export interface CleanupReport {
   expiredExports: number;
   expiredUploads: number;
+  /** Uploads stuck in `processing` past the orphan window, marked failed. */
+  stuckUploads: number;
   orphanIncomingBlobs: number;
   abandonedTraces: number;
   supersededRevisions: number;
@@ -44,6 +46,7 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
     const report: CleanupReport = {
       expiredExports: 0,
       expiredUploads: 0,
+      stuckUploads: 0,
       orphanIncomingBlobs: 0,
       abandonedTraces: 0,
       supersededRevisions: 0,
@@ -85,7 +88,9 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
     report.expiredExports = expired.length;
 
     // 2. Upload sessions never completed (or failed/superseded) older than the orphan window.
+    // Uploads stuck in processing that long lost their job; fail them first (deletes the file).
     const cutoff = new Date(now.getTime() - config.limits.incomingOrphanHours * 3_600_000);
+    report.stuckUploads = await deps.processing.failStuckUploads(cutoff);
     const staleUploads = await db
       .update(uploads)
       .set({ status: "expired", error: sql`coalesce(${uploads.error}, 'Upload never completed')` })

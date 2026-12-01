@@ -17,6 +17,7 @@ import {
   collectionMembers,
   collectionRedirects,
   collections,
+  exportsTable,
   traces,
   type UserRow,
   users,
@@ -26,6 +27,7 @@ import { newId } from "../ids.js";
 import type { AuthorFields, CollectionDetailView, CollectionStatsView } from "../mappers.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import {
+  deleteBlobsQuietly,
   isAdmin,
   loadActiveUser,
   requireAdmin,
@@ -626,9 +628,18 @@ export function createCollectionService(ctx: ServiceContext) {
     }
   }
 
+  /** Deletes the collection and its exports (their manifests and zips copy its text). */
   async function remove(id: string, viewer: Viewer): Promise<void> {
     await loadOwned(id, viewer);
-    await db.delete(collections).where(eq(collections.id, id));
+    const blobKeys = await db.transaction(async (tx) => {
+      const gone = await tx
+        .delete(exportsTable)
+        .where(eq(exportsTable.collectionId, id))
+        .returning({ blobKey: exportsTable.blobKey });
+      await tx.delete(collections).where(eq(collections.id, id));
+      return gone.flatMap((e) => (e.blobKey ? [e.blobKey] : []));
+    });
+    await deleteBlobsQuietly(ctx, blobKeys);
   }
 
   /** Ids among `traceIds` that `userId` may add (published, or their own drafts). */

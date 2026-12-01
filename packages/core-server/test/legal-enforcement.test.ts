@@ -124,6 +124,19 @@ describe("banned authors", () => {
   });
 });
 
+describe("manual redaction", () => {
+  it("also removes the text from the stored first-prompt excerpt", async () => {
+    const u = await createUser(t, "redactor");
+    const tr = await uploadTrace(t, u.id, makeTrace({ prompt: "Email Jane Doe the report" }));
+    expect((await traceRow(tr.traceId)).headerPrompt).toContain("Jane Doe");
+    await t.services.traces.update(tr.traceId, as(u), { redactStrings: ["Jane Doe"] });
+    expect((await traceRow(tr.traceId)).headerPrompt).not.toContain("Jane Doe");
+    // A later metadata-only edit reindexes from the excerpt and must not bring it back.
+    await t.services.traces.update(tr.traceId, as(u), { tags: ["mail"] });
+    expect((await traceRow(tr.traceId)).headerPrompt).not.toContain("Jane Doe");
+  });
+});
+
 describe("deleting a banned account", () => {
   it("remembers the GitHub account so signing up again stays banned", async () => {
     const u = await createUser(t, "evader");
@@ -145,12 +158,35 @@ describe("deleting a banned account", () => {
       .from(schema.auditLog)
       .where(eq(schema.auditLog.targetId, again.id));
     expect(audit).toMatchObject([{ action: "user.ban", actorId: null }]);
+    // The audit log outlives the ban record, so it must not carry the GitHub id.
+    expect(audit[0]!.details).not.toHaveProperty("githubId");
 
     // Lifting the ban forgets it, so a later deletion and sign-up starts clean.
     await t.services.moderation.unban(again.id, as(admin));
     expect(await t.db.select().from(schema.bannedGithubAccounts)).toHaveLength(0);
     await t.services.users.deleteUser(again.id);
     expect((await createUser(t, "evader")).bannedAt).toBeNull();
+  });
+
+  it("leaves no link to the account in other users' reputation or the audit log", async () => {
+    const author = await createUser(t, "author");
+    const voter = await createUser(t, "voter");
+    const tr = await uploadTrace(t, author.id, makeTrace(), { publish: true });
+    await t.services.ranking.vote(tr.traceId, voter.id, 1);
+    await t.services.moderation.voidVotes(as(admin), { voterId: voter.id }, "ring");
+    await t.services.users.deleteUser(voter.id);
+    const events = await t.db
+      .select()
+      .from(schema.reputationEvents)
+      .where(eq(schema.reputationEvents.userId, author.id));
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((e) => e.voterId === null)).toBe(true);
+    const [voided] = await t.db
+      .select()
+      .from(schema.auditLog)
+      .where(eq(schema.auditLog.action, "votes.void"));
+    expect(voided!.details).not.toHaveProperty("voterId");
+    expect(voided!.details).toMatchObject({ note: "ring" });
   });
 
   it("does not record accounts that were never banned", async () => {
@@ -167,9 +203,15 @@ describe("moderator-removed traces", () => {
       publish: true,
       key: `${username}-session`,
     });
+    await t.services.traces.update(tr.traceId, as(owner), { redactStrings: ["retry"] });
     await t.services.moderation.remove(tr.traceId, as(admin), "pii");
     return { owner, traceId: tr.traceId };
   }
+  const manualRedactionsOf = (traceId: string) =>
+    t.db
+      .select()
+      .from(schema.traceManualRedactions)
+      .where(eq(schema.traceManualRedactions.traceId, traceId));
 
   it("lets the owner purge the content but keeps the record", async () => {
     const { owner, traceId } = await removedTrace("owner");
@@ -181,8 +223,10 @@ describe("moderator-removed traces", () => {
     expect(info!.purgeAfter.getTime() - info!.removedAt.getTime()).toBe(90 * 86_400_000);
     expect(await t.services.traces.getRemovedForOwner(traceId, as(admin))).toBeNull();
     expect(blobsOf(traceId).length).toBeGreaterThan(0);
+    expect(await manualRedactionsOf(traceId)).toHaveLength(1);
 
     await t.services.traces.delete(traceId, as(owner));
+    expect(await manualRedactionsOf(traceId)).toHaveLength(0);
     const row = await traceRow(traceId);
     expect(row).toMatchObject({ status: "removed", blobKey: null, title: "", headerPrompt: "" });
     expect(row.contentPurgedAt).not.toBeNull();
@@ -230,6 +274,59 @@ describe("moderator-removed traces", () => {
       await t.db.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, held.traceId))
     ).map((a) => a.action);
     expect(actions).toEqual(["trace.remove", "trace.legal_hold", "trace.legal_hold_release"]);
+  });
+
+  it("records admin deletes and unpublishes, and keeps held traces from admins too", async () => {
+    const u = await createUser(t, "someone");
+    const a = await uploadTrace(t, u.id, makeTrace(), { publish: true, key: "a" });
+    const b = await uploadTrace(t, u.id, makeTrace(), { publish: true, key: "b" });
+    await t.services.traces.unpublish(a.traceId, as(admin));
+    await t.services.traces.delete(b.traceId, as(admin));
+    const entries = await t.db.select().from(schema.auditLog);
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "trace.unpublish",
+          actorId: admin.id,
+          targetId: a.traceId,
+          details: { ownerId: u.id },
+        }),
+        expect.objectContaining({
+          action: "trace.delete",
+          actorId: admin.id,
+          targetId: b.traceId,
+          details: { ownerId: u.id, status: "published" },
+        }),
+      ]),
+    );
+    // The owner's own actions are not admin actions.
+    await t.services.traces.delete(a.traceId, as(u));
+    expect(await t.db.select().from(schema.auditLog)).toHaveLength(entries.length);
+
+    const held = await removedTrace("heldbyadmin");
+    await t.services.moderation.setLegalHold(held.traceId, as(admin), true);
+    await expect(t.services.traces.delete(held.traceId, as(admin))).rejects.toMatchObject({
+      code: "forbidden",
+      details: { reason: "legal_hold" },
+    });
+    expect(blobsOf(held.traceId).length).toBeGreaterThan(0);
+  });
+
+  it("blocks account deletion while a trace is on legal hold, except after Clerk deleted it", async () => {
+    const held = await removedTrace("heldaccount");
+    await t.services.moderation.setLegalHold(held.traceId, as(admin), true);
+    await expect(t.services.users.deleteUser(held.owner.id)).rejects.toMatchObject({
+      code: "forbidden",
+      details: { reason: "legal_hold" },
+    });
+    expect(await userRow(held.owner.id)).toBeDefined();
+    expect(blobsOf(held.traceId).length).toBeGreaterThan(0);
+
+    await t.services.users.upsertFromClerk({
+      type: "user.deleted",
+      data: { id: held.owner.clerkUserId },
+    });
+    expect(await userRow(held.owner.id)).toBeUndefined();
   });
 
   it("only places holds on removed traces", async () => {

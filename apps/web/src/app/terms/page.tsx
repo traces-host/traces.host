@@ -160,9 +160,9 @@ export default function TermsPage() {
         <strong>
           Before you publish, you must accept the current version of these Terms and the Disclaimer
         </strong>
-        , in Settings → Account or when the CLI asks you to. The disclaimer the CLI shows on first
-        use, and the CC0 confirmation you give each time you publish, are additional confirmations;
-        they do not replace these Terms.
+        , in Settings → Account or when the CLI asks you to. The disclaimer the CLI shows before
+        your first upload, and the CC0 confirmation you give each time you publish, are additional
+        confirmations; they do not replace these Terms.
       </p>
 
       <Section id="who-we-are" />
@@ -296,10 +296,12 @@ export default function TermsPage() {
         </li>
         <li>
           When you log in from the CLI or Traces Code, you approve the login in your browser and an
-          API key is created for that client, named “traces CLI” or “Traces Code”. It does not
-          expire until you revoke it in Settings → Tokens. The CLI stores it on your computer, in
-          your operating system’s keychain where available; Traces Code stores it in its own
-          credential store on your computer.
+          API key is created for that client, named “traces CLI” or “Traces Code” followed by the
+          sign-in code. It does not expire until you revoke it in Settings → Tokens. The CLI stores
+          it on your computer, in your operating system’s keychain where available; Traces Code
+          stores it in its own credential store on your computer. If the Service uses OAuth
+          device-grant sign-in for the CLI instead, the CLI gets short-lived tokens, which{" "}
+          <code>traces logout</code> revokes.
         </li>
         <li>
           Treat API keys like passwords. Do not share them, commit them to code, or include them in
@@ -331,11 +333,10 @@ export default function TermsPage() {
           <Link href="/docs/redaction">how redaction works</Link>.
         </li>
         <li>
-          <strong>It asks before uploading.</strong> The CLI shows a disclaimer the first time you
-          use it and asks you to confirm before it uploads or publishes. Options such as{" "}
-          <code>--yes</code> and <code>--publish</code> skip those prompts or publish straight away.
-          When you use them, you give the same confirmations as if you had answered the prompts
-          yourself.
+          <strong>It asks before publishing.</strong> The CLI shows a disclaimer before your first
+          upload and asks you to confirm before it publishes. Options such as <code>--yes</code> and{" "}
+          <code>--publish</code> skip those prompts or publish straight away. When you use them, you
+          give the same confirmations as if you had answered the prompts yourself.
         </li>
         <li>
           <strong>Local files are yours.</strong> The CLI keeps its configuration, credentials,
@@ -345,8 +346,8 @@ export default function TermsPage() {
         <li>
           <strong>No telemetry.</strong> The CLI does not send analytics, crash reports or usage
           data. It talks only to the Service, to the storage addresses the Service gives it for
-          uploads, to Clerk for some sign-in methods, and to Hugging Face if you choose to download
-          a model.
+          uploads and downloads, to Clerk for some sign-in methods, and to Hugging Face if you
+          choose to download a model.
         </li>
         <li>
           <strong>Optional models.</strong> The CLI can download optional named-entity recognition
@@ -413,12 +414,12 @@ export default function TermsPage() {
       <h3>Usage limits</h3>
       <p>
         Your use is subject to a 5-hour and a weekly usage limit, measured in US dollars of model
-        cost at the prices we set for each model. Each window starts with your first request after
-        the previous window ended. When a limit is reached, requests are refused until that window
-        ends, unless you have credit. Admins set the limits and may change them at any time, set
-        different limits for individual accounts, or block an account from inference. Other limits
-        may also apply, such as how many requests you can make at once. You can see your usage in{" "}
-        <Link href="/settings/usage">Settings → Usage</Link>.
+        cost at the prices we set for each model. Each window starts with the first request that
+        counts against it after the previous window ended. When a limit is reached, requests are
+        refused until that window ends, unless you have credit. Admins set the limits and may change
+        them at any time, set different limits for individual accounts, or block an account from
+        inference. Other limits may also apply, such as how many requests you can make at once. You
+        can see your usage in <Link href="/settings/usage">Settings → Usage</Link>.
       </p>
       <h3>Rules for using the gateway</h3>
       <p>
@@ -504,9 +505,9 @@ export default function TermsPage() {
           our gateway verifiably served to your account for that session: we compare the token
           counts in the trace with the gateway’s records for the session and count the lower of the
           two. Traces from other agents, sessions served to other accounts, and sessions for which
-          we no longer hold gateway records earn nothing. The same tokens earn credit only once:
-          publishing an update earns credit only for new tokens, and republishing or uploading the
-          session again earns nothing more.
+          we no longer hold gateway records earn nothing. A session never earns more in total than
+          its counted tokens are worth at the current rate: publishing an update earns only the
+          difference, and republishing or uploading the session again earns nothing more.
         </li>
         <li>
           <strong>Using.</strong> Credit is spent on Traces Code inference before your regular usage
@@ -527,8 +528,9 @@ export default function TermsPage() {
         <li>
           <strong>Debt.</strong> Credit taken back comes out of your remaining credit. If that is
           not enough, the difference is recorded as debt, and future credit repays the debt before
-          you can use it. Debt is not a debt of money; it is only repaid from future credit. We may
-          adjust or cancel debt at our discretion.
+          you can use it. Debt is not a debt of money; it is only repaid from future credit. Debt
+          that stays unchanged for 15 days is cancelled automatically, and we may adjust or cancel
+          debt at our discretion.
         </li>
         <li>
           <strong>Revocation.</strong> We may refuse to grant credit, or revoke credit, if we
@@ -721,7 +723,8 @@ export default function TermsPage() {
         </li>
         <li>
           Redaction happens on your computer before upload. The server does not scan uploads again;
-          it only applies the redactions you make with <em>Redact selection</em>.
+          the only content it removes is what you redact with <em>Redact selection</em>, which it
+          also remembers, encrypted, to remove from later uploads of the same session.
         </li>
         <li>
           Automated redaction is imperfect. It can miss secrets in unusual formats, split across
@@ -869,8 +872,9 @@ export default function TermsPage() {
         <li>The weight of your vote grows with your reputation.</li>
         <li>
           You earn reputation from votes on your published traces. It can go down, for example if a
-          trace of yours is removed as spam. Reporting a leak of your own personal data never
-          reduces your reputation. Reputation is recalculated regularly.
+          trace of yours is removed as spam. Reporting a leak in your own trace is never treated as
+          spam, though a removed trace no longer earns reputation from its votes. Reputation is
+          recalculated regularly.
         </li>
         <li>Individual votes and likes are not shown publicly.</li>
       </ul>
@@ -935,8 +939,9 @@ export default function TermsPage() {
         </li>
         <li>
           We may place a removed trace on legal hold, for example during a copyright dispute or
-          where the law requires us to preserve it. While it is on hold we keep its content and you
-          cannot delete it; we delete it once the hold is lifted and the 90 days have passed.
+          where the law requires us to preserve it. While it is on hold we keep its content, and you
+          cannot delete it or delete your account in Settings → Account; we delete it once the hold
+          is lifted and the 90 days have passed.
         </li>
       </ul>
       <h3>If you disagree</h3>
@@ -1097,10 +1102,10 @@ export default function TermsPage() {
           <Link href="/docs/api">API documentation</Link> and these Terms.
         </li>
         <li>
-          We apply rate limits per account and per IP address to actions such as uploads, votes,
-          reports, exports, collections, likes and sign-ins, together with size and count limits.
-          For example, uploads are currently limited to 50 MiB compressed and 200 MiB uncompressed.
-          Limits may change at any time. Do not try to evade them.
+          We apply rate limits, per account, per IP address or both, to actions such as uploads,
+          votes, reports, exports, creating collections, likes and CLI sign-ins, together with size
+          and count limits. For example, uploads are currently limited to 50 MiB compressed and 200
+          MiB uncompressed. Limits may change at any time. Do not try to evade them.
         </li>
         <li>
           The server may reject outdated versions of the CLI or its redactor. If it does, update the
@@ -1187,7 +1192,9 @@ export default function TermsPage() {
         <strong>
           Deletion takes effect immediately and is permanent. There is no grace period and it cannot
           be undone.
-        </strong>
+        </strong>{" "}
+        While one of your traces is on legal hold (see <See id="moderation" />
+        ), Settings → Account cannot delete your account; contact us instead.
       </p>
       <p>Deleting your account deletes:</p>
       <ul>
@@ -1211,7 +1218,8 @@ export default function TermsPage() {
       </ul>
       <p>
         Exports created by others that contain your traces are invalidated. If your Clerk sign-in
-        account is deleted another way, the same deletion happens on traces.host.
+        account is deleted another way, the same deletion happens on traces.host, including traces
+        on legal hold.
       </p>
       <p>Some records remain after deletion, with the link to your account removed:</p>
       <ul>

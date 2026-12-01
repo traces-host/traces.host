@@ -1,13 +1,14 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
-import { traceRevisions, traceSearchChunks, traces } from "../db/schema.js";
+import { traceManualRedactions, traceRevisions, traceSearchChunks, traces } from "../db/schema.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { deleteBlobsQuietly } from "./shared.js";
 
 /**
  * Purges the content of a moderator-removed trace: every blob under `traces/<id>/`, the search
- * chunks and the text columns (title, description, tags, first prompt). The row itself stays as a
+ * chunks, the remembered manual redactions and the text columns (title, description, tags, first
+ * prompt). The row itself stays as a
  * moderation record (status, reason, dates, stats) and keeps blocking re-uploads of the session.
  *
  * Does nothing unless the trace is removed, not on legal hold and not purged yet; returns whether
@@ -44,6 +45,9 @@ export async function purgeRemovedTraceContent(
       .returning({ id: traces.id });
     if (rows.length === 0) return false;
     await tx.delete(traceSearchChunks).where(eq(traceSearchChunks.traceId, traceId));
+    // The remembered "Redact selection" strings are content too (a removed session cannot be
+    // uploaded again, so nothing needs them).
+    await tx.delete(traceManualRedactions).where(eq(traceManualRedactions.traceId, traceId));
     await tx
       .update(traceRevisions)
       .set({ blobDeletedAt: now })

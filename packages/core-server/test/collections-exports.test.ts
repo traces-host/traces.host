@@ -386,4 +386,34 @@ describe("exports", () => {
     const job = await t.services.exports.getExportJob(e.id, as(jmarlow));
     expect(job).toMatchObject({ status: "ready", traceCount: 1, excludedCount: 1 });
   });
+
+  it("deletes a collection's exports, which copy its text, with the collection", async () => {
+    const a = await uploadTrace(t, ada.id, makeTrace({ title: "A" }), { publish: true });
+    const c = await t.services.collections.create(as(jmarlow), { title: "Gone soon" });
+    await t.services.collections.addItem(c.collection.id, as(jmarlow), a.traceId);
+    const mine = await t.services.exports.createExport(as(jmarlow), {
+      collectionId: c.collection.id,
+    });
+    const theirs = await t.services.exports.createExport(as(ada), {
+      collectionId: c.collection.id,
+    });
+    const other = await t.services.exports.createExport(as(ada), { filter: {} });
+    await t.drain();
+    const zips = () => t.blobs.keys().filter((k) => k.startsWith("exports/"));
+    const rows = await t.db.select().from(schema.exportsTable);
+    const otherZip = rows.find((r) => r.id === other.id)!.blobKey;
+    expect(otherZip).toBeTruthy();
+    expect(zips().length).toBeGreaterThan(1);
+
+    await t.services.collections.delete(c.collection.id, as(jmarlow));
+    const left = await t.db.select({ id: schema.exportsTable.id }).from(schema.exportsTable);
+    expect(left.map((r) => r.id)).toEqual([other.id]);
+    expect(zips()).toEqual([otherZip]);
+    await expect(t.services.exports.getExport(mine.id, null)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(t.services.exports.getExport(theirs.id, as(ada))).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
 });

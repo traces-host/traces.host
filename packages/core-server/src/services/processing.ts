@@ -1,6 +1,6 @@
 import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates, type CostEstimateResult } from "@traces-host/pricing";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import {
   collections,
@@ -334,5 +334,26 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     return purgeSupersededRevisionBlobs(ctx, traceId, olderThan);
   }
 
-  return { processTrace, purgeSupersededBlobs };
+  /**
+   * Fails uploads still `processing` that were created before `before`: their job was lost (the
+   * enqueue failed after commit, or the last attempt timed out before `markFailed`). Without this
+   * their file, row and placeholder trace would never be cleaned up.
+   */
+  async function failStuckUploads(before: Date): Promise<number> {
+    const stuck = await db
+      .select({ id: uploads.id, traceId: uploads.traceId, blobKey: uploads.blobKey })
+      .from(uploads)
+      .where(and(eq(uploads.status, "processing"), lt(uploads.createdAt, before)));
+    for (const up of stuck) {
+      await markFailed(
+        up.id,
+        up.traceId,
+        up.blobKey,
+        "Processing did not finish; please retry the upload",
+      );
+    }
+    return stuck.length;
+  }
+
+  return { processTrace, purgeSupersededBlobs, failStuckUploads };
 }

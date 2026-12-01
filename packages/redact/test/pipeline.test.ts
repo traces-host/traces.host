@@ -94,6 +94,17 @@ describe("redactTrace", () => {
     ).toBe("/workspace/project/.env");
   });
 
+  it("keeps identity hints out of the sensitive-file risk flag", async () => {
+    const t = trace(
+      tool("Read", "read", { file_path: "/Users/jmarlow/.ssh/jmarlow-laptop.pem" }, "-----"),
+    );
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    expect(texts(r.trace)).toEqual(["[REDACTED_FILE_CONTENT: file.pem]"]);
+    const flag = r.trace.redaction?.risk_flags?.find((f) => f.code === "read_sensitive_file");
+    expect(flag?.message).toBe("Output of sensitive files/commands was removed: file.pem");
+    expect(JSON.stringify(r.trace.redaction)).not.toContain("jmarlow");
+  });
+
   it("redacts file content written to sensitive files", async () => {
     const t = trace(tool("Write", "write", { file_path: ".env", content: "A=1\nB=2" }, "ok"));
     const r = await redactTrace(t, { hints: H, mode: "client" });

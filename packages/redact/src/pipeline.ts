@@ -155,7 +155,7 @@ class Redactor {
       if (access) {
         if (ctx.field === "tool_result" || isSensitiveContentArg(call, ctx.argPath, access)) {
           item.replaceWith = `[REDACTED_FILE_CONTENT: ${placeholderKind(this.safeKind(access.kind))}]`;
-          if (ctx.field === "tool_result") this.sensitiveKinds.add(access.kind);
+          if (ctx.field === "tool_result") this.sensitiveKinds.add(this.safeKind(access.kind));
           return item;
         }
       }

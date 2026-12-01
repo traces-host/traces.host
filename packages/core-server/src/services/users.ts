@@ -1,10 +1,12 @@
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceContext } from "../context.js";
 import {
+  auditLog,
   bannedGithubAccounts,
   collections,
   exportsTable,
+  reputationEvents,
   traces,
   traceVotes,
   type UserRole,
@@ -12,7 +14,7 @@ import {
   uploads,
   users,
 } from "../db/schema.js";
-import { conflict } from "../errors.js";
+import { conflict, forbidden } from "../errors.js";
 import { newId } from "../ids.js";
 import { TERMS_VERSION } from "../legal.js";
 import { toMe, toPublicUser } from "../mappers.js";
@@ -102,7 +104,8 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
       if (!clerkId) return { action: "ignored", reason: "missing user id" };
       const u = await getByClerkId(clerkId);
       if (!u) return { action: "deleted", userId: null };
-      await deleteUser(u.id);
+      // The sign-in account is already gone, so a legal hold cannot keep the local account.
+      await deleteUser(u.id, { ignoreLegalHold: true });
       return { action: "deleted", userId: u.id };
     }
 
@@ -177,7 +180,8 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
             action: "user.ban",
             targetType: "user",
             targetId: id,
-            details: { reason: banValues.banReason, automatic: true, githubId: values.githubId },
+            // No GitHub id here: the audit log outlives the ban record and the account.
+            details: { reason: banValues.banReason, automatic: true },
           },
           now,
         );
@@ -194,8 +198,27 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
   /**
    * Deletes a user and everything they own: traces (+ all blobs), collections, uploads, exports.
    * Votes they cast are removed and the affected traces re-scored.
+   *
+   * Refused while one of their traces is on legal hold (the hold exists to preserve it), unless
+   * `ignoreLegalHold` is set: the Clerk account was deleted elsewhere and nothing can sign in.
    */
-  async function deleteUser(userId: string): Promise<void> {
+  async function deleteUser(
+    userId: string,
+    opts: { ignoreLegalHold?: boolean } = {},
+  ): Promise<void> {
+    if (!opts.ignoreLegalHold) {
+      const [held] = await db
+        .select({ id: traces.id })
+        .from(traces)
+        .where(and(eq(traces.userId, userId), isNotNull(traces.legalHoldAt)))
+        .limit(1);
+      if (held) {
+        throw forbidden(
+          "One of your traces is on legal hold, so your account cannot be deleted yet. Contact us to ask about it.",
+          { reason: "legal_hold" },
+        );
+      }
+    }
     const now = clock.now();
     const target = await getById(userId);
     const ownTraces = await db
@@ -253,6 +276,16 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
             set: { banReason: target.banReason, bannedAt: target.bannedAt },
           });
       }
+      // Records that outlive the account keep no link to it: other users' reputation entries
+      // lose the voter, and audit entries about the account lose identifying details.
+      await tx
+        .update(reputationEvents)
+        .set({ voterId: null })
+        .where(eq(reputationEvents.voterId, userId));
+      await tx
+        .update(auditLog)
+        .set({ details: sql`${auditLog.details} - 'githubId' - 'voterId'` })
+        .where(and(eq(auditLog.targetType, "user"), eq(auditLog.targetId, userId)));
       await tx.delete(users).where(eq(users.id, userId));
     });
 
