@@ -8,6 +8,7 @@ import {
   createUser,
   gzipTrace,
   makeTrace,
+  revisionBlobKey,
   sourceKey,
   type TestContext,
   uploadTrace,
@@ -84,7 +85,7 @@ describe("pending revisions", () => {
     expect(await chunkText(id)).not.toContain("quokka");
     expect(JSON.stringify(await t.services.traces.getContent(id, null))).toContain("live answer");
     expect(t.blobs.keys().sort()).toEqual(
-      [blobKeys.traceRevision(id, 1), blobKeys.traceRevision(id, 2)].sort(),
+      [await revisionBlobKey(t, id, 1), await revisionBlobKey(t, id, 2)].sort(),
     );
     const [up] = await t.db
       .select()
@@ -128,7 +129,7 @@ describe("pending revisions", () => {
       [1, true],
       [2, false],
     ]);
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(id, 2)]);
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, id, 2)]);
     await expect(t.services.traces.publishPendingRevision(id, as(owner))).rejects.toMatchObject({
       code: "conflict",
     });
@@ -184,7 +185,7 @@ describe("pending revisions", () => {
       [3, false, false],
     ]);
     expect(t.blobs.keys().sort()).toEqual(
-      [blobKeys.traceRevision(id, 1), blobKeys.traceRevision(id, 3)].sort(),
+      [await revisionBlobKey(t, id, 1), await revisionBlobKey(t, id, 3)].sort(),
     );
     const pending = await t.services.traces.getPendingContent(id, as(owner));
     expect(JSON.stringify(pending.content)).toContain("v3 newest");
@@ -202,7 +203,7 @@ describe("pending revisions", () => {
     expect(v.trace.pendingRevision).toBeNull();
     expect(v.trace.revision).toBe(1);
     expect(v.trace.contentSha256).toBe(before.contentSha256);
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(id, 1)]);
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, id, 1)]);
     const revs = await revisions(id);
     expect(revs.find((r) => r.revision === 2)?.supersededAt).not.toBeNull();
     // Idempotent.
@@ -259,7 +260,7 @@ describe("pending revisions", () => {
       "p3 live",
     );
     expect(t.blobs.keys().filter((k) => k.includes(pub.traceId))).toEqual([
-      blobKeys.traceRevision(pub.traceId, 3),
+      await revisionBlobKey(t, pub.traceId, 3),
     ]);
   });
 
@@ -285,7 +286,7 @@ describe("pending revisions", () => {
     // Force a rewrite: stale pricing version and a wrong estimate in the stored live blob.
     const live = await t.services.traces.getContent(id, null);
     const stale = { ...live, usage: { ...live.usage, estimated_cost_usd: 999 } };
-    await t.blobs.put(blobKeys.traceRevision(id, 1), gzipTrace(stale).body);
+    await t.blobs.put(await revisionBlobKey(t, id, 1), gzipTrace(stale).body);
     await t.pg.query("update traces set pricing_version = 'old' where id = $1", [id]);
     const r = await t.services.pricing.recomputeStale();
     expect(r.rewritten).toBe(1);
@@ -359,7 +360,7 @@ describe("titles", () => {
     expect(v.trace.pendingRevision).toBe(4);
     expect((await t.services.traces.getPendingContent(id, as(owner))).content.title).toBe("Mine");
     expect(t.blobs.keys().sort()).toEqual(
-      [blobKeys.traceRevision(id, 3), blobKeys.traceRevision(id, 4)].sort(),
+      [await revisionBlobKey(t, id, 3), await revisionBlobKey(t, id, 4)].sort(),
     );
   });
 });
@@ -432,7 +433,7 @@ describe("manual redactions across uploads", () => {
     expect(JSON.stringify(await t.services.traces.getContent(id, null))).not.toContain("Max Roe");
     // Old live and pending blobs are deleted immediately.
     expect(t.blobs.keys().sort()).toEqual(
-      [blobKeys.traceRevision(id, 3), blobKeys.traceRevision(id, 4)].sort(),
+      [await revisionBlobKey(t, id, 3), await revisionBlobKey(t, id, 4)].sort(),
     );
     const revs = await revisions(id);
     expect(revs.filter((r) => r.blobDeletedAt === null).map((r) => r.revision)).toEqual([3, 4]);

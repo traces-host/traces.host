@@ -20,7 +20,7 @@ import type {
   PresignPutOptions,
   PutOptions,
 } from "./blob-store.js";
-import { attachmentDisposition, BlobNotFoundError } from "./blob-store.js";
+import { attachmentDisposition, BlobNotFoundError, BucketNotFoundError } from "./blob-store.js";
 
 export interface S3BlobStoreOptions {
   bucket: string;
@@ -38,8 +38,17 @@ export interface S3BlobStoreOptions {
   now?: () => Date;
 }
 
+/** The bucket is gone. S3 answers 404 for this too, so it must be ruled out before `isNotFound`. */
+function isMissingBucket(err: unknown): boolean {
+  return err instanceof S3ServiceException && err.name === "NoSuchBucket";
+}
+
+/**
+ * A missing object. A HEAD has no error body, so a HEAD on a missing bucket also lands here as
+ * `NotFound`; the GET and DELETE paths do tell the two apart.
+ */
 function isNotFound(err: unknown): boolean {
-  if (err instanceof S3ServiceException) {
+  if (err instanceof S3ServiceException && !isMissingBucket(err)) {
     return (
       err.name === "NoSuchKey" || err.name === "NotFound" || err.$metadata?.httpStatusCode === 404
     );
@@ -74,8 +83,17 @@ export class S3BlobStore implements BlobStore {
       });
   }
 
+  /** Every command goes through here so a deleted bucket surfaces as BucketNotFoundError. */
+  #send: S3Client["send"] = ((command: Parameters<S3Client["send"]>[0]) =>
+    this.client.send(command).catch((err: unknown) => this.#rethrow(err))) as S3Client["send"];
+
+  #rethrow(err: unknown): never {
+    if (isMissingBucket(err)) throw new BucketNotFoundError(this.bucket);
+    throw err;
+  }
+
   async put(key: string, body: Uint8Array | string, opts: PutOptions = {}): Promise<void> {
-    await this.client.send(
+    await this.#send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -109,13 +127,13 @@ export class S3BlobStore implements BlobStore {
       queueSize: 2,
       leavePartsOnError: false,
     });
-    await upload.done();
+    await upload.done().catch((err: unknown) => this.#rethrow(err));
     return { size };
   }
 
   async getStream(key: string): Promise<Readable> {
     try {
-      const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const res = await this.#send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
       if (!res.Body) throw new BlobNotFoundError(key);
       return res.Body as Readable;
     } catch (err) {
@@ -134,7 +152,7 @@ export class S3BlobStore implements BlobStore {
 
   async head(key: string): Promise<BlobHead | null> {
     try {
-      const res = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      const res = await this.#send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
       return {
         key,
         size: res.ContentLength ?? 0,
@@ -149,7 +167,7 @@ export class S3BlobStore implements BlobStore {
 
   async delete(key: string): Promise<void> {
     try {
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+      await this.#send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
     } catch (err) {
       if (!isNotFound(err)) throw err;
     }
@@ -159,7 +177,7 @@ export class S3BlobStore implements BlobStore {
     for (let i = 0; i < keys.length; i += 1000) {
       const batch = keys.slice(i, i + 1000);
       if (batch.length === 0) continue;
-      const res = await this.client.send(
+      const res = await this.#send(
         new DeleteObjectsCommand({
           Bucket: this.bucket,
           Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
@@ -175,7 +193,7 @@ export class S3BlobStore implements BlobStore {
     const out: ListedBlob[] = [];
     let token: string | undefined;
     do {
-      const res = await this.client.send(
+      const res = await this.#send(
         new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
       );
       for (const o of res.Contents ?? []) {

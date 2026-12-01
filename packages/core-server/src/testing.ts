@@ -9,7 +9,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { buildTrace, type Message, mapTraceStrings, type Trace } from "@traces-host/format";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { ManualClock } from "./clock.js";
@@ -311,6 +311,22 @@ export async function createUser(
     .where(eq(schema.users.id, r.user.id))
     .returning();
   return u!;
+}
+
+/** The stored blob key of one revision. Keys carry a random tag, so they are read from the row. */
+export async function revisionBlobKey(
+  t: TestContext,
+  traceId: string,
+  revision: number,
+): Promise<string> {
+  const [row] = await t.db
+    .select({ blobKey: schema.traceRevisions.blobKey })
+    .from(schema.traceRevisions)
+    .where(
+      and(eq(schema.traceRevisions.traceId, traceId), eq(schema.traceRevisions.revision, revision)),
+    );
+  if (!row) throw new Error(`No revision ${revision} of ${traceId}`);
+  return row.blobKey;
 }
 
 /** Full CLI upload flow: create → PUT → complete → process (drains the queue). */

@@ -42,7 +42,10 @@ const MIN_AGENT_VERSION = "0.1.0";
 
 export default defineRailway(() => {
   const db = postgres("Postgres");
-  const storage = bucket("Bucket", { region: "iad" });
+  // Not "Bucket": production's first bucket of that name was deleted on 2026-11-29 and purged on
+  // 2026-12-01, and applies kept resolving the name to the dead bucket instead of creating one
+  // (docs/DEPLOY.md, Troubleshooting).
+  const storage = bucket("traces-blobs", { region: "iad" });
 
   // Variables web and the worker read (packages/core-server/src/config.ts).
   const common = {
