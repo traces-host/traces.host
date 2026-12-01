@@ -1,6 +1,8 @@
+import type { Me } from "@traces-host/api-contract";
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import { CliError, NotLoggedInError } from "../api/errors.js";
+import { fetchMe } from "../core/auth.js";
 import {
   addToCollection,
   type CollectionChoice,
@@ -11,6 +13,7 @@ import type { CliContext } from "../core/context.js";
 import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
 import { type PreparedTrace, prepareTrace } from "../core/redaction.js";
 import { discover, resolveSession } from "../core/sessions.js";
+import { acceptTerms, needsTermsAcceptance, termsLinks, termsNoticeLines } from "../core/terms.js";
 import {
   describeResult,
   UPLOAD_CONCURRENCY,
@@ -77,6 +80,41 @@ export async function ensureDisclaimer(
   });
 }
 
+/**
+ * Before publishing: makes sure the user accepted the current Terms of Service (and Disclaimer,
+ * having read the Privacy notice), asking interactively or accepting via --yes. `me` is a fresh
+ * GET /me; servers that don't send `termsAccepted` don't enforce Terms, so nothing happens.
+ */
+export async function ensureTermsForPublish(
+  ctx: CliContext,
+  me: Me,
+  yes: boolean | undefined,
+  quiet = false,
+): Promise<void> {
+  if (!needsTermsAcceptance(me)) return;
+  const links = termsLinks(ctx.client.origin);
+  if (!yes) {
+    if (!isInteractive()) {
+      throw new CliError(
+        "Publishing requires accepting the traces.host Terms of Service and Disclaimer; nothing was uploaded. " +
+          `Run the command in a terminal to review and accept them, pass --yes to accept them, or accept them at ${links.account}.`,
+      );
+    }
+    process.stderr.write(`\n${termsNoticeLines(links).join("\n")}\n\n`);
+    if (!(await confirm("Accept the Terms and continue?", false)))
+      throw new CliError(
+        "Terms not accepted; nothing was published. Run without --publish to upload private drafts.",
+      );
+  } else if (!quiet) {
+    process.stderr.write(
+      err.dim(
+        `Terms of Service and Disclaimer accepted via --yes (${links.terms}, ${links.disclaimer}).\n`,
+      ),
+    );
+  }
+  await acceptTerms(ctx.client, me.termsVersion, links);
+}
+
 async function ensureLoggedIn(ctx: CliContext, jsonMode: boolean): Promise<void> {
   if (await ctx.auth.getToken()) return;
   if (!jsonMode && isInteractive() && (await confirm("You're not logged in. Log in now?", true))) {
@@ -134,11 +172,14 @@ export async function runUpload(
   if (collection && !opts.json)
     process.stderr.write(err.dim(`Uploading into ${collection.ref} (${collection.title})\n`));
 
+  // Fetched once: the GitHub username redaction hint and, with --publish, the Terms status.
+  const me = await fetchMe(ctx.client);
   const rctx = await setupRedaction(ctx, {
     ner: opts.ner,
     nerModel: opts.nerModel,
     allowDownloadPrompt: !opts.yes && !opts.json,
     fetchGithub: true,
+    me,
   });
   const refs = await discover({ agent: opts.agent });
   const targets: SessionRef[] = [];
@@ -199,6 +240,7 @@ export async function runUpload(
     ready.push(p);
   }
 
+  if (ready.length > 0 && opts.publish) await ensureTermsForPublish(ctx, me, opts.yes, opts.json);
   if (ready.length > 0 && opts.publish && !opts.yes) {
     if (!isInteractive())
       throw new CliError(
@@ -270,8 +312,12 @@ export async function runUpload(
         message: describeResult(r, collection?.ref),
       });
     } else {
-      // Version/auth problems apply to every upload: surface them as the command error.
-      if (error && ["UpgradeRequiredError", "UnauthorizedError"].includes(error.name)) throw error;
+      // Version/auth/Terms problems apply to every upload: surface them as the command error.
+      if (
+        error &&
+        ["UpgradeRequiredError", "UnauthorizedError", "TermsRequiredError"].includes(error.name)
+      )
+        throw error;
       outcomes.push({
         session: p.sessionKey,
         status: "failed",

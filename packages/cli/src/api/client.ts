@@ -4,8 +4,10 @@ import { debug } from "../util/log.js";
 import { clientHeaderValue } from "../version.js";
 import {
   ApiRequestError,
+  errorReason,
   NetworkError,
   NotLoggedInError,
+  TermsRequiredError,
   UnauthorizedError,
   UpgradeRequiredError,
 } from "./errors.js";
@@ -149,6 +151,8 @@ export class ApiClient {
       if (res.status === 426 || code === "upgrade_required")
         throw new UpgradeRequiredError(new URL(this.baseUrl).host, msg, details);
       if (res.status === 401) throw new UnauthorizedError(msg);
+      if (res.status === 403 && errorReason(details) === "terms_required")
+        throw new TermsRequiredError(this.origin, details);
       throw new ApiRequestError(
         res.status,
         code,

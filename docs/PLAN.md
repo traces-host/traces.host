@@ -390,7 +390,9 @@ Rate limiting is a Postgres token bucket per user and per IP on uploads, votes, 
 
 - **Report button** on every trace. A `pii_leak`/`secret_leak` report from the owner, or from any user with rep ≥ 20, **immediately quarantines** the trace (hidden, pending owner or admin review). Other reasons go to the admin queue.
 - Owners can unpublish or delete at any time. Deleting removes the blobs and invalidates cached exports that contain the trace. The terms make clear that **exports people already downloaded can't be recalled**.
-- The ToS, disclaimer and CC0 grant are accepted at first login (web + CLI) and confirmed again at each publish.
+- Publishing requires the current Terms version (`TERMS_VERSION` in core-server; bumped only for material changes, which makes everyone accept again), accepted in Settings or by the CLI (`POST /me/terms`). The CC0 grant is confirmed again at each publish.
+- Moderator-removed traces keep their content for 90 days (`removedContentRetentionDays`), then cleanup purges it; the row stays as the moderation record and keeps blocking re-uploads. Owners can purge earlier; admins can place a legal hold that stops both.
+- A ban hides all of the user's traces. Banned users can still delete their account; the GitHub id is then kept in `banned_github_accounts`, so signing up again creates a banned account until an admin unbans it.
 - Admin: quarantine/restore, remove, ban, void votes, audit log.
 
 ---

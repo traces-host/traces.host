@@ -4,6 +4,7 @@ import type { DevicePrompt } from "../api/oauth.js";
 import type { CollectionChoice } from "../core/collections.js";
 import type { NerModelInfo, PreparedTrace } from "../core/redaction.js";
 import type { DisplaySummary, SessionState } from "../core/sessions.js";
+import type { TermsLinks } from "../core/terms.js";
 import type { UploadProgress, UploadResult } from "../core/upload.js";
 
 export type NerReadiness = "ready" | "needs-download" | "off";
@@ -25,6 +26,13 @@ export interface TuiDeps {
   login(onPrompt: (p: DevicePrompt) => void): Promise<void>;
   disclaimerAccepted(): Promise<boolean>;
   acceptDisclaimer(): Promise<void>;
+  /**
+   * Checked before publishing: links to show when the current Terms must be accepted first, or
+   * null when they already are (or the server doesn't enforce them).
+   */
+  termsToAccept?(): Promise<TermsLinks | null>;
+  /** Accepts the Terms version reported by the last `termsToAccept` call. */
+  acceptTerms?(): Promise<void>;
   upload(
     p: PreparedTrace,
     publish: boolean,

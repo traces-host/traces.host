@@ -29,8 +29,14 @@ export function actionError(err: unknown): string {
 
 /**
  * Signed-in browser user for protected pages (proxy.ts already redirects signed-out visitors;
- * this is the authoritative check). Signed out → sign-in; banned → 404.
+ * this is the authoritative check). Signed out → sign-in; banned → 404 unless `allowBanned`.
  */
-export async function requirePageUser(returnTo: string, opts: { admin?: boolean } = {}) {
-  return orNotFound(opts.admin ? requireAdminUser() : requireSessionUser(), returnTo);
+export async function requirePageUser(
+  returnTo: string,
+  opts: { admin?: boolean; allowBanned?: boolean } = {},
+) {
+  return orNotFound(
+    opts.admin ? requireAdminUser() : requireSessionUser({ allowBanned: opts.allowBanned }),
+    returnTo,
+  );
 }

@@ -66,3 +66,26 @@ export class NetworkError extends CliError {
     super(`Could not reach ${host} (${reason}).`);
   }
 }
+
+/** `details.reason` of an API error body, when present. */
+export function errorReason(details: unknown): string | undefined {
+  if (!details || typeof details !== "object") return undefined;
+  const reason = (details as { reason?: unknown }).reason;
+  return typeof reason === "string" ? reason : undefined;
+}
+
+/** 403 `terms_required`: publishing needs the current Terms of Service accepted first. */
+export class TermsRequiredError extends ApiRequestError {
+  override name = "TermsRequiredError";
+  constructor(origin: string, details?: unknown) {
+    super(
+      403,
+      "forbidden",
+      "Publishing requires accepting the current traces.host Terms of Service and Disclaimer " +
+        "and having read the Privacy notice; nothing was published.\n" +
+        `Accept them at ${origin}/settings/account, or publish again from the CLI and accept ` +
+        "when asked.",
+      details,
+    );
+  }
+}

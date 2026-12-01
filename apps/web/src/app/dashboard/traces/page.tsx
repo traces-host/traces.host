@@ -14,7 +14,7 @@ const FILTERS: { key: string; label: string; statuses?: TraceStatus[] }[] = [
   { key: "all", label: "All" },
   { key: "published", label: "Published", statuses: ["published"] },
   { key: "draft", label: "Drafts", statuses: ["draft", "processing"] },
-  { key: "attention", label: "Needs attention", statuses: ["quarantined", "failed"] },
+  { key: "attention", label: "Needs attention", statuses: ["quarantined", "failed", "removed"] },
 ];
 
 type Props = { searchParams: Promise<{ status?: string | string[]; cursor?: string | string[] }> };

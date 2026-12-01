@@ -11,6 +11,7 @@ import {
   users,
 } from "../db/schema.js";
 import { conflict, forbidden, notFound, unauthorized } from "../errors.js";
+import { hasAcceptedTerms, TERMS_VERSION } from "../legal.js";
 import { gunzipGuarded } from "../util/gzip.js";
 
 /** Who is making a request. `null` = anonymous. */
@@ -35,6 +36,16 @@ export async function loadActiveUser(db: Executor, userId: string): Promise<User
   if (!u) throw notFound("User");
   if (u.bannedAt) throw forbidden("Your account is banned", { reason: "banned" });
   return u;
+}
+
+/** Throws unless the user accepted the current Terms (required to publish). */
+export function requireAcceptedTerms(u: UserRow): void {
+  if (!hasAcceptedTerms(u)) {
+    throw forbidden("Accept the current Terms of Service in Settings → Account before publishing", {
+      reason: "terms_required",
+      termsVersion: TERMS_VERSION,
+    });
+  }
 }
 
 /**

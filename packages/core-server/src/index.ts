@@ -72,6 +72,7 @@ export {
 } from "./exports/materialize.js";
 export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
+export { hasAcceptedTerms, TERMS_VERSION } from "./legal.js";
 export { DEFAULT_LIMITS, type Limits } from "./limits.js";
 export { createLogger, type Logger, silentLogger } from "./logger.js";
 // api-contract mappers
@@ -155,6 +156,7 @@ export {
   canViewTrace,
   type DownloadLink,
   type ListOwnerOptions,
+  type RemovedTraceInfo,
   type TraceService,
 } from "./services/traces.js";
 export { type ClientInfo, parseClientHeader, type UploadService } from "./services/uploads.js";

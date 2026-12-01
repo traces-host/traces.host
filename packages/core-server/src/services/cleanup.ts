@@ -1,8 +1,9 @@
-import { and, eq, inArray, isNotNull, lt, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import { cliDeviceRequests, exportsTable, rateLimits, traces, uploads } from "../db/schema.js";
 import { DEVICE_FLOW } from "./device.js";
 import type { ProcessingService } from "./processing.js";
+import { purgeRemovedTraceContent } from "./removed-content.js";
 
 export interface CleanupReport {
   expiredExports: number;
@@ -12,6 +13,7 @@ export interface CleanupReport {
   supersededRevisions: number;
   staleRateLimits: number;
   deviceRequests: number;
+  purgedRemovedTraces: number;
 }
 
 export type CleanupService = ReturnType<typeof createCleanupService>;
@@ -33,6 +35,7 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       supersededRevisions: 0,
       staleRateLimits: 0,
       deviceRequests: 0,
+      purgedRemovedTraces: 0,
     };
 
     // 1. Exports past their expiry (ready ones, plus invalidated ones whose blob may remain).
@@ -141,6 +144,26 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       )
       .returning({ id: cliDeviceRequests.id });
     report.deviceRequests = dev.length;
+
+    // 8. Content of moderator-removed traces past the retention period (unless on legal hold).
+    const removedCutoff = new Date(
+      now.getTime() - config.limits.removedContentRetentionDays * 86_400_000,
+    );
+    const due = await db
+      .select({ id: traces.id })
+      .from(traces)
+      .where(
+        and(
+          eq(traces.status, "removed"),
+          isNull(traces.legalHoldAt),
+          isNull(traces.contentPurgedAt),
+          lt(sql`coalesce(${traces.removedAt}, ${traces.updatedAt})`, removedCutoff),
+        ),
+      )
+      .limit(500);
+    for (const { id } of due) {
+      if (await purgeRemovedTraceContent(ctx, id, now)) report.purgedRemovedTraces++;
+    }
 
     ctx.logger?.info(report, "cleanup finished");
     return report;
