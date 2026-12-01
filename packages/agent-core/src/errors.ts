@@ -8,7 +8,7 @@ export class AgentCoreError extends Error {
 export class NotSignedInError extends AgentCoreError {
   override name = "NotSignedInError";
   constructor() {
-    super("Not signed in to traces.host. Sign in to sync sessions and use free inference.");
+    super("Not signed in to traces.host. Sign in to use free inference.");
   }
 }
 
@@ -51,7 +51,7 @@ export class UpgradeRequiredError extends ApiError {
       426,
       "upgrade_required",
       `This version of Traces Code (${clientVersion}) is no longer accepted by ${host}` +
-        `${serverMessage ? `: ${serverMessage}` : ""}. Update Traces Code to keep syncing and using free inference.`,
+        `${serverMessage ? `: ${serverMessage}` : ""}. Update Traces Code to keep using free inference.`,
       { details },
     );
   }
@@ -69,21 +69,6 @@ export class NetworkError extends ApiError {
     } catch {}
     super(0, "network", `Could not reach ${host} (${reason}).`, { retryable: true });
   }
-}
-
-/** The owner deleted (or a moderator removed) the trace: this session stops syncing. */
-export class DetachedError extends AgentCoreError {
-  override name = "DetachedError";
-  constructor(serverMessage?: string) {
-    super(
-      `The trace for this session was removed on traces.host${serverMessage ? ` (${serverMessage})` : ""}; this session no longer syncs.`,
-    );
-  }
-}
-
-/** redact.toml is invalid. Nothing is uploaded until it is fixed. */
-export class RedactConfigError extends AgentCoreError {
-  override name = "RedactConfigError";
 }
 
 export type DeviceLoginErrorCode = "denied" | "expired" | "cancelled";

@@ -18,8 +18,11 @@ Install it globally if you use it often: `npm i -g @traces-host/cli`, then run `
 | Pi          | `$PI_CODING_AGENT_DIR` or `~/.pi/agent/sessions/`              |
 | OpenCode    | `$OPENCODE_DB` or `~/.local/share/opencode/opencode.db`        |
 | Gemini CLI  | `~/.gemini/tmp/<project>/chats/`                               |
+| Traces Code | `$XDG_DATA_HOME/traces-code/` or `~/.local/share/traces-code/` |
 
 Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default); `traces doctor` tells you how to keep them longer.
+
+Traces Code, the traces.host coding agent, doesn't upload anything itself: upload its sessions here like any other agent's. A session and all its subagents upload as one trace, and a session that is still running uploads as of its last finished step. `/traces` in Traces Code prints the `traces upload <session>` command for the session you are in. Publishing Traces Code traces earns inference credit.
 
 ## Commands
 

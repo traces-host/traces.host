@@ -67,10 +67,21 @@ export interface UsageWindow {
   resetsAt: string | null;
 }
 
+/** Credit earned by publishing Traces Code traces; spent before the windows (docs/AGENT_PLAN.md §9). */
+export interface UsageCredit {
+  /** Spendable (unexpired) credit, USD. */
+  balanceUsd: number;
+  /** Clawbacks the balance couldn't cover, USD; repaid from future credit first. */
+  debtUsd: number;
+  /** The soonest-expiring credit, or null when there is none. */
+  nextExpiry: { usd: number; at: string } | null;
+}
+
 export interface UsageResponse {
   enabled: boolean;
   blocked: boolean;
   windows: UsageWindow[];
+  credit: UsageCredit;
 }
 
 export type GatewayErrorCode =

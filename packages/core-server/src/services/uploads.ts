@@ -22,13 +22,10 @@ export interface ClientInfo {
   redactorVersion?: string | null;
 }
 
-/** Upload agent id of Traces Code (separate rate-limit bucket). */
-export const TRACES_CODE_AGENT = "traces-code";
-
 /**
- * Parses `x-traces-client: cli/<ver> redact/<ver>` (traces CLI) or
- * `traces-code/<ver> redact/<ver>` (Traces Code). The client prefix is kept so the two stay
- * distinguishable in `uploads.client_version`.
+ * Parses `x-traces-client: cli/<ver> redact/<ver>` (traces CLI) or `traces-code/<ver>` (Traces
+ * Code, which calls the API but never uploads). The client prefix is kept so version checks can
+ * tell the two apart.
  */
 export function parseClientHeader(value: string | null | undefined): ClientInfo {
   if (!value) return {};
@@ -67,9 +64,7 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
       throw badRequest("sha256 and sourceKeyHash must be lowercase hex sha256");
     }
     const collectionId = req.collectionId ? await checkCollection(userId, req.collectionId) : null;
-    if (req.agent === TRACES_CODE_AGENT)
-      await deps.rateLimit.consumeOrThrow(`upload-agent:${userId}`, 1, RATE_LIMITS.uploadAgent);
-    else await deps.rateLimit.consumeOrThrow(`upload:${userId}`, 1, RATE_LIMITS.upload);
+    await deps.rateLimit.consumeOrThrow(`upload:${userId}`, 1, RATE_LIMITS.upload);
 
     const uploadId = newId("upload");
     const key = blobKeys.incoming(uploadId);

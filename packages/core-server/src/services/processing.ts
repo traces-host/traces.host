@@ -13,6 +13,7 @@ import type { RankingService } from "../ranking/service.js";
 import { BlobNotFoundError } from "../storage/blob-store.js";
 import { DecompressedTooLargeError, gunzipGuarded } from "../util/gzip.js";
 import { collectionRoleOf, insertCollectionItems } from "./collections.js";
+import { earnForTrace } from "./credit.js";
 import { loadManualRedactions, ManualRedactionsUnavailableError } from "./manual-redactions.js";
 import {
   applyLiveRevision,
@@ -255,6 +256,8 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
             redactorVersionClient: up.redactorVersionClient,
             insertRow: { source: "upload" },
           });
+          // Live as published: the session earns credit for its new tokens (§9).
+          if (status === "published") await earnForTrace(tx, up.traceId, now);
         }
         await tx
           .update(uploads)

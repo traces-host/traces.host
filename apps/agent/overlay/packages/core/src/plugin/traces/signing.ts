@@ -4,14 +4,18 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
 import { TracesCore } from "./core.js"
 import { providerID } from "./provider.js"
-import type { AgentCore } from "./vendor/agent-core.js"
+import type { AgentCore, SessionRoots } from "./vendor/agent-core.js"
 
 /**
  * Sends every `traces` model request to the gateway's infer URL with a gateway token and a per-request signature.
  * The signature covers the exact body bytes, so the hook reads them and rebuilds the request around the same bytes.
  * The response is untouched, so streaming works as for any provider.
+ *
+ * Requests are signed with the ROOT session of their session tree: the gateway records usage per signed session, and
+ * credit for a published trace is verified against its root session, which the traces CLI uploads together with all
+ * its subagent sessions.
  */
-export const register = (ctx: Context, core: AgentCore) =>
+export const register = (ctx: Context, core: AgentCore, roots: SessionRoots) =>
   ctx.session.hook(
     "http.request",
     (event) =>
@@ -19,8 +23,9 @@ export const register = (ctx: Context, core: AgentCore) =>
         const request = event.request
         const body = new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()))
         const url = yield* TracesCore.promise(() => core.gateway.inferUrl())
+        const sessionId = yield* TracesCore.promise(() => roots.root(event.sessionID))
         const signed = yield* TracesCore.promise(() =>
-          core.gateway.sign({ method: request.method, url, sessionId: event.sessionID, body }),
+          core.gateway.sign({ method: request.method, url, sessionId, body }),
         )
         const headers = new Headers(request.headers)
         // The SDK authenticates with the stored traces.host API key; the gateway only takes its own token.

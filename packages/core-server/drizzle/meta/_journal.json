@@ -57,6 +57,13 @@
       "when": 1796094374087,
       "tag": "0007_inference",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796094931003,
+      "tag": "0008_credit",
+      "breakpoints": true
     }
   ]
 }

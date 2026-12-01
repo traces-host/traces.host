@@ -1,7 +1,21 @@
+import {
+  CREDIT_FLAG_KINDS,
+  CREDIT_FLAG_STATUSES,
+  CREDIT_RULES,
+  type CreditFlagListItem,
+  isAppError,
+  type Viewer,
+} from "@traces-host/core-server";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { TimeAgo } from "@/components/admin/admin-ui";
+import { AdminList, hrefWith, Pager, TimeAgo } from "@/components/admin/admin-ui";
 import {
+  CreditFlagItem,
+  CreditUserPanel,
+  type UserCreditView,
+} from "@/components/admin/credit-panels";
+import {
+  CreditSettingsForm,
   InferenceSettingsForm,
   KeyActions,
   LimitActions,
@@ -14,7 +28,10 @@ import {
 } from "@/components/admin/inference-forms";
 import { SettingsSection } from "@/components/settings/section";
 import { Badge } from "@/components/ui/badge";
+import { buttonClasses } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Field, Input, Select } from "@/components/ui/input";
+import { CREDIT_FLAG_LABELS, CREDIT_FLAG_STATUS_BADGES, parseFlagFilter } from "@/lib/credit";
 import { formatInt, formatMicros, formatTokens } from "@/lib/format";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
@@ -26,8 +43,30 @@ const SECTIONS = [
   ["models", "Models"],
   ["providers", "Providers"],
   ["limits", "Limits"],
+  ["credit", "Credit"],
+  ["flags", "Credit flags"],
   ["usage", "Usage"],
 ] as const;
+
+const FLAG_PAGE = 50;
+
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+/** The per-user credit panel's data; "missing" when no user has that username. */
+async function loadUserCredit(
+  viewer: Viewer,
+  username: string,
+): Promise<{ data: UserCreditView; flags: CreditFlagListItem[] } | "missing"> {
+  const credit = (await getServices()).creditAdmin;
+  try {
+    const data = await credit.userCredit(viewer, username);
+    const flags = await credit.listFlags(viewer, { userId: data.user.id, limit: 100 });
+    return { data, flags: flags.items };
+  } catch (err) {
+    if (isAppError(err) && err.status === 404) return "missing";
+    throw err;
+  }
+}
 
 interface UsageSums {
   requests: number;
@@ -105,18 +144,39 @@ function UsageTable({
   );
 }
 
-export default async function AdminInferencePage() {
+export default async function AdminInferencePage({ searchParams }: Props) {
   const { viewer } = await requirePageUser("/admin/inference", { admin: true });
+  const sp = await searchParams;
+  const creditUser =
+    typeof sp.creditUser === "string" ? sp.creditUser.trim().replace(/^@/, "").slice(0, 100) : "";
+  const flagFilter = parseFlagFilter(sp, CREDIT_FLAG_KINDS, CREDIT_FLAG_STATUSES);
   const services = await getServices();
   const svc = services.inferenceAdmin;
-  const [settings, models, providers, limits, day, week] = await Promise.all([
+  const [settings, models, providers, limits, day, week, flags, userCredit] = await Promise.all([
     svc.getSettings(viewer),
     svc.listModels(viewer),
     svc.listProviders(viewer),
     svc.listUserLimits(viewer),
     svc.usageSummary(viewer, { hours: 24 }),
     svc.usageSummary(viewer, { hours: 24 * 7 }),
+    services.creditAdmin.listFlags(viewer, {
+      status: flagFilter.status === "all" ? undefined : flagFilter.status,
+      kind: flagFilter.kind ?? undefined,
+      severity: flagFilter.severity ?? undefined,
+      limit: FLAG_PAGE,
+      offset: flagFilter.offset,
+    }),
+    creditUser ? loadUserCredit(viewer, creditUser) : null,
   ]);
+  /** A page of the flags queue, keeping the credit lookup and the filters. */
+  const flagsHref = (flagOffset: number): string =>
+    `${hrefWith("/admin/inference", {
+      creditUser: creditUser || null,
+      flagStatus: flagFilter.status === "open" ? null : flagFilter.status,
+      flagKind: flagFilter.kind,
+      flagSeverity: flagFilter.severity,
+      flagOffset: flagOffset || null,
+    })}#flags`;
   const secretsConfigured = Boolean(services.ctx.config.secretBox);
   const providerOptions = providers.map((p) => ({ id: p.id, name: p.name }));
   const providerName = (id: string | null) =>
@@ -381,6 +441,119 @@ export default async function AdminInferencePage() {
       </SettingsSection>
 
       <SettingsSection
+        id="credit"
+        title="Credit"
+        description={`Publishing a Traces Code session earns credit, spent before the 5-hour and weekly windows. Each lot expires after ${CREDIT_RULES.expiryDays} days. Owners unpublishing take back ${CREDIT_RULES.clawbackBps.unpublish / 100}% (every time), deleting ${CREDIT_RULES.clawbackBps.delete / 100}%, moderator removal the rest; what the balance can't cover becomes debt, cleared after ${CREDIT_RULES.debtForgivenessDays} unchanged days.`}
+      >
+        <CreditSettingsForm
+          settings={{
+            creditMicrosPerMtok: settings.creditMicrosPerMtok,
+            creditMaxPerTraceMicros: settings.creditMaxPerTraceMicros,
+            creditMaxPerWeekMicros: settings.creditMaxPerWeekMicros,
+            creditMaxBalanceMicros: settings.creditMaxBalanceMicros,
+          }}
+        />
+        <search>
+          <form action="/admin/inference#credit" method="get" className="flex items-end gap-2">
+            {flagFilter.status !== "open" ? (
+              <input type="hidden" name="flagStatus" value={flagFilter.status} />
+            ) : null}
+            {flagFilter.kind ? (
+              <input type="hidden" name="flagKind" value={flagFilter.kind} />
+            ) : null}
+            {flagFilter.severity ? (
+              <input type="hidden" name="flagSeverity" value={flagFilter.severity} />
+            ) : null}
+            <Field label="Look up a user's credit" htmlFor="credit-user" className="flex-1">
+              <Input
+                id="credit-user"
+                type="search"
+                name="creditUser"
+                defaultValue={creditUser}
+                placeholder="Username"
+                maxLength={100}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </Field>
+            <button type="submit" className={buttonClasses({ variant: "outline" })}>
+              Look up
+            </button>
+          </form>
+        </search>
+        {userCredit === "missing" ? (
+          <Empty>No user named @{creditUser}.</Empty>
+        ) : userCredit ? (
+          <CreditUserPanel data={userCredit.data} flags={userCredit.flags} />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection
+        id="flags"
+        title="Credit flags"
+        description="Credit behavior worth a look. Flags never act on their own: block inference, revoke credit or clear debt yourself, then mark the flag reviewed. Details are amounts, counts and ids, never trace content."
+      >
+        <form
+          action="/admin/inference#flags"
+          method="get"
+          aria-label="Filter credit flags"
+          className="flex flex-wrap items-end gap-2"
+        >
+          {creditUser ? <input type="hidden" name="creditUser" value={creditUser} /> : null}
+          <Field label="Status" htmlFor="flag-status">
+            <Select id="flag-status" name="flagStatus" defaultValue={flagFilter.status}>
+              {CREDIT_FLAG_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {CREDIT_FLAG_STATUS_BADGES[s].label}
+                </option>
+              ))}
+              <option value="all">All</option>
+            </Select>
+          </Field>
+          <Field label="Kind" htmlFor="flag-kind">
+            <Select id="flag-kind" name="flagKind" defaultValue={flagFilter.kind ?? ""}>
+              <option value="">All kinds</option>
+              {CREDIT_FLAG_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {CREDIT_FLAG_LABELS[k]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Severity" htmlFor="flag-severity">
+            <Select id="flag-severity" name="flagSeverity" defaultValue={flagFilter.severity ?? ""}>
+              <option value="">Any</option>
+              <option value="high">High</option>
+              <option value="warn">Warn</option>
+              <option value="info">Info</option>
+            </Select>
+          </Field>
+          <button type="submit" className={buttonClasses({ variant: "outline" })}>
+            Filter
+          </button>
+        </form>
+        {flags.items.length ? (
+          <AdminList>
+            {flags.items.map((item) => (
+              <CreditFlagItem key={item.flag.id} item={item} />
+            ))}
+          </AdminList>
+        ) : (
+          <Empty>
+            {flagFilter.status === "open" && !flagFilter.kind && !flagFilter.severity
+              ? "No open flags."
+              : "No flags match these filters."}
+          </Empty>
+        )}
+        <Pager
+          newerHref={
+            flagFilter.offset > 0 ? flagsHref(Math.max(0, flagFilter.offset - FLAG_PAGE)) : null
+          }
+          olderHref={flags.nextOffset !== null ? flagsHref(flags.nextOffset) : null}
+        />
+      </SettingsSection>
+
+      <SettingsSection
         id="usage"
         title="Usage"
         description="Metadata only: token counts and costs. Prompts and responses are never stored."
@@ -398,6 +571,9 @@ export default async function AdminInferencePage() {
                 {formatMicros(u.totals.costMicros, { precise: true })} ·{" "}
                 {formatInt(u.totals.requests)} requests
                 {u.totals.errors ? ` (${formatInt(u.totals.errors)} failed)` : ""}
+                {u.totals.creditMicros
+                  ? ` · ${formatMicros(u.totals.creditMicros, { precise: true })} paid by credit`
+                  : ""}
               </span>
             </h3>
             {u.totals.requests === 0 ? (

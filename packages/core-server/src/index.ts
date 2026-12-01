@@ -30,6 +30,14 @@ export { MIGRATIONS_FOLDER } from "./db/migrations.js";
 export type {
   AuditRow,
   CollectionRow,
+  CreditEventKind,
+  CreditEventRow,
+  CreditFlagKind,
+  CreditFlagRow,
+  CreditFlagSeverity,
+  CreditFlagStatus,
+  CreditLotRow,
+  CreditLotSource,
   DeviceClientInfo,
   DeviceRequestRow,
   DeviceRequestStatus,
@@ -111,6 +119,29 @@ export {
   type UpdateCollectionInput,
 } from "./services/collections.js";
 export {
+  bpsOf,
+  type ClawbackKind,
+  CREDIT_AGENT,
+  CREDIT_FLAG_KINDS,
+  CREDIT_FLAG_SEVERITY,
+  CREDIT_FLAG_STATUSES,
+  CREDIT_RULES,
+  type CreditAdminService,
+  type CreditCleanupReport,
+  type CreditFlagFilter,
+  type CreditFlagListItem,
+  type CreditLotStatus,
+  type CreditService,
+  type CreditState,
+  clawbackAmount,
+  countedTokens,
+  effectiveDebt,
+  grossCredit,
+  lotStatus,
+  planEarn,
+  takeFromLots,
+} from "./services/credit.js";
+export {
   DEVICE_FLOW,
   type DeviceRequestView,
   type DeviceService,
@@ -185,12 +216,7 @@ export {
   type RemovedTraceInfo,
   type TraceService,
 } from "./services/traces.js";
-export {
-  type ClientInfo,
-  parseClientHeader,
-  TRACES_CODE_AGENT,
-  type UploadService,
-} from "./services/uploads.js";
+export { type ClientInfo, parseClientHeader, type UploadService } from "./services/uploads.js";
 export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
 // storage & queue
 export * from "./storage/index.js";

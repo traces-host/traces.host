@@ -1,72 +1,75 @@
 export * as TracesCommand from "./command.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { Session } from "../../session.js"
 import { TracesCore } from "./core.js"
-import type { TracesStatus } from "./status.js"
-import type { AgentCore, SyncSessionStatus } from "./vendor/agent-core.js"
+import { TracesStatus } from "./status.js"
+import type { AgentCore, SessionRoots } from "./vendor/agent-core.js"
 
-export const nerStorageKey = "ner-download"
-const usage = "Usage: /traces [status | sync | ner on | ner off]"
-
-/** `/traces`: the current session's sync status, an immediate sync, and the NER model download opt-in. */
+/**
+ * `/traces`: the signed-in account, the usage windows, credit, and how to upload the current session with the traces
+ * CLI. The agent never uploads sessions itself; the CLI uploads the root session with all its subagents, redacted on
+ * the user's machine and reviewed first, like any other agent's.
+ */
 export const register = Effect.fn("TracesCommand.register")(function* (
   ctx: Context,
-  core: AgentCore,
-  status: TracesStatus.Reporter,
+  input: { readonly core: AgentCore; readonly status: TracesStatus.Reporter; readonly roots: SessionRoots },
 ) {
   const sessions = yield* Session.Service
-  const root = (sessionID: Session.ID): Effect.Effect<Session.Info, Session.NotFoundError> =>
-    sessions.get(sessionID).pipe(Effect.flatMap((info) => (info.parentID ? root(info.parentID) : Effect.succeed(info))))
 
   yield* ctx.command.transform((editor) => {
     editor.add({
       name: "traces",
-      description: "traces.host sync status [sync|ner on|ner off]",
-      execute: (input) =>
+      description: "traces.host account, usage, credit and how to upload this session",
+      execute: (invocation) =>
         Effect.gen(function* () {
-          const session = yield* root(input.sessionID)
-          const say = (message: string, variant: "info" | "success" | "warning" = "info") =>
-            status.toast(session.location, { message, variant, duration: 15_000 })
-          const args = input.prompt.text.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ")
-          if (args === "" || args === "status") return yield* say(describe(core.sync.status(session.id)))
-          if (args === "sync")
-            return yield* say(describe(yield* TracesCore.promise(() => core.sync.syncNow(session.id))))
-          if (args === "ner on") {
-            yield* ctx.storage.set(nerStorageKey, true)
-            return yield* say("The NER redaction model may download on the next sync. It's shared with the traces CLI.")
-          }
-          if (args === "ner off") {
-            yield* ctx.storage.set(nerStorageKey, false)
-            return yield* say(
-              "NER model downloads are off. A model already downloaded by the traces CLI is still used.",
-            )
-          }
-          return yield* Effect.fail(new Error(usage))
+          const session = yield* sessions.get(invocation.sessionID)
+          const root = yield* TracesCore.promise(() => input.roots.root(invocation.sessionID))
+          const now = yield* Clock.currentTimeMillis
+          const lines = yield* account(input.core, now)
+          lines.push(
+            "",
+            `Upload this session with the traces CLI (npm i -g @traces-host/cli):`,
+            `traces upload ${root}`,
+          )
+          yield* input.status.toast(session.location, { message: lines.join("\n"), variant: "info", duration: 30_000 })
         }),
     })
   })
 })
 
-function describe(status: SyncSessionStatus | null) {
-  if (!status) return "This session hasn't synced yet. It syncs to traces.host as a private draft after each turn."
-  const at = (iso: string | null) =>
-    iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""
-  switch (status.state) {
-    case "idle":
-    case "scheduled":
-    case "syncing":
-      return "Syncing this session to traces.host as a private draft."
-    case "synced":
-      return `Synced private draft at ${at(status.lastSyncedAt)}: ${status.traceUrl ?? "traces.host"}`
-    case "blocked":
-      return `Sync blocked, nothing was uploaded: ${status.lastError ?? "redaction found something it couldn't make safe"}`
-    case "retrying":
-      return `Sync failed (${status.lastError ?? "unknown error"}); retrying at ${at(status.nextAttemptAt)}.`
-    case "detached":
-      return "This session's trace was deleted on traces.host, so it no longer syncs."
-    case "signed_out":
-      return "Signed out of traces.host. Run /connect and choose traces.host to sync."
+/** The account, its usage windows and its credit, as lines; failures become lines too. */
+const account = (core: AgentCore, now: number) =>
+  Effect.gen(function* () {
+    const me = yield* TracesCore.promise(() => core.auth.whoami())
+    if (!me) return [TracesStatus.signInMessage]
+    const usage = yield* TracesCore.promise(() => core.gateway.usage()).pipe(
+      Effect.map((value) => describeUsage(value, now)),
+      Effect.catch((cause) => Effect.succeed([`Usage is unavailable right now: ${cause.message}`])),
+    )
+    return [`Signed in to traces.host as @${me.username}.`, ...usage]
+  }).pipe(Effect.catch((cause) => Effect.succeed([`Couldn't reach traces.host: ${cause.message}`])))
+
+export function describeUsage(usage: TracesStatus.Usage, now: number) {
+  const lines: string[] = []
+  if (usage.blocked) lines.push("Inference is blocked for this account.")
+  else if (!usage.enabled) lines.push("traces.host inference is switched off for now.")
+  for (const window of usage.windows) {
+    const name = TracesStatus.windowNames[window.kind] ?? window.kind
+    const spent = TracesStatus.usd(window.spentUsd)
+    const used =
+      window.limitUsd === null ? `${spent} used, no limit` : `${spent} of ${TracesStatus.usd(window.limitUsd)} used`
+    const resets = window.resetsAt ? `, resets ${TracesStatus.formatTime(new Date(window.resetsAt), now)}` : ""
+    lines.push(`${name[0]?.toUpperCase()}${name.slice(1)} budget: ${used}${resets}.`)
   }
+  const credit = usage.credit
+  if (credit.balanceUsd > 0) {
+    const expiry = credit.nextExpiry
+      ? ` ${TracesStatus.usd(credit.nextExpiry.usd)} expires ${TracesStatus.formatTime(new Date(credit.nextExpiry.at), now)}.`
+      : ""
+    lines.push(`Credit: ${TracesStatus.usd(credit.balanceUsd)}, used before your budgets.${expiry}`)
+  } else lines.push("Credit: none. Publishing Traces Code traces earns credit.")
+  if (credit.debtUsd > 0) lines.push(`Debt: ${TracesStatus.usd(credit.debtUsd)}, repaid from future credit.`)
+  return lines
 }

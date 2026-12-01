@@ -683,12 +683,24 @@ export const inferenceSettings = pgTable(
     defaultLimit5hMicros: bigint("default_limit_5h_micros", { mode: "number" }),
     defaultLimitWeekMicros: bigint("default_limit_week_micros", { mode: "number" }),
     maxConcurrentRequests: integer("max_concurrent_requests").notNull().default(4),
+    /** Credit earned per 1M counted tokens of a published Traces Code trace (null = earning off). */
+    creditMicrosPerMtok: bigint("credit_micros_per_mtok", { mode: "number" }),
+    /** Most a session can earn in total (null = no cap). */
+    creditMaxPerTraceMicros: bigint("credit_max_per_trace_micros", { mode: "number" }),
+    /** Most a user can earn in a rolling 7 days (null = no cap). */
+    creditMaxPerWeekMicros: bigint("credit_max_per_week_micros", { mode: "number" }),
+    /** Most spendable credit a grant can bring a user to (null = no cap). */
+    creditMaxBalanceMicros: bigint("credit_max_balance_micros", { mode: "number" }),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
   },
   (t) => [
     check("inference_settings_singleton_ck", sql`${t.id} = 1`),
     check("inference_settings_concurrency_ck", sql`${t.maxConcurrentRequests} between 1 and 64`),
+    check(
+      "inference_settings_credit_ck",
+      sql`coalesce(${t.creditMicrosPerMtok}, 0) >= 0 and coalesce(${t.creditMaxPerTraceMicros}, 0) >= 0 and coalesce(${t.creditMaxPerWeekMicros}, 0) >= 0 and coalesce(${t.creditMaxBalanceMicros}, 0) >= 0`,
+    ),
   ],
 );
 
@@ -860,6 +872,8 @@ export const inferenceUsage = pgTable(
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
     cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
     costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    /** The part of `cost_micros` paid from credit (the rest went to the windows). */
+    creditMicros: bigint("credit_micros", { mode: "number" }).notNull().default(0),
     status: text("status").$type<InferenceUsageStatus>().notNull(),
     httpStatus: integer("http_status"),
     durationMs: integer("duration_ms"),
@@ -869,6 +883,193 @@ export const inferenceUsage = pgTable(
     index("inference_usage_created_idx").on(t.createdAt),
     index("inference_usage_user_created_idx").on(t.userId, t.createdAt),
     check("inference_usage_status_ck", sql`${t.status} in ('ok', 'error', 'aborted')`),
+    check(
+      "inference_usage_credit_ck",
+      sql`${t.creditMicros} >= 0 and ${t.creditMicros} <= ${t.costMicros}`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------- credit (docs/AGENT_PLAN.md §9, §10)
+export type CreditLotSource = "earned" | "admin";
+export type CreditEventKind =
+  | "earn"
+  | "debt_repaid"
+  | "clawback_unpublish"
+  | "clawback_delete"
+  | "clawback_moderation"
+  | "expire"
+  | "debt_forgiven"
+  | "admin_grant"
+  | "admin_revoke"
+  | "admin_debt_cleared";
+export type CreditFlagKind =
+  | "delete_after_credit"
+  | "spent_then_clawed"
+  | "debt_forgiven"
+  | "repeat_unpublish"
+  | "repeat_debt_forgiven";
+export type CreditFlagSeverity = "info" | "warn" | "high";
+export type CreditFlagStatus = "open" | "reviewed" | "dismissed";
+
+/**
+ * Tokens the gateway served per (user, session), the "verified" side of earning. Upserted with
+ * every `ok` or `aborted` request; pruned 180 days after the session's last request.
+ */
+export const inferenceSessionTotals = pgTable(
+  "inference_session_totals",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The `x-tc-session` hash, which equals the trace's `source_key_hash`. */
+    sessionKey: text("session_key").notNull(),
+    /** Uncached input tokens. */
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    /** Output tokens (reasoning included). */
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    requestCount: integer("request_count").notNull().default(0),
+    firstAt: ts("first_at").notNull(),
+    lastAt: ts("last_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.sessionKey] }),
+    index("inference_session_totals_last_idx").on(t.lastAt),
+  ],
+);
+
+/** Spendable credit, one lot per grant. Spent and taken back soonest-expiring first. */
+export const inferenceCreditLots = pgTable(
+  "inference_credit_lots",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    source: text("source").$type<CreditLotSource>().notNull(),
+    /** No FK: kept after the trace is deleted. Null for admin grants. */
+    traceId: text("trace_id"),
+    sourceKeyHash: text("source_key_hash"),
+    amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
+    remainingMicros: bigint("remaining_micros", { mode: "number" }).notNull(),
+    createdAt: createdAt(),
+    expiresAt: ts("expires_at").notNull(),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [
+    index("inference_credit_lots_user_expires_idx").on(t.userId, t.expiresAt),
+    check("inference_credit_lots_source_ck", sql`${t.source} in ('earned', 'admin')`),
+    check(
+      "inference_credit_lots_amount_ck",
+      sql`${t.amountMicros} > 0 and ${t.remainingMicros} >= 0 and ${t.remainingMicros} <= ${t.amountMicros}`,
+    ),
+  ],
+);
+
+/**
+ * Append-only credit history. Per-session earned and clawed-back totals are sums over it (keyed
+ * by user + `source_key_hash`, so they survive deleting and re-uploading the trace).
+ */
+export const inferenceCreditEvents = pgTable(
+  "inference_credit_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CreditEventKind>().notNull(),
+    /** No FK: the history outlives deleted traces. */
+    traceId: text("trace_id"),
+    sourceKeyHash: text("source_key_hash"),
+    /** The lot an `expire` or `admin_revoke` (or the lot an `earn` / `admin_grant` created). */
+    lotId: text("lot_id"),
+    /** Counted tokens (`earn` only). */
+    tokens: bigint("tokens", { mode: "number" }),
+    /** The event's total. */
+    amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
+    /** The part taken from spendable credit. */
+    fromCreditMicros: bigint("from_credit_micros", { mode: "number" }).notNull().default(0),
+    /** The part added to debt. */
+    toDebtMicros: bigint("to_debt_micros", { mode: "number" }).notNull().default(0),
+    /** The admin for `admin_*` events and admin-reviewed actions; null for the system. */
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    /** Admin-written note (`admin_*` events only). */
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("inference_credit_events_user_idx").on(t.userId, t.createdAt),
+    index("inference_credit_events_session_idx").on(t.userId, t.sourceKeyHash, t.kind),
+    check(
+      "inference_credit_events_kind_ck",
+      sql`${t.kind} in ('earn', 'debt_repaid', 'clawback_unpublish', 'clawback_delete', 'clawback_moderation', 'expire', 'debt_forgiven', 'admin_grant', 'admin_revoke', 'admin_debt_cleared')`,
+    ),
+    check(
+      "inference_credit_events_amount_ck",
+      sql`${t.amountMicros} >= 0 and ${t.fromCreditMicros} >= 0 and ${t.toDebtMicros} >= 0`,
+    ),
+  ],
+);
+
+/**
+ * Clawbacks the balance could not cover. Repaid from future credit; reads treat debt unchanged
+ * for 15 days as 0 and the hourly cleanup records the forgiveness. The row also serves as the
+ * per-user lock every credit mutation takes first.
+ */
+export const inferenceCreditDebts = pgTable(
+  "inference_credit_debts",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    debtMicros: bigint("debt_micros", { mode: "number" }).notNull().default(0),
+    /** Last time `debt_micros` changed (starts the forgiveness clock). */
+    changedAt: ts("changed_at").notNull(),
+  },
+  (t) => [check("inference_credit_debts_amount_ck", sql`${t.debtMicros} >= 0`)],
+);
+
+/** Credit behavior for admins to review (§10). Flags never act on their own. */
+export const inferenceCreditFlags = pgTable(
+  "inference_credit_flags",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CreditFlagKind>().notNull(),
+    severity: text("severity").$type<CreditFlagSeverity>().notNull(),
+    /** No FK: kept after the trace is deleted. Null for user-level flags. */
+    traceId: text("trace_id"),
+    /** Sum over every occurrence of the flag's amount (see CREDIT_RULES.flags). */
+    amountMicros: bigint("amount_micros", { mode: "number" }),
+    /** Numbers and ids only (amounts, counts, event ids); never content. */
+    details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
+    count: integer("count").notNull().default(1),
+    firstSeenAt: ts("first_seen_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull(),
+    status: text("status").$type<CreditFlagStatus>().notNull().default("open"),
+    reviewedAt: ts("reviewed_at"),
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewNote: text("review_note"),
+  },
+  (t) => [
+    // At most one open flag per (user, kind, trace); repeats bump `count` instead.
+    uniqueIndex("inference_credit_flags_open_uq")
+      .on(t.userId, t.kind, sql`coalesce(${t.traceId}, '')`)
+      .where(sql`${t.status} = 'open'`),
+    index("inference_credit_flags_status_idx").on(t.status, t.lastSeenAt),
+    index("inference_credit_flags_user_idx").on(t.userId, t.lastSeenAt),
+    check(
+      "inference_credit_flags_kind_ck",
+      sql`${t.kind} in ('delete_after_credit', 'spent_then_clawed', 'debt_forgiven', 'repeat_unpublish', 'repeat_debt_forgiven')`,
+    ),
+    check("inference_credit_flags_severity_ck", sql`${t.severity} in ('info', 'warn', 'high')`),
+    check(
+      "inference_credit_flags_status_ck",
+      sql`${t.status} in ('open', 'reviewed', 'dismissed')`,
+    ),
+    check("inference_credit_flags_count_ck", sql`${t.count} >= 1`),
   ],
 );
 
@@ -891,3 +1092,8 @@ export type InferenceProviderKeyRow = typeof inferenceProviderKeys.$inferSelect;
 export type InferenceModelRow = typeof inferenceModels.$inferSelect;
 export type InferenceModelRouteRow = typeof inferenceModelRoutes.$inferSelect;
 export type InferenceUsageRow = typeof inferenceUsage.$inferSelect;
+export type InferenceSessionTotalsRow = typeof inferenceSessionTotals.$inferSelect;
+export type CreditLotRow = typeof inferenceCreditLots.$inferSelect;
+export type CreditEventRow = typeof inferenceCreditEvents.$inferSelect;
+export type CreditDebtRow = typeof inferenceCreditDebts.$inferSelect;
+export type CreditFlagRow = typeof inferenceCreditFlags.$inferSelect;

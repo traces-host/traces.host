@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fail, git, parseArgs, readUpstream, upstreamDir, writeUpstream } from "./lib.mjs";
 import { checkout, prepare } from "./prepare.mjs";
+import { sessionSchemaProblem } from "./session-schema.mjs";
 
 const args = parseArgs(process.argv.slice(2), {
   from: "string",
@@ -75,6 +76,9 @@ if (result.failed.length > 0) {
       "patch with `git -C apps/agent/.upstream diff -- <files> > apps/agent/patches/<name>`, then run this again.",
   );
 }
+// The CLI's traces-code adapter reads upstream's session tables; check.mjs fails until a change to them is reviewed.
+const schema = sessionSchemaProblem();
+if (schema) console.warn(`\nwarning: ${schema}\n`);
 if (args["dry-run"]) console.log("dry run: upstream.json unchanged");
 else if (result.failed.length > 0 && !args.force)
   console.log("upstream.json unchanged (use --force to write anyway)");

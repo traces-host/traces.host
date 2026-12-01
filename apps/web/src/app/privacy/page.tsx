@@ -6,7 +6,7 @@ import { LEGAL_CONTACT_URL, LEGAL_OPERATOR, LegalPage } from "@/components/legal
 export const metadata: Metadata = {
   title: "Privacy notice",
   description:
-    "What personal data traces.host and its CLI collect, why, who it is shared with, how long it is kept, and how to exercise your privacy rights.",
+    "What personal data traces.host, its CLI and the Traces Code agent collect, why, who it is shared with, how long it is kept, and how to exercise your privacy rights.",
 };
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
@@ -23,6 +23,7 @@ const SECTIONS = [
   ["summary", "Summary at a glance"],
   ["what-we-collect", "What we collect and why"],
   ["cli", "What the CLI does on your machine"],
+  ["traces-code", "Traces Code and the inference gateway"],
   ["public", "What becomes public when you publish"],
   ["personal-data-in-traces", "Personal data inside traces"],
   ["how-we-use", "How we use personal data"],
@@ -44,8 +45,9 @@ export default function PrivacyPage() {
       <p>
         This notice explains what personal data traces.host collects, why, who it is shared with,
         how long it is kept and what rights you have. It is written to be read, so it uses short
-        sections, lists and tables. Words such as “trace”, “draft” and “publish” have the meaning
-        given in the <Link href="/terms">Terms of Service</Link>.
+        sections, lists and tables. Words such as “trace”, “draft”, “publish”, “Traces Code”,
+        “inference gateway”, “model provider” and “credit” have the meaning given in the{" "}
+        <Link href="/terms">Terms of Service</Link>.
       </p>
 
       <nav aria-label="Contents">
@@ -83,18 +85,25 @@ export default function PrivacyPage() {
           reports and settings;
         </li>
         <li>
-          the REST API at <code>/api/v1</code>; and
+          the <code>traces</code> command-line tool (<code>@traces-host/cli</code>), to the extent
+          it sends anything to us or to third parties on your behalf;
         </li>
         <li>
-          the <code>traces</code> command-line tool (<code>@traces-host/cli</code>), to the extent
-          it sends anything to us or to third parties on your behalf.
+          the Traces Code coding agent and the traces.host inference gateway it uses, to the extent
+          the agent sends anything to us or, through the gateway, to model providers; and
+        </li>
+        <li>
+          the REST API at <code>/api/v1</code>.
         </li>
       </ul>
       <p>
         It does not cover third-party websites or services you reach from traces.host, such as
-        GitHub, Clerk or Hugging Face, which have their own privacy policies. It also does not cover
-        what other people do with published traces after downloading them (see{" "}
-        <a href="#public">section 6</a>).
+        GitHub, Clerk or Hugging Face, which have their own privacy policies. It does not cover how
+        model providers use the requests the gateway forwards to them, which their own terms and
+        privacy policies govern (see <a href="#traces-code">section 6</a>). It does not cover what
+        Traces Code does on your computer at your direction, such as the commands it runs or the
+        websites and other services it contacts directly. It also does not cover what other people
+        do with published traces after downloading them (see <a href="#public">section 7</a>).
       </p>
 
       <h2 className="scroll-mt-24" id="summary">
@@ -120,6 +129,23 @@ export default function PrivacyPage() {
           every draft before you publish it, and report leaks with the <em>Report</em> button.
         </li>
         <li>
+          Traces Code, our coding agent, gets free model access through our inference gateway. The
+          gateway forwards what the agent sends (prompts, code, file contents, tool output) to
+          third-party model providers to generate responses.{" "}
+          <strong>We do not store that content</strong>; we keep usage metadata such as token counts
+          and cost. Model providers process it under their own terms and may keep it under their own
+          policies.
+        </li>
+        <li>
+          Traces Code does not upload your sessions. They stay on your computer unless you upload
+          them yourself with the CLI, which redacts them and uploads a private draft first.
+        </li>
+        <li>
+          Publishing a Traces Code trace can earn usage credit. We keep a record of credit and
+          automatically flag patterns that may indicate abuse of it, such as deleting credited
+          traces, for review by our admins.
+        </li>
+        <li>
           We process IP addresses for rate limiting and abuse prevention and delete those records
           after 7 days of inactivity.
         </li>
@@ -128,8 +154,9 @@ export default function PrivacyPage() {
           for advertising, and no telemetry in the CLI.
         </li>
         <li>
-          Our providers are Clerk (sign-in) and Railway (hosting, database and file storage). Data
-          is stored in the United States.
+          Our providers are Clerk (sign-in), Railway (hosting, database and file storage) and, for
+          Traces Code, the model providers our admins choose. The data we store is stored in the
+          United States.
         </li>
         <li>
           You can delete any trace, or your whole account, yourself at any time. Account deletion is
@@ -143,8 +170,8 @@ export default function PrivacyPage() {
       <p>
         We collect personal data from four sources: GitHub and Clerk when you sign in, content you
         upload or create, technical data from your requests, and data we generate while running the
-        Service. Retention periods are summarised here and listed in full under{" "}
-        <a href="#retention">How long we keep data</a>.
+        Service, including the inference gateway that Traces Code uses. Retention periods are
+        summarised here and listed in full under <a href="#retention">How long we keep data</a>.
       </p>
 
       <h3 className="scroll-mt-24" id="from-sign-in">
@@ -225,7 +252,7 @@ export default function PrivacyPage() {
               To store your drafts, let you review and edit them, and show published traces to the
               public
             </td>
-            <td>Contract; consent for publishing (see section 9)</td>
+            <td>Contract; consent for publishing (see section 10)</td>
             <td>Until you delete the trace or your account</td>
           </tr>
           <tr>
@@ -250,7 +277,7 @@ export default function PrivacyPage() {
       </table>
       <p>
         A <strong>draft</strong> is visible only to you and our admins. A <strong>published</strong>{" "}
-        trace is public (see <a href="#public">section 6</a>). If you unpublish a trace it becomes a
+        trace is public (see <a href="#public">section 7</a>). If you unpublish a trace it becomes a
         draft again. Traces in other states (processing, failed, quarantined) are visible only to
         you and admins; traces removed by a moderator are visible only to admins.
       </p>
@@ -328,10 +355,11 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td>
-              CLI sign-in requests: a hashed device code, the user code, CLI and redactor versions
-              and the CLI’s user agent
+              CLI and Traces Code sign-in requests: a hashed device code, the user code, the client
+              (the CLI or Traces Code) and its version, the redactor version where there is one, and
+              the client’s user agent
             </td>
-            <td>To link the CLI to your account securely</td>
+            <td>To link the CLI or Traces Code to your account securely</td>
             <td>Contract</td>
             <td>24 hours (codes are only valid for 15 minutes)</td>
           </tr>
@@ -362,8 +390,10 @@ export default function PrivacyPage() {
       </table>
       <p>
         Our application does not itself log request IP addresses or user agents, and it removes URLs
-        and secrets from its logs. Our hosting provider, Railway, collects the application’s logs
-        and may record request metadata in its own platform logs.
+        and secrets from its logs. The inference gateway logs the usage metadata of each request
+        (see <a href="#inference-data">section 4.6</a>), but not the content of requests or
+        responses. Our hosting provider, Railway, collects these logs and may record request
+        metadata in its own platform logs.
       </p>
 
       <h3 className="scroll-mt-24" id="generated">
@@ -428,10 +458,124 @@ export default function PrivacyPage() {
           </tr>
         </tbody>
       </table>
+      <h3 className="scroll-mt-24" id="inference-data">
+        4.6 Traces Code inference and credit
+      </h3>
       <p>
-        We do not collect payment details (the Service is free), and we do not intentionally collect
-        special-category data such as health or religious information. Such data could still appear
-        in a trace you upload; see <a href="#personal-data-in-traces">section 7</a>.
+        When Traces Code sends a request through the inference gateway, the gateway forwards the
+        content to a model provider and streams the response back. It does not store the content of
+        requests or responses (see <a href="#traces-code">section 6</a>). It keeps the following
+        metadata.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              Per-request usage records: your account, the model, the provider and the provider API
+              key used (by internal id), a hashed session key, token counts (input, output, cache
+              read and cache write), cost, how much of the cost was paid by credit, the request’s
+              status and HTTP status, its duration and its time
+            </td>
+            <td>
+              Enforcing usage limits, showing you your usage, running and paying for the gateway,
+              and detecting abuse
+            </td>
+            <td>Contract; legitimate interests</td>
+            <td>90 days</td>
+          </tr>
+          <tr>
+            <td>
+              Per-session token totals: your account, the hashed session key, input and output
+              tokens, the number of requests, and the times of the first and last request
+            </td>
+            <td>
+              Verifying how many tokens our gateway served for a session before granting credit
+            </td>
+            <td>Contract; legitimate interests</td>
+            <td>180 days after the session’s last request</td>
+          </tr>
+          <tr>
+            <td>
+              Sticky routing records: the hashed session key, the model, your account, and the
+              provider and provider API key assigned to that session
+            </td>
+            <td>Sending the requests of one session to the same provider and key</td>
+            <td>Contract; legitimate interests</td>
+            <td>Deleted after 7 days without use</td>
+          </tr>
+          <tr>
+            <td>
+              Usage windows: how much you have spent in your current 5-hour and weekly windows, and
+              when each window started
+            </td>
+            <td>Enforcing usage limits</td>
+            <td>Contract</td>
+            <td>Replaced when a new window starts; deleted when you delete your account</td>
+          </tr>
+          <tr>
+            <td>
+              Limits an admin sets for your account: different 5-hour or weekly limits, a block on
+              inference, and an admin note
+            </td>
+            <td>Managing free inference fairly, and preventing abuse</td>
+            <td>Legitimate interests</td>
+            <td>Until changed, or until you delete your account</td>
+          </tr>
+          <tr>
+            <td>
+              Credit records: each grant (with the trace id, the hashed session key and the tokens
+              counted), what remains of it and when it expires, spending, expiry, credit taken back
+              when a credited trace is unpublished, deleted or removed, debt, and grants or
+              revocations by admins
+            </td>
+            <td>
+              Granting, spending, expiring and taking back credit, and showing you your balance and
+              history
+            </td>
+            <td>Contract; legitimate interests</td>
+            <td>
+              Until you delete your account. Credit itself expires 30 days after it is granted; the
+              record of it stays
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Credit flags: the kind and severity of the flag, the trace id, amounts, counts,
+              related credit event ids, how often and when it was raised, and its review status,
+              reviewer and review note
+            </td>
+            <td>
+              Preventing abuse of credit and fraud (see <a href="#credit-abuse">section 6</a>)
+            </td>
+            <td>Legitimate interests</td>
+            <td>
+              Until you delete your account. Admin reviews of flags are also recorded in the admin
+              audit log
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        The <strong>hashed session key</strong> is a one-way SHA-256 hash of the Traces Code session
+        id, computed on your computer. The gateway stores only this hash, never the raw session id.
+        It is the same hash that an upload of that session carries (see the upload metadata in{" "}
+        <a href="#technical">section 4.4</a>), which is how we match a published trace with the
+        gateway’s totals for that session.
+      </p>
+      <p>
+        We do not collect payment details (the Service, including Traces Code inference, is free),
+        and we do not intentionally collect special-category data such as health or religious
+        information. Such data could still appear in a trace you upload (see{" "}
+        <a href="#personal-data-in-traces">section 8</a>) or in a request Traces Code sends to a
+        model provider (see <a href="#traces-code">section 6</a>).
       </p>
 
       <h2 className="scroll-mt-24" id="cli">
@@ -439,8 +583,8 @@ export default function PrivacyPage() {
       </h2>
       <p>
         The CLI reads local session files from supported coding agents (Claude Code, Codex, Pi,
-        OpenCode and Gemini CLI). It only reads them, never changes them, and does all of the
-        following locally:
+        OpenCode, Gemini CLI and Traces Code). It only reads them, never changes them, and does all
+        of the following locally:
       </p>
       <ul>
         <li>
@@ -498,8 +642,131 @@ export default function PrivacyPage() {
         Redaction is described in detail in <Link href="/docs/redaction">how redaction works</Link>.
       </p>
 
+      <h2 className="scroll-mt-24" id="traces-code">
+        6. Traces Code and the inference gateway
+      </h2>
+      <p>
+        Traces Code is an open-source coding agent based on OpenCode. It runs on your computer. You
+        sign in with your traces.host account using the same device sign-in as the CLI, which
+        creates an API key named “Traces Code” that you can revoke in{" "}
+        <Link href="/settings/tokens">Settings → Tokens</Link>. The agent exchanges that key for
+        short-lived tokens to use the inference gateway. Model use is free to you; we pay the model
+        providers.
+      </p>
+      <h3 className="scroll-mt-24" id="model-providers">
+        What is sent to model providers
+      </h3>
+      <ul>
+        <li>
+          To answer you, the agent sends requests to our inference gateway. A request contains what
+          the agent needs the model to see: your prompts, the conversation so far, code and file
+          contents, the output of commands and other tools, and images you add. Anything the agent
+          reads on your computer can end up in a request, including secrets and personal data.{" "}
+          <strong>
+            These requests are not redacted. Redaction only happens when you upload a session with
+            the CLI.
+          </strong>
+        </li>
+        <li>
+          The gateway forwards each request to a third-party model provider chosen by our admins,
+          through an OpenAI-compatible or Anthropic-compatible API, and streams the response back.
+          It may convert the request between these two formats.{" "}
+          <strong>The gateway does not store the content of requests or responses.</strong> It keeps
+          only the metadata listed in <a href="#inference-data">section 4.6</a>.
+        </li>
+        <li>
+          The model provider processes the content to generate the response, under its own terms and
+          privacy policy, and may keep it as those allow. We send requests under our own accounts
+          with the providers. The gateway does not add your username, account id or IP address to
+          them, but the content itself may identify you or other people.
+        </li>
+        <li>
+          Admins can change which providers serve which models at any time. If your project contains
+          personal data about other people, or material you are not allowed to share with third
+          parties, the agent may send it to a model provider; see the{" "}
+          <Link href="/terms#traces-code">Terms on Traces Code</Link>.
+        </li>
+      </ul>
+      <h3 className="scroll-mt-24" id="traces-code-local">
+        What stays on your computer
+      </h3>
+      <ul>
+        <li>
+          <strong>Sessions stay local.</strong> Traces Code stores your sessions, including your
+          prompts and its replies, in its own database on your computer.{" "}
+          <strong>It does not upload them to traces.host.</strong> A session only reaches
+          traces.host if you upload it yourself with the <code>traces</code> CLI, which redacts it
+          on your computer and uploads it as a private draft first, as for any other agent (see{" "}
+          <a href="#cli">section 5</a>). Publishing remains your choice.
+        </li>
+        <li>
+          <strong>Local storage.</strong> The agent keeps its traces.host API key, settings and
+          other data in its own folders and credential store on your computer. We have no access to
+          any of this.
+        </li>
+        <li>
+          <strong>Tools you use.</strong> When you or the agent run commands, fetch web pages or
+          connect to MCP servers or other services you configure, those requests go directly from
+          your computer to the services involved, not through traces.host, and we do not see them.
+        </li>
+      </ul>
+      <h3 className="scroll-mt-24" id="usage-limits">
+        Usage limits
+      </h3>
+      <p>
+        Free inference is subject to a 5-hour and a weekly usage limit, measured in US dollars of
+        model cost. Admins set these limits and can change them, set different limits for an
+        individual account, or block an account from inference. You can see your usage, limits and
+        credit in <Link href="/settings/usage">Settings → Usage</Link>.
+      </p>
+      <h3 className="scroll-mt-24" id="credit">
+        Credit for published Traces Code traces
+      </h3>
+      <p>
+        Publishing a Traces Code trace can earn usage credit, which is spent before your regular
+        limits. Credit is only granted for tokens our gateway verifiably served for that session: we
+        compare the token counts in the published trace with the gateway’s per-session totals,
+        matched by the hashed session key (see <a href="#inference-data">section 4.6</a>).
+        Unpublishing, deleting or removal of a credited trace takes back some or all of its credit.
+        The full rules are in the <Link href="/terms#traces-code">Terms</Link>.
+      </p>
+      <h3 className="scroll-mt-24" id="credit-abuse">
+        Monitoring for credit abuse
+      </h3>
+      <p>Free inference and credit cost us money, so we monitor credit for abuse:</p>
+      <ul>
+        <li>
+          We record every credit event: grants, spending, expiry, credit taken back when a credited
+          trace is unpublished, deleted or removed, and debt.
+        </li>
+        <li>
+          Our system automatically raises a flag when it sees patterns that may indicate abuse, such
+          as deleting a credited trace, unpublishing credited traces repeatedly, credit being taken
+          back after it was already spent, and debt that is cleared. Flags contain amounts, counts
+          and ids (such as trace and credit event ids), not trace content.
+        </li>
+        <li>
+          Flags are reviewed by our admins. A flag does not change your access, credit or account by
+          itself. After reviewing it, an admin may dismiss it, or may limit or block your use of the
+          inference gateway, revoke credit, or take other action under the{" "}
+          <Link href="/terms">Terms</Link>. Reviews are recorded in the admin audit log.
+        </li>
+        <li>
+          We do this on the basis of our legitimate interests in preventing abuse and fraud and in
+          keeping free inference sustainable, and, for the credit records themselves, to perform our
+          contract with you (see <a href="#legal-bases">section 10</a>).
+        </li>
+        <li>
+          Credit records and flags are kept until you delete your account, and are deleted with it
+          (see <a href="#retention">section 13</a>). You can see your credit history in{" "}
+          <Link href="/settings/usage">Settings → Usage</Link>, and you can ask for the flags about
+          your account, or object to this processing, as described under{" "}
+          <a href="#your-rights">Your rights</a>.
+        </li>
+      </ul>
+
       <h2 className="scroll-mt-24" id="public">
-        6. What becomes public when you publish
+        7. What becomes public when you publish
       </h2>
       <p>
         Publishing is always your choice: you tick a CC0 confirmation on the website, set{" "}
@@ -543,7 +810,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="personal-data-in-traces">
-        7. Personal data inside traces
+        8. Personal data inside traces
       </h2>
       <p>
         Coding-agent sessions often contain personal data: your name, your colleagues’ names,
@@ -581,7 +848,7 @@ export default function PrivacyPage() {
       </ul>
 
       <h2 className="scroll-mt-24" id="how-we-use">
-        8. How we use personal data
+        9. How we use personal data
       </h2>
       <p>We use personal data to:</p>
       <ul>
@@ -590,8 +857,13 @@ export default function PrivacyPage() {
         <li>publish what you choose to publish, and provide downloads and exports;</li>
         <li>run voting, reputation, ranking and search;</li>
         <li>
+          provide Traces Code inference: forward requests to model providers, route sessions,
+          enforce usage limits and show you your usage;
+        </li>
+        <li>grant, spend, expire and take back credit, and verify it against gateway records;</li>
+        <li>
           moderate content, handle reports, enforce the <Link href="/terms">Terms</Link>, and
-          prevent spam, abuse and fraud;
+          prevent spam, abuse and fraud, including abuse of free inference and credit;
         </li>
         <li>keep the Service secure, including rate limiting and debugging failed uploads;</li>
         <li>answer your requests and exercise or defend legal claims; and</li>
@@ -602,7 +874,10 @@ export default function PrivacyPage() {
         advertising, show ads, build advertising profiles, or send marketing. We do not use your
         drafts or other private content for anything other than providing the Service to you and
         moderation, abuse prevention, security, support and legal compliance. In particular, we do
-        not use drafts to train machine-learning models.
+        not use drafts to train machine-learning models. The gateway passes the content of Traces
+        Code requests to the model provider and does not keep it, so we do not use it for anything
+        else; what model providers may do with it is governed by their own terms (see{" "}
+        <a href="#traces-code">section 6</a>).
       </p>
       <h3 className="scroll-mt-24" id="admin-access">
         Who can see what
@@ -612,6 +887,8 @@ export default function PrivacyPage() {
         collections. Admins are {LEGAL_OPERATOR} and anyone {LEGAL_OPERATOR} designates as an admin
         or moderator. They look at private content only where needed for moderation, abuse
         prevention, security, support or a legal requirement, and their moderation actions are
+        recorded in the audit log. Admins can also see each user’s Traces Code usage records,
+        limits, credit history and credit flags. Changes they make to limits, blocks and credit are
         recorded in the audit log.
       </p>
       <h3 className="scroll-mt-24" id="automated">
@@ -639,23 +916,40 @@ export default function PrivacyPage() {
         <li>
           <strong>Rate limits</strong> temporarily refuse requests above set limits.
         </li>
+        <li>
+          <strong>Usage limits.</strong> The inference gateway refuses Traces Code requests when
+          your usage limits are reached and you have no credit left, or when an admin has blocked
+          your inference access.
+        </li>
+        <li>
+          <strong>Credit.</strong> Credit is granted, spent, expired and taken back automatically,
+          under the rules in the <Link href="/terms#traces-code">Terms</Link>.
+        </li>
+        <li>
+          <strong>Credit flags.</strong> The patterns described in{" "}
+          <a href="#credit-abuse">section 6</a> raise a flag automatically. A flag only puts a case
+          in front of an admin; it does not change your access, credit or account.
+        </li>
       </ul>
       <p>
-        These only affect how content is ranked, shown or moderated on traces.host. None of them
-        produces legal effects or similarly significant effects on you. Removals and bans are
-        decided by a person. You can ask us to review any automated outcome through the{" "}
-        <a href="#contact">contact route</a>.
+        These only affect how content is ranked, shown or moderated on traces.host, and how much
+        free inference you can use. None of them produces legal effects or similarly significant
+        effects on you. Removals and bans are decided by a person, as are decisions to limit or
+        block inference or to revoke credit after a flag is reviewed. You can ask us to review any
+        automated outcome through the <a href="#contact">contact route</a>.
       </p>
 
       <h2 className="scroll-mt-24" id="legal-bases">
-        9. Legal bases (GDPR and UK GDPR)
+        10. Legal bases (GDPR and UK GDPR)
       </h2>
       <p>If you are in the EU, the EEA or the UK, we rely on these legal bases:</p>
       <ul>
         <li>
           <strong>Contract</strong>: to provide the Service you signed up for under the{" "}
           <Link href="/terms">Terms</Link>, including your account, drafts, publishing, collections,
-          votes, exports and CLI sign-in.
+          votes, exports, CLI and Traces Code sign-in, Traces Code inference (including sending the
+          content of each request to a model provider to generate the response), usage limits and
+          credit.
         </li>
         <li>
           <strong>Legitimate interests</strong>, which we have balanced against your rights and
@@ -672,6 +966,15 @@ export default function PrivacyPage() {
             </li>
             <li>moderating content, handling reports and enforcing the Terms;</li>
             <li>ranking content fairly through votes and reputation;</li>
+            <li>
+              keeping free inference sustainable and fair, including usage limits, routing sessions,
+              and keeping usage records to monitor cost and capacity;
+            </li>
+            <li>
+              preventing abuse and fraud involving free inference and credit, including recording
+              credit events and automatically flagging patterns for review by an admin (see{" "}
+              <a href="#credit-abuse">section 6</a>);
+            </li>
             <li>
               keeping moderation, report and audit records to establish or defend legal claims,
               including keeping a removed trace on legal hold when a dispute or the law requires it;
@@ -702,7 +1005,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="sharing">
-        10. Who we share data with
+        11. Who we share data with
       </h2>
       <h3 className="scroll-mt-24" id="processors">
         Service providers
@@ -733,8 +1036,28 @@ export default function PrivacyPage() {
             <td>
               <ExternalLink href="https://railway.com/legal/privacy">Railway</ExternalLink>
             </td>
-            <td>Hosting, the Postgres database, file storage for traces and exports, and logs</td>
-            <td>All data the Service stores, and request metadata in platform logs</td>
+            <td>
+              Hosting, including the inference gateway, the Postgres database, file storage for
+              traces and exports, and logs
+            </td>
+            <td>
+              All data the Service stores, request metadata in platform logs, and Traces Code
+              requests and responses while the gateway passes them through
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Model providers chosen by our admins (OpenAI-compatible and Anthropic-compatible APIs)
+            </td>
+            <td>
+              Generate responses to Traces Code requests. They process the content under their own
+              terms and privacy policies and may keep it as those allow
+            </td>
+            <td>
+              The content of each Traces Code request (prompts, conversation, code and file
+              contents, tool output, images) and the response. The gateway does not add your
+              username, account id or IP address
+            </td>
           </tr>
         </tbody>
       </table>
@@ -759,7 +1082,7 @@ export default function PrivacyPage() {
           to download a redaction model in the CLI (see <a href="#hugging-face">section 5</a>).
         </li>
         <li>
-          <strong>The public</strong> sees what you publish (see <a href="#public">section 6</a>).
+          <strong>The public</strong> sees what you publish (see <a href="#public">section 7</a>).
         </li>
         <li>
           <strong>Authorities and others where required by law</strong>, for example in response to
@@ -775,13 +1098,15 @@ export default function PrivacyPage() {
       <p>We do not sell personal data and we do not share it with advertisers or data brokers.</p>
 
       <h2 className="scroll-mt-24" id="transfers">
-        11. International transfers
+        12. International transfers
       </h2>
       <p>
         traces.host is run from the United States. Our servers, database and file storage are hosted
         by Railway in its US East (Virginia) region, and Clerk is a US-based provider. If you use
         the Service from outside the US, your personal data is transferred to and processed in the
-        United States, which may not offer the same level of protection as your country.
+        United States, which may not offer the same level of protection as your country. Model
+        providers that serve Traces Code requests may process them in the United States or in other
+        countries, depending on the provider.
       </p>
       <p>
         Where the law requires it, we rely on appropriate safeguards for these transfers, such as
@@ -790,7 +1115,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="retention">
-        12. How long we keep data
+        13. How long we keep data
       </h2>
       <table>
         <thead>
@@ -877,6 +1202,38 @@ export default function PrivacyPage() {
             <td>Until you delete your account</td>
           </tr>
           <tr>
+            <td>Content of Traces Code requests and responses</td>
+            <td>Not stored by us. Model providers keep it as their own terms and policies allow</td>
+          </tr>
+          <tr>
+            <td>Traces Code per-request usage records</td>
+            <td>90 days</td>
+          </tr>
+          <tr>
+            <td>Traces Code per-session token totals</td>
+            <td>180 days after the session’s last request</td>
+          </tr>
+          <tr>
+            <td>Traces Code sticky routing records</td>
+            <td>Deleted after 7 days without use</td>
+          </tr>
+          <tr>
+            <td>Usage windows, and limits or blocks an admin set for your account</td>
+            <td>
+              Until you delete your account (a usage window is replaced when a new one starts)
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Credit records (grants, spending, expiry, credit taken back, debt) and credit flags
+            </td>
+            <td>
+              Until you delete your account, then deleted with it. Credit expires 30 days after it
+              is granted, but the record of it stays. Admin reviews of flags follow the audit log
+              rule below
+            </td>
+          </tr>
+          <tr>
             <td>Reports, the admin audit log and other users’ reputation entries</td>
             <td>
               Indefinitely, for moderation, abuse prevention and legal records. When you delete your
@@ -896,7 +1253,9 @@ export default function PrivacyPage() {
             <td>Deleted when you delete your traces.host account, subject to Clerk’s own policy</td>
           </tr>
           <tr>
-            <td>Data stored by the CLI on your machine</td>
+            <td>
+              Data stored by the CLI or Traces Code on your machine, including Traces Code sessions
+            </td>
             <td>Under your control; we cannot see or delete it</td>
           </tr>
         </tbody>
@@ -909,14 +1268,17 @@ export default function PrivacyPage() {
         immediate and permanent; there is no grace period. We delete your profile, all your traces
         in any state and their files, the votes you cast (affected traces are re-scored), your
         exports and exports of your collections, your collections with their items, members and
-        likes, your memberships and likes, your upload and CLI sign-in records and your reputation
-        events. Exports that contain your traces stop working. We then delete your Clerk account. If
-        your Clerk account is deleted another way, the same deletion happens on traces.host.
+        likes, your memberships and likes, your upload and CLI and Traces Code sign-in records, your
+        reputation events, and your Traces Code usage records, session totals, routing records,
+        usage windows and limits, credit, debt, credit history and credit flags. Unused credit is
+        lost. Exports that contain your traces stop working. We then delete your Clerk account,
+        which ends your API keys, including the one Traces Code uses. If your Clerk account is
+        deleted another way, the same deletion happens on traces.host.
       </p>
       <p>What remains, without a link to you:</p>
       <ul>
         <li>reports you filed and reports about your traces;</li>
-        <li>admin audit log entries;</li>
+        <li>admin audit log entries, including reviews of credit flags;</li>
         <li>items you added to other people’s collections (your attribution is removed); and</li>
         <li>entries in other users’ reputation histories that relate to you.</li>
       </ul>
@@ -940,7 +1302,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="security">
-        13. Security
+        14. Security
       </h2>
       <p>We protect personal data with measures appropriate to a small, free service, including:</p>
       <ul>
@@ -950,6 +1312,11 @@ export default function PrivacyPage() {
           for as long as the sign-in request record exists.
         </li>
         <li>CLI sign-in device codes are stored only as hashes and expire quickly.</li>
+        <li>
+          Traces Code uses gateway tokens that expire after an hour and signs every request. The
+          gateway does not store request content, and the API keys we use with model providers are
+          stored encrypted.
+        </li>
         <li>
           File storage is not publicly accessible. Uploads and downloads use short-lived presigned
           links.
@@ -971,7 +1338,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="cookies">
-        14. Cookies and similar technologies
+        15. Cookies and similar technologies
       </h2>
       <table>
         <thead>
@@ -1016,7 +1383,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="your-rights">
-        15. Your rights
+        16. Your rights
       </h2>
       <h3 className="scroll-mt-24" id="gdpr-rights">
         If you are in the EU, the EEA or the UK
@@ -1072,7 +1439,8 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>opt out</strong> of the sale or sharing of personal data, targeted advertising and
-          profiling. We do none of these, so there is nothing to opt out of;
+          profiling in furtherance of decisions that produce legal or similarly significant effects.
+          We do none of these, so there is nothing to opt out of;
         </li>
         <li>
           <strong>not be discriminated against</strong> for exercising your rights; and
@@ -1086,7 +1454,7 @@ export default function PrivacyPage() {
         format anyway so that you can see them clearly. In the past 12 months we have collected the
         categories below, from the sources and for the purposes described in{" "}
         <a href="#what-we-collect">section 4</a>, and disclosed them to the service providers in{" "}
-        <a href="#sharing">section 10</a> for business purposes. We have not sold or shared any of
+        <a href="#sharing">section 11</a> for business purposes. We have not sold or shared any of
         it for cross-context behavioural advertising, and we do not knowingly collect data from
         anyone under 18.
       </p>
@@ -1097,11 +1465,13 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Internet or other electronic network activity</strong>: votes, likes, reports,
-          collections, exports, upload metadata, CLI version and user agent.
+          collections, exports, upload metadata, CLI and Traces Code versions and user agent, Traces
+          Code usage records, credit records and credit flags.
         </li>
         <li>
           <strong>Content you provide</strong>: traces and collection text, which may contain other
-          categories of personal data if you include them.
+          categories of personal data if you include them. The content of Traces Code requests
+          passes through our gateway to model providers but is not stored by us.
         </li>
         <li>
           <strong>Account credentials</strong>, which are handled and stored by Clerk. We do not use
@@ -1122,8 +1492,12 @@ export default function PrivacyPage() {
           <Link href="/settings/account">Settings → Account</Link>.
         </li>
         <li>
-          <strong>Revoke CLI and API access</strong>: in{" "}
+          <strong>Revoke CLI, Traces Code and API access</strong>: in{" "}
           <Link href="/settings/tokens">Settings → Tokens</Link>.
+        </li>
+        <li>
+          <strong>See your Traces Code usage and credit</strong>: in{" "}
+          <Link href="/settings/usage">Settings → Usage</Link>.
         </li>
         <li>
           <strong>Get a copy of your traces</strong>: download any of your traces, including drafts,
@@ -1136,11 +1510,12 @@ export default function PrivacyPage() {
         </li>
       </ul>
       <p>
-        For anything else, including access requests, objections or a copy of other account data,
-        use the <a href="#contact">contact route</a>. We verify requests by confirming they come
-        from the GitHub account linked to your traces.host account; if you are not a user, we may
-        ask for information needed to find the data you are asking about. You can use an authorised
-        agent; we may ask for proof of their authority and for you to confirm the request yourself.
+        For anything else, including access requests, objections, the credit flags about your
+        account or a copy of other account data, use the <a href="#contact">contact route</a>. We
+        verify requests by confirming they come from the GitHub account linked to your traces.host
+        account; if you are not a user, we may ask for information needed to find the data you are
+        asking about. You can use an authorised agent; we may ask for proof of their authority and
+        for you to confirm the request yourself.
       </p>
       <p>
         We respond within one month under the GDPR and UK GDPR, or within 45 days under US state
@@ -1157,7 +1532,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="children">
-        16. Children
+        17. Children
       </h2>
       <p>
         traces.host is only for people aged 18 or over, and we do not knowingly collect personal
@@ -1167,7 +1542,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="changes">
-        17. Changes to this notice
+        18. Changes to this notice
       </h2>
       <p>
         We may update this notice as the Service or the law changes. The date at the top shows when
@@ -1177,7 +1552,7 @@ export default function PrivacyPage() {
       </p>
 
       <h2 className="scroll-mt-24" id="contact">
-        18. Contact
+        19. Contact
       </h2>
       <p>
         We can be reached only through the{" "}
@@ -1196,7 +1571,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Leaked personal data or secrets in a trace</strong>: use the <em>Report</em>{" "}
-          button on that trace (see <a href="#personal-data-in-traces">section 7</a>).
+          button on that trace (see <a href="#personal-data-in-traces">section 8</a>).
         </li>
         <li>
           <strong>Your account and access</strong>:{" "}

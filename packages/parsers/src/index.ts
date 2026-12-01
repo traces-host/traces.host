@@ -6,6 +6,7 @@ import type { AdapterImpl } from "./adapters/common.js";
 import { geminiCliAdapter } from "./adapters/gemini-cli.js";
 import { opencodeAdapter } from "./adapters/opencode.js";
 import { piAdapter } from "./adapters/pi.js";
+import { tracesCodeAdapter } from "./adapters/traces-code.js";
 import type {
   AgentAdapter,
   DiscoverEnv,
@@ -25,6 +26,7 @@ const impls: Record<LocalAgentId, AdapterImpl> = {
   pi: piAdapter,
   opencode: opencodeAdapter,
   "gemini-cli": geminiCliAdapter,
+  "traces-code": tracesCodeAdapter,
 };
 
 export const adapters: Record<LocalAgentId, AgentAdapter> = impls;
@@ -37,7 +39,7 @@ function resolveEnv(opts: DiscoverOptions): DiscoverEnv {
   };
 }
 
-/** Agents to scan. Agents without local session files (traces-code) are never selected. */
+/** Agents to scan: all of them, or the ones asked for. */
 function selected(opts: DiscoverOptions): LocalAgentId[] {
   return opts.agents?.length
     ? LOCAL_AGENT_IDS.filter((a) => opts.agents!.includes(a))

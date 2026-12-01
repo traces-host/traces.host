@@ -20,6 +20,7 @@ import { badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import { RANKING, RATE_LIMITS } from "../ranking/constants.js";
 import type { RankingService } from "../ranking/service.js";
+import { clawbackForTrace } from "./credit.js";
 import type { RateLimitService } from "./rate-limit.js";
 import {
   deleteBlobsQuietly,
@@ -316,7 +317,8 @@ export function createModerationService(
 
   /**
    * Removes a trace (404 for everyone but admins). Spam removals cost the author −50 reputation;
-   * traces the owner self-reported for PII are never penalized.
+   * traces the owner self-reported for PII are never penalized. Removal takes back all credit the
+   * session earned that earlier clawbacks didn't (docs/AGENT_PLAN.md §9).
    */
   async function remove(
     traceId: string,
@@ -336,6 +338,11 @@ export function createModerationService(
         .set({ status: "removed", removedReason: reason, removedAt: now, updatedAt: now })
         .where(eq(traces.id, traceId));
       await deps.ranking.syncTraceStanding(tx, traceId, "trace_status");
+      await clawbackForTrace(
+        tx,
+        { traceId, userId: t.userId, sourceKeyHash: t.sourceKeyHash, kind: "moderation" },
+        now,
+      );
       const selfReported = t.quarantineSource === "self_report";
       if (reason === "spam" && !selfReported) {
         const rep = await deps.ranking.applyRepDelta(

@@ -1,9 +1,27 @@
 import type { UsageWindow } from "@traces-host/agent-protocol";
+import { CREDIT_RULES, type CreditService } from "@traces-host/core-server";
 import type { Metadata } from "next";
+import Link from "next/link";
+import type { ReactNode } from "react";
 import { SettingsSection } from "@/components/settings/section";
+import { Badge } from "@/components/ui/badge";
 import { Callout } from "@/components/ui/callout";
 import { cn } from "@/lib/cn";
-import { formatDuration, formatInt, formatMicros, formatTokens, formatUsd } from "@/lib/format";
+import {
+  creditEventAmount,
+  creditEventLabel,
+  goneTraceIds,
+  LOT_STATUS_BADGES,
+  lotSourceLabel,
+} from "@/lib/credit";
+import {
+  formatDate,
+  formatDuration,
+  formatInt,
+  formatMicros,
+  formatTokens,
+  formatUsd,
+} from "@/lib/format";
 import { spentShare } from "@/lib/usage";
 import { getServices } from "@/server/context";
 import { requirePageUser } from "@/server/pages";
@@ -57,17 +75,205 @@ function WindowCard({ w, now }: { w: UsageWindow; now: Date }) {
   );
 }
 
+type CreditSummary = Awaited<ReturnType<CreditService["summary"]>>;
+
+const th = "px-3 py-2 font-medium";
+const td = "px-3 py-2";
+
+function DateCell({ date }: { date: Date }) {
+  return (
+    <td className={`${td} whitespace-nowrap`}>
+      <time dateTime={date.toISOString()}>{formatDate(date)}</time>
+    </td>
+  );
+}
+
+function Stat({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5 rounded-lg border border-border p-4">
+      <dt className="text-xs text-fg-muted">{label}</dt>
+      <dd className="text-lg font-medium tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+/** Link to one of the owner's traces, or a note when it's gone (credit rows outlive traces). */
+function TraceLink({ traceId, gone }: { traceId: string | null; gone: Set<string> }) {
+  if (!traceId) return <span className="text-fg-subtle">—</span>;
+  if (gone.has(traceId)) return <span className="text-fg-subtle">Deleted trace</span>;
+  return (
+    <Link href={`/t/${encodeURIComponent(traceId)}`} className="text-fg-muted hover:text-fg">
+      View trace
+    </Link>
+  );
+}
+
+/**
+ * Balance, debt, lots and history. The automatic debt clearing rule is deliberately not shown
+ * (docs/AGENT_PLAN.md §9.2).
+ */
+function CreditSection({ credit }: { credit: CreditSummary }) {
+  const gone = goneTraceIds(credit.events);
+  const empty = credit.lots.length === 0 && credit.events.length === 0;
+  const R = CREDIT_RULES;
+  return (
+    <SettingsSection
+      id="credit-h"
+      title="Traces Code credit"
+      description={`Publishing a Traces Code session earns credit, spent before your usage windows. Credit expires ${R.expiryDays} days after you get it. Unpublishing a session that earned credit takes back ${R.clawbackBps.unpublish / 100}% of it each time, deleting it ${R.clawbackBps.delete / 100}%.`}
+    >
+      <dl className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Balance">{formatMicros(credit.balanceMicros)}</Stat>
+        <Stat label="Debt">{formatMicros(credit.debtMicros)}</Stat>
+        <Stat label="Next expiry">
+          {credit.nextExpiry ? (
+            <>
+              {formatMicros(credit.nextExpiry.micros)}{" "}
+              <span className="text-sm font-normal text-fg-muted">
+                on{" "}
+                <time dateTime={credit.nextExpiry.at.toISOString()}>
+                  {formatDate(credit.nextExpiry.at)}
+                </time>
+              </span>
+            </>
+          ) : (
+            "—"
+          )}
+        </Stat>
+      </dl>
+      {credit.debtMicros > 0 ? (
+        <p className="text-xs leading-5 text-fg-subtle">
+          Debt is credit taken back after it was already spent. It is repaid from credit you earn
+          later and never affects your usage windows.
+        </p>
+      ) : null}
+      {empty ? (
+        <p className="rounded-lg border border-dashed border-border-strong px-6 py-8 text-center text-sm text-fg-muted">
+          No credit yet. Publish a Traces Code session to earn some.
+        </p>
+      ) : null}
+      {credit.lots.length ? (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <caption className="sr-only">Credit lots</caption>
+            <thead className="bg-bg-subtle text-left text-xs text-fg-muted">
+              <tr>
+                <th scope="col" className={th}>
+                  Received
+                </th>
+                <th scope="col" className={th}>
+                  From
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Amount
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Left
+                </th>
+                <th scope="col" className={th}>
+                  Status
+                </th>
+                <th scope="col" className={th}>
+                  Expires
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border tabular-nums">
+              {credit.lots.map((l) => {
+                const st = LOT_STATUS_BADGES[l.status];
+                return (
+                  <tr key={l.id}>
+                    <DateCell date={l.createdAt} />
+                    <td className={td}>
+                      <span className="block">{lotSourceLabel(l.source)}</span>
+                      {l.traceId ? (
+                        <span className="block text-xs">
+                          <TraceLink traceId={l.traceId} gone={gone} />
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className={`${td} text-right`}>{formatMicros(l.amountMicros)}</td>
+                    <td className={`${td} text-right`}>{formatMicros(l.remainingMicros)}</td>
+                    <td className={td}>
+                      <Badge tone={st.tone}>{st.label}</Badge>
+                    </td>
+                    <DateCell date={l.expiresAt} />
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {credit.events.length ? (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <caption className="sr-only">Credit history</caption>
+            <thead className="bg-bg-subtle text-left text-xs text-fg-muted">
+              <tr>
+                <th scope="col" className={th}>
+                  Date
+                </th>
+                <th scope="col" className={th}>
+                  Event
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Amount
+                </th>
+                <th scope="col" className={th}>
+                  Trace
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border tabular-nums">
+              {credit.events.map((e) => (
+                <tr key={e.id}>
+                  <DateCell date={e.createdAt} />
+                  <td className={td}>
+                    <span className="block">{creditEventLabel(e.kind)}</span>
+                    {e.kind === "earn" && e.tokens ? (
+                      <span className="block text-xs text-fg-subtle">
+                        {formatTokens(e.tokens)} tokens counted
+                      </span>
+                    ) : null}
+                    {e.toDebtMicros > 0 ? (
+                      <span className="block text-xs text-fg-subtle">
+                        {formatMicros(e.fromCreditMicros)} from your balance,{" "}
+                        {formatMicros(e.toDebtMicros)} added to debt
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className={`${td} text-right whitespace-nowrap`}>
+                    {creditEventAmount(e.kind, e.amountMicros)}
+                  </td>
+                  <td className={td}>
+                    <TraceLink traceId={e.traceId} gone={gone} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 export default async function UsagePage() {
-  const { user } = await requirePageUser("/settings/usage");
+  const { user, viewer } = await requirePageUser("/settings/usage");
   const services = await getServices();
-  const [usage, byModel, snapshot] = await Promise.all([
+  const [usage, byModel, snapshot, credit] = await Promise.all([
     services.inference.usageFor(user.id),
     services.inference.recentUsageByModel(user.id, 7),
     services.inference.loadSnapshot(),
+    services.credit.summary(viewer),
   ]);
   const now = new Date();
   const modelName = (id: string) => snapshot.models.get(id)?.name ?? id;
   const totalMicros = byModel.reduce((n, r) => n + r.costMicros, 0);
+  const totalCreditMicros = byModel.reduce((n, r) => n + r.creditMicros, 0);
+  // Only worth a column once some of the spend was paid from credit.
+  const showCredit = totalCreditMicros > 0;
 
   return (
     <div className="flex flex-col gap-8">
@@ -95,6 +301,8 @@ export default async function UsagePage() {
           Only token counts and costs are stored for inference, never your prompts or responses.
         </p>
       </SettingsSection>
+
+      <CreditSection credit={credit} />
 
       <SettingsSection
         id="models-h"
@@ -124,6 +332,11 @@ export default async function UsagePage() {
                   <th scope="col" className="px-3 py-2 text-right font-medium">
                     Cost
                   </th>
+                  {showCredit ? (
+                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                      Paid by credit
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border tabular-nums">
@@ -142,6 +355,9 @@ export default async function UsagePage() {
                       {formatTokens(r.cacheReadTokens + r.cacheWriteTokens)}
                     </td>
                     <td className="px-3 py-2 text-right">{formatMicros(r.costMicros)}</td>
+                    {showCredit ? (
+                      <td className="px-3 py-2 text-right">{formatMicros(r.creditMicros)}</td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
@@ -151,6 +367,11 @@ export default async function UsagePage() {
                     Total
                   </th>
                   <td className="px-3 py-2 text-right font-medium">{formatMicros(totalMicros)}</td>
+                  {showCredit ? (
+                    <td className="px-3 py-2 text-right font-medium">
+                      {formatMicros(totalCreditMicros)}
+                    </td>
+                  ) : null}
                 </tr>
               </tfoot>
             </table>

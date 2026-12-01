@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Runs upstream's own typecheck (`bun check`) for every upstream package our patches or overlay touch, in the tree
-// prepare.mjs made. Needs bun on PATH or BUN=/path/to/bun, and node_modules in .upstream (see prepare.mjs --deps).
+// prepare.mjs made, and checks that upstream's session tables still match the schema the traces CLI reads
+// (session-schema.mjs). Needs bun on PATH or BUN=/path/to/bun, and node_modules in .upstream (see prepare.mjs --deps).
 //
 //   node scripts/check.mjs [--packages core,cli]
 import fs from "node:fs";
@@ -16,6 +17,7 @@ import {
   upstreamDir,
   vendorDir,
 } from "./lib.mjs";
+import { sessionSchemaProblem } from "./session-schema.mjs";
 
 const args = parseArgs(process.argv.slice(2), { packages: "string" });
 if (!fs.existsSync(path.join(upstreamDir, ".git")))
@@ -55,5 +57,11 @@ const results = packages.map((name) => {
 });
 
 const failed = results.filter((result) => !result.ok).map((result) => result.name);
-if (failed.length > 0) fail(`typecheck failed for: ${failed.join(", ")}`);
+const schema = sessionSchemaProblem();
+if (failed.length > 0) {
+  if (schema) console.error(`\nerror: ${schema}`);
+  fail(`typecheck failed for: ${failed.join(", ")}`);
+}
 console.log(`\ntypecheck passed for: ${results.map((result) => result.name).join(", ")}`);
+if (schema) fail(schema);
+console.log("session schema matches the one the traces CLI reads");

@@ -400,8 +400,10 @@ describe("App flow", () => {
       },
     };
     const ui = render(wrap(<App deps={deps} />));
-    await tick(200);
-    expect(ui.lastFrame()).toContain("title of sess-0000");
+    // Titles load asynchronously after the picker appears; poll rather than sleep (slow under load).
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain("title of sess-0000"), {
+      timeout: 10_000,
+    });
     await type(ui.stdin, " ", "j", " ", KEYS.enter);
     expect(ui.lastFrame()).toContain("Download the small local NER model?");
     expect(ui.lastFrame()).toContain("bert-base-NER");

@@ -208,7 +208,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
       );
     }
     const nowMs = startedAt.getTime();
-    for (const kind of WINDOW_KINDS) {
+    // Credit is spent before the windows (docs/AGENT_PLAN.md §9): while the user has any, the
+    // windows don't gate the request. Recording takes the cost from credit first.
+    for (const kind of state.creditMicros > 0 ? [] : WINDOW_KINDS) {
       const limit = state.limits[kind];
       const w = state.windows[kind];
       // The cached state can outlive its window; an elapsed window has nothing spent.

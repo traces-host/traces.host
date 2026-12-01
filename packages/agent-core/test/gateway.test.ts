@@ -42,6 +42,11 @@ function setup(opts: { tokenTtlMs?: number } = {}) {
       enabled: true,
       blocked: false,
       windows: [{ kind: "5h", limitUsd: 5, spentUsd: 1.25, resetsAt: null }],
+      credit: {
+        balanceUsd: 2.5,
+        debtUsd: 0,
+        nextExpiry: { usd: 1, at: "2026-03-20T00:00:00.000Z" },
+      },
     }),
   );
   let unauthorized = 0;
@@ -301,10 +306,47 @@ describe("Gateway catalog and usage", () => {
 
   it("returns usage and reset() drops the catalog", async () => {
     const s = setup();
-    expect((await s.gateway.usage()).windows[0]?.spentUsd).toBe(1.25);
+    const usage = await s.gateway.usage();
+    expect(usage.windows[0]?.spentUsd).toBe(1.25);
+    expect(usage.credit).toEqual({
+      balanceUsd: 2.5,
+      debtUsd: 0,
+      nextExpiry: { usd: 1, at: "2026-03-20T00:00:00.000Z" },
+    });
     await s.gateway.catalog();
     s.gateway.reset();
     await s.gateway.catalog();
     expect(s.server.count("GET /tc/1/catalog")).toBe(2);
+  });
+
+  it("reports no credit when the gateway predates credit or sends a malformed one", async () => {
+    const s = setup();
+    const none = { balanceUsd: 0, debtUsd: 0, nextExpiry: null };
+    s.server.on("GET /tc/1/usage", () =>
+      jsonResponse(200, { enabled: true, blocked: false, windows: [] }),
+    );
+    expect((await s.gateway.usage()).credit).toEqual(none);
+    s.server.on("GET /tc/1/usage", () =>
+      jsonResponse(200, {
+        enabled: true,
+        blocked: false,
+        windows: [],
+        credit: { balanceUsd: "3", debtUsd: 0, nextExpiry: null },
+      }),
+    );
+    expect((await s.gateway.usage()).credit).toEqual(none);
+    s.server.on("GET /tc/1/usage", () =>
+      jsonResponse(200, {
+        enabled: true,
+        blocked: false,
+        windows: [],
+        credit: { balanceUsd: 3, debtUsd: 0.5, nextExpiry: { usd: "1" } },
+      }),
+    );
+    expect((await s.gateway.usage()).credit).toEqual({
+      balanceUsd: 3,
+      debtUsd: 0.5,
+      nextExpiry: null,
+    });
   });
 });

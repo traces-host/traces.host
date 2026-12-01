@@ -100,25 +100,6 @@ function newestMtime(entry) {
   );
 }
 
-/** The packages agent-core leaves external and loads lazily, treating a missing one as "NER unavailable". */
-const optionalRuntimes = ["onnxruntime-node", "onnxruntime-web", "@huggingface/tokenizers"];
-
-/**
- * Upstream bundles core with Bun (the release build, the import-boundary tests), and Bun fails on a literal
- * `import("onnxruntime-node")` it can't resolve. Wrapping the specifier in String() makes the import opaque to the
- * bundler, so it stays a runtime import that fails softly when the package isn't installed, as agent-core expects.
- */
-function hideOptionalRuntimes(source) {
-  let count = 0;
-  const names = optionalRuntimes.map((name) => name.replace(/[/.-]/g, "\\$&")).join("|");
-  const pattern = new RegExp(`\\bimport\\(\\s*(["'])(${names})\\1\\s*\\)`, "g");
-  const result = source.replace(pattern, (_, quote, name) => {
-    count++;
-    return `import(String(${quote}${name}${quote}))`;
-  });
-  return { source: result, count };
-}
-
 /** Copies the agent-core bundle into the overlay's vendor directory, building it first when it is missing or stale. */
 export function vendorAgentCore(distOverride) {
   const dist = distOverride ? path.resolve(distOverride) : path.join(agentCoreDir, "dist");
@@ -141,10 +122,8 @@ export function vendorAgentCore(distOverride) {
   }
   for (const file of [js, dts]) if (!fs.existsSync(file)) fail(`${file} is missing`);
   fs.mkdirSync(vendorDir, { recursive: true });
-  const { source, count } = hideOptionalRuntimes(fs.readFileSync(js, "utf8"));
-  fs.writeFileSync(path.join(vendorDir, "agent-core.js"), source);
+  fs.copyFileSync(js, path.join(vendorDir, "agent-core.js"));
   fs.copyFileSync(dts, path.join(vendorDir, "agent-core.d.ts"));
-  if (count > 0) console.log(`hid ${count} optional NER runtime import(s) from bundlers`);
   if (/from\s+["']@traces-host\//.test(fs.readFileSync(dts, "utf8")))
     console.warn(
       "warning: agent-core.d.ts imports @traces-host/* packages, which don't resolve in the upstream tree",

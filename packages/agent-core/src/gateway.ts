@@ -10,6 +10,7 @@ import {
   signedHeaders,
   TOKEN_ROUTE,
   type TokenResponse,
+  type UsageCredit,
   type UsageResponse,
 } from "@traces-host/agent-protocol";
 import type { TracesApi } from "./api.js";
@@ -65,8 +66,25 @@ function isCatalog(v: unknown): v is Catalog {
   return isRecord(v) && Array.isArray(v.models) && typeof v.enabled === "boolean";
 }
 
-function isUsage(v: unknown): v is UsageResponse {
+function isUsage(v: unknown): v is Omit<UsageResponse, "credit"> & { credit?: unknown } {
   return isRecord(v) && Array.isArray(v.windows) && typeof v.enabled === "boolean";
+}
+
+const NO_CREDIT: UsageCredit = { balanceUsd: 0, debtUsd: 0, nextExpiry: null };
+
+/** The usage response's credit, or none when the gateway predates credit or sent something else. */
+function parseCredit(v: unknown): UsageCredit {
+  if (!isRecord(v) || typeof v.balanceUsd !== "number" || typeof v.debtUsd !== "number")
+    return NO_CREDIT;
+  const next = isRecord(v.nextExpiry) ? v.nextExpiry : null;
+  return {
+    balanceUsd: v.balanceUsd,
+    debtUsd: v.debtUsd,
+    nextExpiry:
+      next && typeof next.usd === "number" && typeof next.at === "string"
+        ? { usd: next.usd, at: next.at }
+        : null,
+  };
 }
 
 export class Gateway implements GatewayClient {
@@ -178,7 +196,7 @@ export class Gateway implements GatewayClient {
     const raw = await this.#get(GATEWAY_PATHS.usage);
     if (!isUsage(raw))
       throw new GatewayError(0, "bad_response", "Unexpected usage response from the gateway.");
-    return raw;
+    return { ...raw, credit: parseCredit(raw.credit) };
   }
 
   reset(): void {

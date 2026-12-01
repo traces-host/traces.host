@@ -6,7 +6,7 @@
     "source": {
       "agent": "traces-code",
       "agent_version": "0.1.0",
-      "parser_version": "agent-core@0.1.0"
+      "parser_version": "parsers@0.1.0"
     },
     "models": ["tc-sonnet", "tc-haiku", "tc-opus"],
     "usage": {

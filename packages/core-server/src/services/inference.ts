@@ -7,7 +7,8 @@
  *   a config snapshot, a user's limit state, sticky routes, round-robin cursors, usage recording.
  *
  * Money is integer micro-USD everywhere; prices are USD per 1M tokens. No prompt or response
- * content is ever stored here.
+ * content is ever stored here. Credit (docs/AGENT_PLAN.md §9) is spent before the windows; its
+ * rules live in `credit.ts`.
  */
 import {
   type Catalog,
@@ -30,6 +31,7 @@ import {
   inferenceProviderKeys,
   inferenceProviders,
   inferenceSessionAffinity,
+  inferenceSessionTotals,
   inferenceSettings,
   inferenceUsage,
   inferenceUsageWindows,
@@ -39,6 +41,7 @@ import {
 import { AppError, badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import type { SecretBox } from "../util/secret-box.js";
+import { creditBalance, creditState, spendCredit } from "./credit.js";
 import { requireAdmin, type Viewer, writeAudit } from "./shared.js";
 
 export const WINDOW_KINDS: readonly UsageWindowKind[] = ["5h", "week"];
@@ -216,6 +219,10 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
   defaultLimit5hMicros: null,
   defaultLimitWeekMicros: null,
   maxConcurrentRequests: 4,
+  creditMicrosPerMtok: null,
+  creditMaxPerTraceMicros: null,
+  creditMaxPerWeekMicros: null,
+  creditMaxBalanceMicros: null,
   updatedAt: now,
   updatedBy: null,
 });
@@ -261,6 +268,8 @@ export interface UserInferenceState {
   blocked: boolean;
   limits: EffectiveLimits;
   windows: Record<UsageWindowKind, WindowState>;
+  /** Spendable credit (micro-USD). While it is above 0, the windows don't gate requests. */
+  creditMicros: number;
 }
 
 export interface RecordUsageInput extends TokenCounts {
@@ -346,7 +355,8 @@ export function createInferenceRuntimeService(
       .from(users)
       .where(eq(users.id, userId));
     if (!user) return null;
-    const [s, override, windows] = await Promise.all([
+    const now = clock.now();
+    const [s, override, windows, credit] = await Promise.all([
       settings ? Promise.resolve(settings) : loadSettings(),
       db
         .select()
@@ -354,8 +364,8 @@ export function createInferenceRuntimeService(
         .where(eq(inferenceUserLimits.userId, userId))
         .then((r) => r[0] ?? null),
       db.select().from(inferenceUsageWindows).where(eq(inferenceUsageWindows.userId, userId)),
+      creditBalance(db, userId, now),
     ]);
-    const now = clock.now();
     const byKind = new Map(windows.map((w) => [w.kind, w]));
     return {
       userId,
@@ -366,17 +376,23 @@ export function createInferenceRuntimeService(
         "5h": windowState("5h", byKind.get("5h"), now),
         week: windowState("week", byKind.get("week"), now),
       },
+      creditMicros: credit,
     };
   }
 
   /**
-   * Records one request: the ledger row plus both spend windows, in one transaction. A window
-   * that has elapsed (or never started) restarts at `startedAt` with this request's cost.
-   * Zero-cost requests never open a window.
+   * Records one request in one transaction: credit is spent first (unexpired lots,
+   * soonest-expiring first), the rest is charged to both spend windows, the ledger row records
+   * both parts, and the session's verified token totals grow (`ok` and `aborted` requests). A
+   * window that has elapsed (or never started) restarts at `startedAt` with the charged amount;
+   * requests fully paid from credit (or free) never open a window.
    */
-  async function recordUsage(input: RecordUsageInput): Promise<void> {
+  async function recordUsage(input: RecordUsageInput): Promise<{ creditMicros: number }> {
     const cost = Math.max(0, Math.round(input.costMicros));
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
+      const now = clock.now();
+      const credit = await spendCredit(tx, input.userId, cost, now);
+      const charged = cost - credit;
       await tx.insert(inferenceUsage).values({
         userId: input.userId,
         modelId: input.modelId,
@@ -388,25 +404,57 @@ export function createInferenceRuntimeService(
         cacheReadTokens: clampInt(input.cacheReadTokens),
         cacheWriteTokens: clampInt(input.cacheWriteTokens),
         costMicros: cost,
+        creditMicros: credit,
         status: input.status,
         httpStatus: input.httpStatus,
         durationMs: input.durationMs === null ? null : clampInt(input.durationMs),
-        createdAt: clock.now(),
+        createdAt: now,
       });
-      if (cost === 0) return;
-      for (const kind of WINDOW_KINDS) {
-        const cutoff = new Date(input.startedAt.getTime() - WINDOW_DURATION_MS[kind]);
+      if (input.sessionKey && (input.status === "ok" || input.status === "aborted")) {
+        const inputTokens = clampInt(input.inputTokens);
+        const outputTokens = clampInt(input.outputTokens);
         await tx
-          .insert(inferenceUsageWindows)
-          .values({ userId: input.userId, kind, startedAt: input.startedAt, spentMicros: cost })
+          .insert(inferenceSessionTotals)
+          .values({
+            userId: input.userId,
+            sessionKey: input.sessionKey,
+            inputTokens,
+            outputTokens,
+            requestCount: 1,
+            firstAt: now,
+            lastAt: now,
+          })
           .onConflictDoUpdate({
-            target: [inferenceUsageWindows.userId, inferenceUsageWindows.kind],
+            target: [inferenceSessionTotals.userId, inferenceSessionTotals.sessionKey],
             set: {
-              startedAt: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${input.startedAt} else ${inferenceUsageWindows.startedAt} end`,
-              spentMicros: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${cost} else ${inferenceUsageWindows.spentMicros} + ${cost} end`,
+              inputTokens: sql`${inferenceSessionTotals.inputTokens} + ${inputTokens}`,
+              outputTokens: sql`${inferenceSessionTotals.outputTokens} + ${outputTokens}`,
+              requestCount: sql`${inferenceSessionTotals.requestCount} + 1`,
+              lastAt: now,
             },
           });
       }
+      if (charged > 0) {
+        for (const kind of WINDOW_KINDS) {
+          const cutoff = new Date(input.startedAt.getTime() - WINDOW_DURATION_MS[kind]);
+          await tx
+            .insert(inferenceUsageWindows)
+            .values({
+              userId: input.userId,
+              kind,
+              startedAt: input.startedAt,
+              spentMicros: charged,
+            })
+            .onConflictDoUpdate({
+              target: [inferenceUsageWindows.userId, inferenceUsageWindows.kind],
+              set: {
+                startedAt: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${input.startedAt} else ${inferenceUsageWindows.startedAt} end`,
+                spentMicros: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${charged} else ${inferenceUsageWindows.spentMicros} + ${charged} end`,
+              },
+            });
+        }
+      }
+      return { creditMicros: credit };
     });
   }
 
@@ -504,6 +552,7 @@ export function createInferenceRuntimeService(
     const settings = await loadSettings();
     const st = await userState(userId, settings);
     if (!st) return null;
+    const credit = await creditState(db, userId, clock.now());
     return {
       enabled: settings.enabled,
       blocked: st.blocked || st.banned,
@@ -513,6 +562,13 @@ export function createInferenceRuntimeService(
         spentUsd: st.windows[kind].spentMicros / 1_000_000,
         resetsAt: st.windows[kind].resetsAt?.toISOString() ?? null,
       })),
+      credit: {
+        balanceUsd: credit.balanceMicros / 1_000_000,
+        debtUsd: credit.debtMicros / 1_000_000,
+        nextExpiry: credit.nextExpiry
+          ? { usd: credit.nextExpiry.micros / 1_000_000, at: credit.nextExpiry.at.toISOString() }
+          : null,
+      },
     };
   }
 
@@ -528,6 +584,7 @@ export function createInferenceRuntimeService(
         cacheReadTokens: sql<number>`coalesce(sum(${inferenceUsage.cacheReadTokens}), 0)::bigint`,
         cacheWriteTokens: sql<number>`coalesce(sum(${inferenceUsage.cacheWriteTokens}), 0)::bigint`,
         costMicros: sql<number>`coalesce(sum(${inferenceUsage.costMicros}), 0)::bigint`,
+        creditMicros: sql<number>`coalesce(sum(${inferenceUsage.creditMicros}), 0)::bigint`,
       })
       .from(inferenceUsage)
       .where(and(eq(inferenceUsage.userId, userId), gte(inferenceUsage.createdAt, since)))
@@ -587,6 +644,12 @@ export interface SettingsPatch {
   defaultLimit5hUsd?: number | null;
   defaultLimitWeekUsd?: number | null;
   maxConcurrentRequests?: number;
+  /** Credit earned per 1M counted tokens, USD (null = earning off). */
+  creditUsdPerMtok?: number | null;
+  /** Caps in USD (null = no cap). */
+  creditMaxPerTraceUsd?: number | null;
+  creditMaxPerWeekUsd?: number | null;
+  creditMaxBalanceUsd?: number | null;
 }
 
 export interface ProviderInput {
@@ -667,6 +730,23 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
         patch.maxConcurrentRequests,
         1,
         64,
+      );
+    if (patch.creditUsdPerMtok !== undefined)
+      set.creditMicrosPerMtok = usdToMicrosChecked("Credit rate", patch.creditUsdPerMtok);
+    if (patch.creditMaxPerTraceUsd !== undefined)
+      set.creditMaxPerTraceMicros = usdToMicrosChecked(
+        "Credit cap per trace",
+        patch.creditMaxPerTraceUsd,
+      );
+    if (patch.creditMaxPerWeekUsd !== undefined)
+      set.creditMaxPerWeekMicros = usdToMicrosChecked(
+        "Credit cap per week",
+        patch.creditMaxPerWeekUsd,
+      );
+    if (patch.creditMaxBalanceUsd !== undefined)
+      set.creditMaxBalanceMicros = usdToMicrosChecked(
+        "Credit balance cap",
+        patch.creditMaxBalanceUsd,
       );
     return db.transaction(async (tx) => {
       const [row] = await tx
@@ -1145,6 +1225,7 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
       cacheReadTokens: sql<number>`coalesce(sum(${inferenceUsage.cacheReadTokens}), 0)::bigint`,
       cacheWriteTokens: sql<number>`coalesce(sum(${inferenceUsage.cacheWriteTokens}), 0)::bigint`,
       costMicros: sql<number>`coalesce(sum(${inferenceUsage.costMicros}), 0)::bigint`,
+      creditMicros: sql<number>`coalesce(sum(${inferenceUsage.creditMicros}), 0)::bigint`,
     };
     const order = desc(sql`sum(${inferenceUsage.costMicros})`);
     const [totals, byModel, byProvider, topUsers] = await Promise.all([
@@ -1212,5 +1293,6 @@ function zeroSums() {
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
     costMicros: 0,
+    creditMicros: 0,
   };
 }

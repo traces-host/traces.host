@@ -9,7 +9,7 @@ import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatInt, formatTokens } from "@/lib/format";
 import { getServices } from "@/server/context";
-import { loadTrace } from "@/server/loaders";
+import { loadTrace, ownerCreditEstimates } from "@/server/loaders";
 import { orNotFound, requirePageUser } from "@/server/pages";
 
 const INLINE_CONTENT_MAX_BYTES = 400_000;
@@ -48,6 +48,14 @@ export default async function PendingUpdatePage({ params }: Props) {
   const editable = detail.status === "published" || detail.status === "draft";
   const highRisk = (pendingTrace?.redaction?.risk_flags ?? []).filter((f) => f.severity === "high");
   const title = pendingTrace?.title || detail.title || "Untitled trace";
+  // Publishing the update of a published Traces Code trace earns credit for its new tokens.
+  const credit =
+    published && pendingTrace
+      ? await ownerCreditEstimates(detail, viewer, ["publish"], {
+          inputTokens: pendingTrace.usage.input_tokens,
+          outputTokens: pendingTrace.usage.output_tokens,
+        })
+      : null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -96,7 +104,16 @@ export default async function PendingUpdatePage({ params }: Props) {
         </div>
       </header>
 
-      <PendingUpdateBanner traceId={detail.id} published={published} reviewing />
+      <PendingUpdateBanner
+        traceId={detail.id}
+        published={published}
+        reviewing
+        credit={
+          credit
+            ? { micros: credit.publishMicros, repayMicros: credit.publishRepayMicros }
+            : undefined
+        }
+      />
       {highRisk.length ? (
         <Callout
           tone="warn"

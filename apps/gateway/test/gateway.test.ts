@@ -1,3 +1,4 @@
+import type { UsageResponse } from "@traces-host/agent-protocol";
 import { schema } from "@traces-host/core-server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -285,6 +286,7 @@ describe("catalog and usage", () => {
           resetsAt: new Date(h.t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
         },
       ],
+      credit: { balanceUsd: 0, debtUsd: 0, nextExpiry: null },
     });
   });
 });
@@ -685,6 +687,102 @@ describe("admission checks", () => {
     await h.gw.idle();
     okAnthropic();
     expect((await h.infer(inferBody())).status).toBe(200);
+  });
+});
+
+describe("credit", () => {
+  beforeEach(async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+  });
+
+  const lastRow = async () => (await h.usageRows()).sort((a, b) => a.id - b.id).at(-1)!;
+  const windowSpend = async () =>
+    (await h.t.db.select().from(schema.inferenceUsageWindows))
+      .map((w) => [w.kind, w.spentMicros])
+      .sort();
+
+  it("admits a user whose window is spent while they have credit, and spends it first", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    h.gw.invalidateSnapshot();
+    await (await h.infer(inferBody())).text(); // 10 500 micro-USD: the 5h window is spent
+    await h.gw.idle();
+    const refused = await h.infer(inferBody());
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc.code).toBe("limit_reached");
+
+    // 15 000 of credit covers one request and part of the next.
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.015 });
+    h.t.clock.advance(31_000); // the refused request left the 30 s user state cached
+    const paid = await h.infer(inferBody());
+    expect(paid.status).toBe(200);
+    await paid.text();
+    await h.gw.idle();
+    expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: USAGE_COST });
+    expect(await windowSpend()).toEqual([
+      ["5h", USAGE_COST],
+      ["week", USAGE_COST],
+    ]);
+
+    const partly = await h.infer(inferBody()); // 4 500 credit left: still admitted
+    expect(partly.status).toBe(200);
+    await partly.text();
+    await h.gw.idle();
+    expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: 4500 });
+    expect(await windowSpend()).toEqual([
+      ["5h", USAGE_COST + 6000],
+      ["week", USAGE_COST + 6000],
+    ]);
+
+    const out = await h.infer(inferBody()); // credit used up, window spent
+    expect(out.status).toBe(429);
+    expect((await errorBody(out)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+  });
+
+  it("still refuses blocked users who have credit", async () => {
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 1 });
+    await h.t.services.inferenceAdmin.setUserLimits(h.admin, "alice", {
+      limit5hUsd: null,
+      limitWeekUsd: null,
+      blocked: true,
+    });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(403);
+    expect((await errorBody(res)).tc.code).toBe("blocked");
+  });
+
+  it("reports credit in /tc/1/usage", async () => {
+    const now = h.t.clock.now();
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.02, expiresInDays: 3 });
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    const res = await h.call("/tc/1/usage");
+    expect(((await res.json()) as UsageResponse).credit).toEqual({
+      balanceUsd: (20_000 - USAGE_COST) / 1e6,
+      debtUsd: 0,
+      nextExpiry: {
+        usd: (20_000 - USAGE_COST) / 1e6,
+        at: new Date(now.getTime() + 3 * 86_400_000).toISOString(),
+      },
+    });
+  });
+
+  it("records the session's verified token totals for earning", async () => {
+    const sess = await session("ses_credit");
+    await (await h.infer(inferBody(), { session: sess })).text();
+    await (await h.infer(inferBody(), { session: sess })).text();
+    await (await h.infer(inferBody())).text(); // no session: not tied to a trace
+    await h.gw.idle();
+    const rows = await h.t.db.select().from(schema.inferenceSessionTotals);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        userId: h.user.id,
+        sessionKey: sess,
+        inputTokens: 2 * USAGE.input,
+        outputTokens: 2 * USAGE.output,
+        requestCount: 2,
+      }),
+    ]);
   });
 });
 

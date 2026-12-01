@@ -5,13 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   convertSession,
   isPlaceholderTitle,
-  toolArguments,
-  toolKind,
+  type SessionBundle,
+  TRACES_CODE_TOOL_KINDS,
+  v2ToolArguments,
   v2Usage,
-} from "../src/convert.js";
-import type { SessionBundle } from "../src/types.js";
+} from "../src/adapters/traces-code-convert.js";
+import { toolKind } from "../src/util/tools.js";
+import { FIXTURES as ROOT } from "./helpers.js";
 
-const FIXTURES = join(import.meta.dirname, "fixtures");
+/** Sessions in V2's export shape, with golden traces (fixtures/traces-code). */
+const FIXTURES = join(ROOT, "traces-code");
 
 function load(name: string): SessionBundle {
   return JSON.parse(readFileSync(join(FIXTURES, `${name}.bundle.json`), "utf8")) as SessionBundle;
@@ -44,7 +47,7 @@ describe("convertSession mapping", () => {
     expect(trace.source).toEqual({
       agent: "traces-code",
       agent_version: "0.1.0",
-      parser_version: "agent-core@0.1.0",
+      parser_version: "parsers@0.1.0",
     });
     expect(trace.title).toBe("Fix the flaky date parser test");
     expect(trace.started_at).toBe("2025-12-01");
@@ -206,22 +209,23 @@ describe("helpers", () => {
   });
 
   it("maps V2 and legacy tool names", () => {
-    expect(toolKind("shell")).toBe("shell");
-    expect(toolKind("bash")).toBe("shell");
-    expect(toolKind("patch")).toBe("edit");
-    expect(toolKind("webfetch")).toBe("web");
-    expect(toolKind("subagent")).toBe("subagent");
-    expect(toolKind("opencode_read_mcp_resource")).toBe("mcp");
-    expect(toolKind("mcp__github__search")).toBe("mcp");
-    expect(toolKind("generate_image")).toBe("other");
+    const kind = (name: string) => toolKind(name, TRACES_CODE_TOOL_KINDS);
+    expect(kind("shell")).toBe("shell");
+    expect(kind("bash")).toBe("shell");
+    expect(kind("patch")).toBe("edit");
+    expect(kind("webfetch")).toBe("web");
+    expect(kind("subagent")).toBe("subagent");
+    expect(kind("opencode_read_mcp_resource")).toBe("mcp");
+    expect(kind("mcp__github__search")).toBe("mcp");
+    expect(kind("generate_image")).toBe("other");
   });
 
   it("parses tool arguments from objects, JSON strings and partial input", () => {
-    expect(toolArguments({ a: 1 })).toEqual({ a: 1 });
-    expect(toolArguments('{"a":1}')).toEqual({ a: 1 });
-    expect(toolArguments('{"a":')).toEqual({ input: '{"a":' });
-    expect(toolArguments("")).toEqual({});
-    expect(toolArguments(undefined)).toEqual({});
+    expect(v2ToolArguments({ a: 1 })).toEqual({ a: 1 });
+    expect(v2ToolArguments('{"a":1}')).toEqual({ a: 1 });
+    expect(v2ToolArguments('{"a":')).toEqual({ input: '{"a":' });
+    expect(v2ToolArguments("")).toEqual({});
+    expect(v2ToolArguments(undefined)).toEqual({});
   });
 
   it("keeps usage null when V2 reports nothing", () => {

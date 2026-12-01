@@ -24,7 +24,11 @@ function TabCount({ n, label }: { n: number; label: string }) {
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const { viewer } = await requirePageUser("/admin", { admin: true });
-  const counts = await (await getServices()).moderation.overview(viewer);
+  const services = await getServices();
+  const [counts, openCreditFlags] = await Promise.all([
+    services.moderation.overview(viewer),
+    services.creditAdmin.openFlagCount(viewer),
+  ]);
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
       <PageHeader
@@ -53,7 +57,15 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           },
           { href: "/admin/users", label: "Users" },
           { href: "/admin/collections", label: "Collections" },
-          { href: "/admin/inference", label: "Inference" },
+          {
+            href: "/admin/inference",
+            label: (
+              <>
+                Inference
+                <TabCount n={openCreditFlags} label="open credit flags" />
+              </>
+            ),
+          },
           { href: "/admin/audit", label: "Audit log" },
           { href: "/admin/system", label: "System" },
         ]}

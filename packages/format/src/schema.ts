@@ -5,8 +5,8 @@ import { ReplacementShapes, SurrogateInfo } from "./shapes.js";
 export const SCHEMA_ID = "traces.host/v1" as const;
 
 /**
- * Every agent a trace can come from. `traces-code` (the traces.host coding agent) uploads its own
- * sessions; the others are read from local session files by the traces CLI (LOCAL_AGENT_IDS).
+ * Every agent a trace can come from. `traces-code` is the traces.host coding agent; the traces CLI
+ * reads its sessions from its local database like any other agent's (LOCAL_AGENT_IDS).
  */
 export const AGENT_IDS = [
   "claude-code",
@@ -26,6 +26,7 @@ export const LOCAL_AGENT_IDS = [
   "pi",
   "opencode",
   "gemini-cli",
+  "traces-code",
 ] as const satisfies readonly AgentId[];
 export type LocalAgentId = (typeof LOCAL_AGENT_IDS)[number];
 

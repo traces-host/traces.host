@@ -17,7 +17,7 @@ import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
-import { loadTrace } from "@/server/loaders";
+import { loadTrace, ownerCreditEstimates } from "@/server/loaders";
 import { orNotFound, requirePageUser } from "@/server/pages";
 
 const INLINE_CONTENT_MAX_BYTES = 400_000;
@@ -28,7 +28,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function DraftPage({ params }: Props) {
   const { id } = await params;
-  await requirePageUser(`/drafts/${id}`);
+  const { viewer } = await requirePageUser(`/drafts/${id}`);
   const { view, detail } = await orNotFound(loadTrace(id), `/drafts/${id}`);
   if (!detail.isOwner) notFound();
   if (detail.status === "published") redirect(`/t/${detail.id}`);
@@ -52,6 +52,12 @@ export default async function DraftPage({ params }: Props) {
       : detail.blocked
         ? "Blocked by server verification; a moderator must clear it before it can be published"
         : undefined;
+  // Traces Code credit publishing would earn and deleting would take back.
+  const credit = await ownerCreditEstimates(
+    detail,
+    viewer,
+    publishBlock ? ["delete"] : ["publish", "delete"],
+  );
 
   return (
     <div className="flex flex-col gap-8">
@@ -87,11 +93,16 @@ export default async function DraftPage({ params }: Props) {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <DeleteTraceButton traceId={detail.id} redirectTo="/drafts" />
+            <DeleteTraceButton
+              traceId={detail.id}
+              redirectTo="/drafts"
+              creditMicros={credit.deleteMicros}
+            />
             <PublishButton
               traceId={detail.id}
               disabled={Boolean(publishBlock)}
               disabledReason={publishBlock}
+              credit={{ micros: credit.publishMicros, repayMicros: credit.publishRepayMicros }}
             />
           </div>
         </div>

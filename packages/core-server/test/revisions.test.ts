@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseClientHeader, RATE_LIMITS, schema, toTraceDetail } from "../src/index.js";
@@ -499,11 +499,11 @@ describe("manual redactions across uploads", () => {
   });
 });
 
-describe("Traces Code uploads", () => {
+describe("Traces Code", () => {
   it("parses the traces-code client header separately from the CLI's", () => {
-    expect(parseClientHeader("traces-code/0.1.0 redact/0.3.2")).toEqual({
+    expect(parseClientHeader("traces-code/0.1.0")).toEqual({
       clientVersion: "traces-code/0.1.0",
-      redactorVersion: "redact@0.3.2",
+      redactorVersion: null,
     });
     expect(parseClientHeader("traces-code/1.2.3-beta.1")).toEqual({
       clientVersion: "traces-code/1.2.3-beta.1",
@@ -516,7 +516,7 @@ describe("Traces Code uploads", () => {
     expect(parseClientHeader("curl/8.0")).toEqual({ clientVersion: null, redactorVersion: null });
   });
 
-  it("stores the client version and uses a separate upload bucket", async () => {
+  it("sessions are uploaded by the CLI, through the CLI's upload bucket", async () => {
     const owner = await createUser(t, "jmarlow");
     const { body, sha256 } = gzipTrace(makeTrace({ agent: "traces-code" }));
     const res = await t.services.uploads.createUpload(
@@ -528,57 +528,15 @@ describe("Traces Code uploads", () => {
         sha256,
         publish: false,
       },
-      parseClientHeader("traces-code/0.1.0 redact/0.3.2"),
+      parseClientHeader("cli/0.3.0 redact/0.3.2"),
     );
     const [up] = await t.db
       .select()
       .from(schema.uploads)
       .where(eq(schema.uploads.id, res.uploadId));
-    expect(up?.clientVersion).toBe("traces-code/0.1.0");
+    expect(up?.clientVersion).toBe("cli/0.3.0");
     const buckets = await t.db.select().from(schema.rateLimits);
-    expect(buckets.map((b) => b.key)).toEqual([`upload-agent:${owner.id}`]);
-    expect(buckets[0]!.tokens).toBeCloseTo(RATE_LIMITS.uploadAgent.capacity - 1);
-  });
-
-  it("agent uploads don't drain the CLI bucket (and vice versa)", async () => {
-    const owner = await createUser(t, "jmarlow");
-    const bucket = async (key: string) =>
-      (
-        await t.db
-          .select()
-          .from(schema.rateLimits)
-          .where(and(eq(schema.rateLimits.key, key)))
-      )[0]?.tokens;
-    // Empty the CLI bucket.
-    await t.services.rateLimit.consume(
-      `upload:${owner.id}`,
-      RATE_LIMITS.upload.capacity,
-      RATE_LIMITS.upload,
-    );
-    const create = (agent: "claude-code" | "traces-code", n: number) => {
-      const { body, sha256 } = gzipTrace(makeTrace({ agent }));
-      return t.services.uploads.createUpload(owner.id, {
-        agent,
-        sourceKeyHash: sourceKey(`${agent}:${n}`),
-        sizeBytes: body.length,
-        sha256,
-        publish: false,
-      });
-    };
-    await expect(create("claude-code", 1)).rejects.toMatchObject({ code: "rate_limited" });
-    await expect(create("traces-code", 1)).resolves.toMatchObject({ isUpdate: false });
-    expect(await bucket(`upload-agent:${owner.id}`)).toBeCloseTo(
-      RATE_LIMITS.uploadAgent.capacity - 1,
-    );
-
-    // Exhausting the agent bucket leaves the CLI's refilled bucket alone.
-    t.clock.advance(3600_000);
-    await t.services.rateLimit.consume(
-      `upload-agent:${owner.id}`,
-      RATE_LIMITS.uploadAgent.capacity,
-      RATE_LIMITS.uploadAgent,
-    );
-    await expect(create("traces-code", 2)).rejects.toMatchObject({ code: "rate_limited" });
-    await expect(create("claude-code", 2)).resolves.toMatchObject({ isUpdate: false });
+    expect(buckets.map((b) => b.key)).toEqual([`upload:${owner.id}`]);
+    expect(buckets[0]!.tokens).toBeCloseTo(RATE_LIMITS.upload.capacity - 1);
   });
 });

@@ -8,7 +8,6 @@ vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
 import { POST as mintToken } from "@/app/api/v1/agent/token/route";
 import { GET as me } from "@/app/api/v1/me/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
-import { IP_RATE_LIMITS } from "@/server/http";
 import { call, makeTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signOut } from "../mocks/clerk-server";
 
@@ -140,47 +139,21 @@ describe("Traces Code version gate", () => {
 });
 
 describe("Traces Code uploads", () => {
-  async function upload(agent: "traces-code" | "claude-code", n: number, ip: string) {
-    const { body: gz, sha256 } = gzipTrace(makeTrace({ agent }));
-    return call(createUpload, "/api/v1/uploads", {
+  it("come from the traces CLI and use its per-user and per-IP buckets", async () => {
+    const user = await userAndSignIn(t, "octocat", "api_key");
+    const { body: gz, sha256 } = gzipTrace(makeTrace({ agent: "traces-code" }));
+    const r = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
-      headers: {
-        "x-traces-client": agent === "traces-code" ? "traces-code/0.1.0" : "cli/0.2.0",
-        "x-forwarded-for": ip,
-      },
+      headers: { "x-traces-client": "cli/0.3.0 redact/0.3.2", "x-forwarded-for": "203.0.113.7" },
       body: {
-        agent,
-        sourceKeyHash: sourceKey(`${agent}:${n}`),
+        agent: "traces-code",
+        sourceKeyHash: sourceKey("traces-code:ses_root"),
         sizeBytes: gz.length,
         sha256,
       },
     });
-  }
-
-  it("use their own per-user and per-IP buckets", async () => {
-    const user = await userAndSignIn(t, "octocat", "api_key");
-    const r = await upload("traces-code", 1, "203.0.113.7");
     expect(r.status).toBe(201);
     const keys = (await t.db.select().from(schema.rateLimits)).map((b) => b.key).sort();
-    expect(keys).toEqual([`ip:uploadAgent:203.0.113.7`, `upload-agent:${user.id}`].sort());
-    const [up] = await t.db.select().from(schema.uploads);
-    expect(up?.clientVersion).toBe("traces-code/0.1.0");
-
-    // Exhausting the agent IP bucket leaves CLI uploads from the same IP alone.
-    await t.services.rateLimit.consume(
-      "ip:uploadAgent:203.0.113.7",
-      IP_RATE_LIMITS.uploadAgent.capacity - 1,
-      IP_RATE_LIMITS.uploadAgent,
-    );
-    expect((await upload("traces-code", 2, "203.0.113.7")).status).toBe(429);
-    expect((await upload("claude-code", 3, "203.0.113.7")).status).toBe(201);
-  });
-
-  it("allow three times the CLI's per-IP rate", () => {
-    expect(IP_RATE_LIMITS.uploadAgent.capacity).toBe(3 * IP_RATE_LIMITS.upload.capacity);
-    expect(IP_RATE_LIMITS.uploadAgent.refillPerSec).toBeCloseTo(
-      3 * IP_RATE_LIMITS.upload.refillPerSec,
-    );
-    expect(RATE_LIMITS.uploadAgent).toEqual({ capacity: 240, refillPerSec: 4 / 60 });
+    expect(keys).toEqual([`ip:upload:203.0.113.7`, `upload:${user.id}`].sort());
   });
 });

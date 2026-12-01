@@ -15,7 +15,7 @@ import { getServices } from "@/server/context";
 const STEPS = [
   {
     title: "Pick sessions",
-    body: "The CLI finds your local Claude Code, Codex, Pi, OpenCode and Gemini CLI sessions and shows them in a terminal picker.",
+    body: "The CLI finds your local Claude Code, Codex, Pi, OpenCode, Gemini CLI and Traces Code sessions and shows them in a terminal picker.",
   },
   {
     title: "Redact locally",
@@ -55,9 +55,9 @@ export default async function HomePage() {
               The open library of coding-agent traces
             </h1>
             <p className="max-w-lg text-lg leading-relaxed text-pretty text-fg-muted">
-              Share real sessions from Claude Code, Codex, Pi, OpenCode and Gemini CLI. Redacted on
-              your machine, reviewed by you, and curated by the community into datasets anyone can
-              use.
+              Share real sessions from Claude Code, Codex, Pi, OpenCode, Gemini CLI and Traces Code.
+              Redacted on your machine, reviewed by you, and curated by the community into datasets
+              anyone can use.
             </p>
             <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center">
               <CopyCommand command="npx @traces-host/cli login" className="sm:w-80" />

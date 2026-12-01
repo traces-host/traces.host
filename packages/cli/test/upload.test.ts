@@ -1,5 +1,7 @@
-import { readFile, utimes } from "node:fs/promises";
+import { mkdir, readFile, utimes } from "node:fs/promises";
+import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { sessionKey as agentSessionKey } from "@traces-host/agent-protocol";
 import type { SessionRef } from "@traces-host/parsers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
@@ -9,11 +11,13 @@ import { sourceKeyHash } from "../src/core/state.js";
 import { BlockedTraceError, uploadPrepared } from "../src/core/upload.js";
 import { sha256Hex } from "../src/util/hash.js";
 import {
+  FIXTURES,
   json,
   jsonBody,
   mockFetch,
   stageFixture,
   stubCollectHints,
+  tempDir,
   testContext,
 } from "./helpers.js";
 
@@ -264,5 +268,104 @@ describe("upload pipeline", () => {
       }),
     ).rejects.toThrow(/HTTP 403/);
     expect((await ctx.state.read()).uploads).toEqual({});
+  });
+});
+
+/**
+ * A Traces Code database (upstream's session tables, pinned in fixtures/traces-code/schema.sql)
+ * holding a root session whose subagent made a signed inference request of its own.
+ */
+async function tracesCodeHome(): Promise<string> {
+  const home = await tempDir();
+  const dir = join(home, "xdg", "traces-code");
+  await mkdir(dir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(dir, "opencode.db"), { enableForeignKeyConstraints: false });
+  db.exec(await readFile(join(FIXTURES, "traces-code", "schema.sql"), "utf8"));
+  const t = 1764547200000;
+  const session = db.prepare(
+    "insert into session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) values (?, 'prj', ?, ?, '/home/dev/demo', ?, '0.1.0', ?, ?)",
+  );
+  session.run("ses_tc_root", null, "root", "Fix the parser", t, t);
+  session.run("ses_tc_child", "ses_tc_root", "child", "Explore callers", t + 10, t + 10);
+  const message = db.prepare(
+    "insert into session_message (id, session_id, type, seq, time_created, time_updated, data) values (?, ?, ?, ?, ?, ?, ?)",
+  );
+  const part = db.prepare(
+    "insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?, ?, 0, 'text', null, ?, ?, ?)",
+  );
+  for (const [sid, n, prompt, answer] of [
+    ["ses_tc_root", 0, "Fix the date parser.", "Fixed."],
+    ["ses_tc_child", 10, "Find the callers.", "Two callers."],
+  ] as const) {
+    message.run(
+      `msg_${sid}_1`,
+      sid,
+      "user",
+      1,
+      t + n,
+      t + n,
+      JSON.stringify({ text: prompt, time: { created: t + n } }),
+    );
+    message.run(
+      `msg_${sid}_2`,
+      sid,
+      "assistant",
+      2,
+      t + n + 1,
+      t + n + 1,
+      JSON.stringify({
+        agent: "build",
+        model: { id: "tc-sonnet", providerID: "traces" },
+        content: [],
+        time: { created: t + n + 1, completed: t + n + 2 },
+      }),
+    );
+    part.run(
+      `msg_${sid}_2`,
+      sid,
+      t + n + 1,
+      t + n + 1,
+      JSON.stringify({ type: "text", text: answer }),
+    );
+  }
+  db.close();
+  return home;
+}
+
+describe("Traces Code sessions", () => {
+  it("upload under the key the agent signs the root session's inference with", async () => {
+    const home = await tracesCodeHome();
+    const refs = await discover({
+      home,
+      env: { XDG_DATA_HOME: join(home, "xdg") },
+      agents: ["traces-code"],
+    });
+    expect(refs.map((r) => r.sessionId)).toEqual(["ses_tc_root"]);
+    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, stubCollectHints as never);
+    const prepared = await prepareTrace(refs[0]!, rctx);
+    // The subagent is uploaded inside its root's trace (its id pseudonymized like any other).
+    expect(prepared.trace.subagents).toHaveLength(1);
+    expect(JSON.stringify(prepared.trace.subagents[0]!.messages)).toContain("Two callers.");
+    // Credit for a published Traces Code trace joins on this key (`x-tc-session`), which the agent
+    // sends for the root session's requests and for every subagent's.
+    expect(prepared.keyHash).toBe(await agentSessionKey("ses_tc_root"));
+
+    const ctx = await testContext({ env: { TRACES_TOKEN: "tok" } });
+    const server = fakeServer();
+    const { ApiClient } = await import("../src/api/client.js");
+    await uploadPrepared(prepared, {
+      client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+      state: ctx.state,
+      publish: false,
+      sleep: async () => {},
+    });
+    const create = server.calls.find(
+      (c) => c.method === "POST" && c.url.endsWith("/api/v1/uploads"),
+    )!;
+    expect(jsonBody(create)).toMatchObject({
+      agent: "traces-code",
+      sourceKeyHash: await agentSessionKey("ses_tc_root"),
+    });
   });
 });

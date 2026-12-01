@@ -3,6 +3,7 @@
 import { badRequest } from "@traces-host/core-server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { formatMicros } from "@/lib/format";
 import { type ActionState, limitByUser, runAction } from "@/server/actions";
 import { requireAdminUser } from "@/server/auth";
 import { getServices } from "@/server/context";
@@ -22,6 +23,17 @@ const optionalUsd = z
     if (s === "") return null;
     if (!/^\d+(\.\d+)?$/.test(s)) {
       c.addIssue({ code: "custom", message: "Enter a USD amount like 5 or 12.50, or leave blank" });
+      return z.NEVER;
+    }
+    return Number(s);
+  });
+
+/** Required USD amount (credit grants). */
+const requiredUsd = (label: string) =>
+  z.string({ message: `${label} is required` }).transform((v, c) => {
+    const s = v.trim().replace(/^\$/, "").replace(/,/g, "");
+    if (!/^\d+(\.\d+)?$/.test(s)) {
+      c.addIssue({ code: "custom", message: `${label} must be a USD amount like 5 or 12.50` });
       return z.NEVER;
     }
     return Number(s);
@@ -120,6 +132,42 @@ const InferenceForm = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("clearLimits"), userId: id, username: z.string().max(100).optional() }),
   z.object({ op: z.literal("resetWindows"), userId: id, username: z.string().max(100).optional() }),
+  // Credit (docs/AGENT_PLAN.md §9-§10).
+  z.object({
+    op: z.literal("creditSettings"),
+    creditUsdPerMtok: optionalUsd,
+    creditMaxPerTraceUsd: optionalUsd,
+    creditMaxPerWeekUsd: optionalUsd,
+    creditMaxBalanceUsd: optionalUsd,
+  }),
+  z.object({
+    op: z.literal("creditGrant"),
+    userId: id,
+    username: z.string().max(100).optional(),
+    usd: requiredUsd("Amount"),
+    expiresInDays: int("Expiry").optional(),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("creditRevoke"),
+    userId: id,
+    username: z.string().max(100).optional(),
+    /** Omitted: every spendable lot. */
+    lotId: id.optional(),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("creditClearDebt"),
+    userId: id,
+    username: z.string().max(100).optional(),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
+    op: z.literal("creditFlagReview"),
+    flagId: id,
+    status: z.enum(["reviewed", "dismissed"]),
+    note: z.string().max(500).optional(),
+  }),
 ]);
 
 /** Form entries as trimmed strings, blanks dropped (`$`-prefixed React internals skipped). */
@@ -135,8 +183,9 @@ function formObject(form: FormData): Record<string, string> {
 }
 
 /**
- * Admin → Inference mutations (providers, keys, models, routes, limits). Every one is audited by
- * core-server. API keys are sealed at rest and never sent back to the browser.
+ * Admin → Inference mutations (providers, keys, models, routes, limits, credit and credit flags).
+ * Every one is audited by core-server. API keys are sealed at rest and never sent back to the
+ * browser.
  */
 export async function inferenceAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   return runAction(async () => {
@@ -144,8 +193,11 @@ export async function inferenceAction(_prev: ActionState, form: FormData): Promi
     const parsed = InferenceForm.safeParse(formObject(form));
     if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid input");
     await limitByUser(user.id, "inferenceAdmin");
-    const svc = (await getServices()).inferenceAdmin;
+    const services = await getServices();
+    const svc = services.inferenceAdmin;
+    const credit = services.creditAdmin;
     const input = parsed.data;
+    const who = (username?: string) => (username ? ` for @${username}` : "");
     let message: string;
     switch (input.op) {
       case "settings":
@@ -245,6 +297,46 @@ export async function inferenceAction(_prev: ActionState, form: FormData): Promi
         message = input.username
           ? `Usage windows reset for @${input.username}.`
           : "Usage windows reset.";
+        break;
+      case "creditSettings":
+        await svc.updateSettings(viewer, {
+          creditUsdPerMtok: input.creditUsdPerMtok,
+          creditMaxPerTraceUsd: input.creditMaxPerTraceUsd,
+          creditMaxPerWeekUsd: input.creditMaxPerWeekUsd,
+          creditMaxBalanceUsd: input.creditMaxBalanceUsd,
+        });
+        message = "Credit settings saved.";
+        break;
+      case "creditGrant": {
+        const r = await credit.grant(viewer, input.userId, {
+          usd: input.usd,
+          expiresInDays: input.expiresInDays,
+          note: input.note ?? null,
+        });
+        message = `Granted ${formatMicros(r.amountMicros)} of credit${who(input.username)}.`;
+        break;
+      }
+      case "creditRevoke": {
+        const r = await credit.revoke(viewer, input.userId, {
+          lotId: input.lotId ?? null,
+          note: input.note ?? null,
+        });
+        message = `Revoked ${formatMicros(r.amountMicros)} of credit${who(input.username)}.`;
+        break;
+      }
+      case "creditClearDebt": {
+        const r = await credit.clearDebt(viewer, input.userId, { note: input.note ?? null });
+        message = `Cleared ${formatMicros(r.amountMicros)} of debt${who(input.username)}.`;
+        break;
+      }
+      case "creditFlagReview":
+        await credit.reviewFlag(viewer, input.flagId, {
+          status: input.status,
+          note: input.note ?? null,
+        });
+        message = input.status === "reviewed" ? "Flag marked reviewed." : "Flag dismissed.";
+        // The open-flag count is shown in the admin tabs on every admin page.
+        revalidatePath("/admin", "layout");
         break;
     }
     revalidatePath("/admin/inference");

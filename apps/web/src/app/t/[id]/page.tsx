@@ -1,3 +1,4 @@
+import { CREDIT_AGENT } from "@traces-host/core-server";
 import type { Trace } from "@traces-host/format";
 import { AGENT_LABELS } from "@traces-host/format";
 import type { Metadata } from "next";
@@ -14,7 +15,12 @@ import { VoteButtons } from "@/components/trace/vote-buttons";
 import { Callout } from "@/components/ui/callout";
 import { formatDate, formatTokens, pluralize } from "@/lib/format";
 import { getServices } from "@/server/context";
-import { loadRemovedForOwner, loadTrace, metaDescription } from "@/server/loaders";
+import {
+  loadRemovedForOwner,
+  loadTrace,
+  metaDescription,
+  ownerCreditEstimates,
+} from "@/server/loaders";
 import { orNotFound } from "@/server/pages";
 
 /** Canonical traces up to this JSON size are embedded in the page; larger ones stream from /content. */
@@ -87,6 +93,36 @@ export default async function TracePage({ params }: Props) {
 
   const signedIn = Boolean(viewer);
   const published = detail.status === "published";
+  // Publishing a waiting update of a published Traces Code trace earns credit for its new tokens.
+  // Only the update's content has its token counts, so it is read just for that owner.
+  let pendingUsage: { inputTokens: number | null; outputTokens: number | null } | null = null;
+  if (
+    viewer &&
+    detail.isOwner &&
+    published &&
+    detail.pendingRevision !== null &&
+    detail.agent === CREDIT_AGENT
+  ) {
+    try {
+      const { usage } = (await (await getServices()).traces.getPendingContent(detail.id, viewer))
+        .content;
+      pendingUsage = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
+    } catch (err) {
+      console.error("[trace page] reading the pending update for its credit estimate failed", err);
+    }
+  }
+  // What the owner's publish of that update would earn and unpublish / delete would take back
+  // (Traces Code traces only).
+  const credit = await ownerCreditEstimates(
+    detail,
+    viewer,
+    published
+      ? pendingUsage
+        ? ["publish", "unpublish", "delete"]
+        : ["unpublish", "delete"]
+      : ["delete"],
+    pendingUsage ?? undefined,
+  );
   const voteBlock = !published
     ? "Only published traces can be voted on"
     : detail.isOwner
@@ -96,7 +132,15 @@ export default async function TracePage({ params }: Props) {
   return (
     <article className="flex flex-col gap-8">
       {detail.isOwner && detail.pendingRevision !== null ? (
-        <PendingUpdateBanner traceId={detail.id} published={published} />
+        <PendingUpdateBanner
+          traceId={detail.id}
+          published={published}
+          credit={
+            pendingUsage
+              ? { micros: credit.publishMicros, repayMicros: credit.publishRepayMicros }
+              : undefined
+          }
+        />
       ) : null}
       {detail.status === "quarantined" ? (
         <Callout tone="warn" title="Quarantined">
@@ -199,6 +243,11 @@ export default async function TracePage({ params }: Props) {
             signedIn={signedIn}
             isOwner={detail.isOwner}
             published={published}
+            credit={
+              detail.isOwner
+                ? { unpublishMicros: credit.unpublishMicros, deleteMicros: credit.deleteMicros }
+                : undefined
+            }
           />
         </div>
       </header>

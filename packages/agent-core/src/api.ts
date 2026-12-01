@@ -1,6 +1,6 @@
 /** Minimal traces.host REST client (bearer API key, `x-traces-client`, api-contract errors). */
+import { AGENT_NAME } from "@traces-host/agent-protocol";
 import { API_PREFIX, ApiError as ApiErrorBody, CLIENT_HEADER } from "@traces-host/api-contract";
-import { REDACTOR_VERSION } from "@traces-host/redact";
 import {
   ApiError,
   NetworkError,
@@ -10,17 +10,13 @@ import {
 } from "./errors.js";
 import type { AgentLogger } from "./types.js";
 import { parseRetryAfter, stripTrailingSlash } from "./util.js";
-import { AGENT_ID } from "./version.js";
 
-/** "redact@0.2.0" → "0.2.0" */
-export function bareVersion(tagged: string): string {
-  const at = tagged.lastIndexOf("@");
-  return at >= 0 ? tagged.slice(at + 1) : tagged;
-}
-
-/** `x-traces-client`: `traces-code/<version> redact/<version>`. */
+/**
+ * `x-traces-client`: `traces-code/<version>`. Web gates versions on it (MIN_AGENT_VERSION) and
+ * the device sign-in page names the app. There is no redactor part: the agent doesn't upload.
+ */
 export function clientHeaderValue(clientVersion: string): string {
-  return `${AGENT_ID}/${clientVersion} redact/${bareVersion(REDACTOR_VERSION)}`;
+  return `${AGENT_NAME}/${clientVersion}`;
 }
 
 /** The part of a zod schema the client uses (api-contract's schemas satisfy it). */
@@ -86,7 +82,7 @@ export class TracesApi {
     const wantAuth = opts.auth !== false;
     const headers: Record<string, string> = {
       accept: "application/json",
-      "user-agent": `${AGENT_ID}/${this.opts.clientVersion}`,
+      "user-agent": `${AGENT_NAME}/${this.opts.clientVersion}`,
       [CLIENT_HEADER]: clientHeaderValue(this.opts.clientVersion),
     };
     if (wantAuth) {

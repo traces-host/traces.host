@@ -16,7 +16,6 @@ function setup(polls: Array<() => Response>, opts: { key?: string | null } = {})
   let now = T0;
   const sleeps: number[] = [];
   let logins = 0;
-  const identities: string[] = [];
   let unauthorized = 0;
   const server = new FakeServer()
     .on("POST /api/v1/cli/device/start", () => jsonResponse(201, START))
@@ -46,14 +45,12 @@ function setup(polls: Array<() => Response>, opts: { key?: string | null } = {})
       now += ms;
     },
     onLogin: () => logins++,
-    onIdentity: (u) => identities.push(u),
   });
   return {
     server,
     auth,
     sleeps,
     logins: () => logins,
-    identities,
     unauthorized: () => unauthorized,
   };
 }
@@ -72,7 +69,7 @@ describe("device login", () => {
 
     const start = s.server.requests[0]!;
     expect(start.headers.authorization).toBeUndefined();
-    expect(start.headers["x-traces-client"]).toMatch(/^traces-code\/1\.2\.3 redact\//);
+    expect(start.headers["x-traces-client"]).toBe("traces-code/1.2.3");
     expect(start.headers["user-agent"]).toBe("traces-code/1.2.3");
     expect(start.json).toEqual({});
 
@@ -132,10 +129,9 @@ describe("device login", () => {
 });
 
 describe("whoami", () => {
-  it("returns the username and reports it as an identity hint", async () => {
+  it("returns the signed-in account's username", async () => {
     const s = setup([]);
     expect(await s.auth.whoami()).toEqual({ username: "octo-dev" });
-    expect(s.identities).toEqual(["octo-dev"]);
     expect(s.server.requests[0]?.headers.authorization).toBe("Bearer th_key_123");
   });
 

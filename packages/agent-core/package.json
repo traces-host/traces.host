@@ -17,10 +17,6 @@
   },
   "dependencies": {
     "@traces-host/agent-protocol": "workspace:*",
-    "@traces-host/api-contract": "workspace:*",
-    "@traces-host/format": "workspace:*",
-    "@traces-host/redact": "workspace:*",
-    "@traces-host/redact-ner": "workspace:*",
-    "smol-toml": "1.9.1"
+    "@traces-host/api-contract": "workspace:*"
   }
 }

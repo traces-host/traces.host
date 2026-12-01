@@ -1,8 +1,8 @@
 /**
  * Sign-in through traces.host's fallback device flow (`/api/v1/cli/device/start|poll`, ported from
- * packages/cli/src/core/auth.ts). Traces Code identifies itself with
- * `x-traces-client: traces-code/<v> redact/<v>` and `user-agent: traces-code/<v>`; the approval
- * page shows that client info and mints a revocable traces.host API key.
+ * packages/cli/src/core/auth.ts). Traces Code identifies itself with `x-traces-client:
+ * traces-code/<v>` and `user-agent: traces-code/<v>`; the approval page shows that client info and
+ * mints a revocable traces.host API key.
  */
 import {
   type DevicePollResponse,
@@ -38,10 +38,8 @@ export interface AuthOptions {
   api: TracesApi;
   now(): number;
   sleep?: Sleep;
-  /** Called with the new key once a device login is approved (before `wait` resolves). */
+  /** Called once a device login is approved (before `wait` resolves with the new key). */
   onLogin?(): void;
-  /** Called with the account's username after a successful whoami (an identity hint). */
-  onIdentity?(username: string): void;
 }
 
 const EXPIRED_MESSAGE = "The sign-in code expired before it was approved. Start the sign-in again.";
@@ -120,7 +118,6 @@ export function createAuthClient(opts: AuthOptions): AuthClient {
   async function whoami(): Promise<{ username: string } | null> {
     try {
       const me = await api.get(ROUTES.me, { schema: Me });
-      opts.onIdentity?.(me.username);
       return { username: me.username };
     } catch (err) {
       if (err instanceof UnauthorizedError) return null;

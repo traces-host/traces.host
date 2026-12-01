@@ -26,6 +26,7 @@ import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gzipJson } from "../util/gzip.js";
+import { clawbackForTrace, earnForTrace } from "./credit.js";
 import { type MergeResult, mergeManualRedactions } from "./manual-redactions.js";
 import { purgeRemovedTraceContent } from "./removed-content.js";
 import {
@@ -478,7 +479,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       )
         throw conflict("The trace changed; reload and retry");
       await assertNoUploadInFlight(tx, id);
-      return applyLiveRevision(tx, ctx, deps.ranking, {
+      const keys = await applyLiveRevision(tx, ctx, deps.ranking, {
         traceId: id,
         locked,
         stored: {
@@ -495,6 +496,9 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
         redactorVersionClient: locked.redactorVersionClient,
         insertRow: null,
       });
+      // A new live revision of a published trace earns credit for its new tokens (§9).
+      if (locked.status === "published") await earnForTrace(tx, id, now);
+      return keys;
     });
     await deleteBlobsQuietly(ctx, invalidated);
     await purgeSupersededBlobs(ctx, id);
@@ -551,24 +555,34 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
         .returning({ id: traces.id });
       if (changed.length === 0) throw conflict("The trace changed; reload and retry");
       await deps.ranking.syncTraceStanding(tx, id, "trace_status");
+      await earnForTrace(tx, id, now);
     });
     return loadView(id, viewer);
   }
 
-  /** Returns a published trace to draft (votes are kept but stop counting toward reputation). */
+  /**
+   * Returns a published trace to draft (votes are kept but stop counting toward reputation).
+   * The owner's unpublish takes back 5% of the credit the session earned, every time; an admin
+   * unpublishing someone else's trace takes nothing.
+   */
   async function unpublish(id: string, viewer: Viewer): Promise<TraceView> {
     const t = await loadOwned(id, viewer, { allowAdmin: true });
     if (t.status === "draft") return loadView(id, viewer);
     if (t.status !== "published") throw conflict(`Cannot unpublish a trace that is ${t.status}`);
+    const byOwner = viewer?.userId === t.userId;
     const now = clock.now();
     let invalidated: string[] = [];
     await db.transaction(async (tx) => {
-      await tx
+      const changed = await tx
         .update(traces)
         .set({ status: "draft", updatedAt: now })
-        .where(and(eq(traces.id, id), eq(traces.status, "published")));
+        .where(and(eq(traces.id, id), eq(traces.status, "published")))
+        .returning({ userId: traces.userId, sourceKeyHash: traces.sourceKeyHash });
       await deps.ranking.syncTraceStanding(tx, id, "trace_status");
       invalidated = await invalidateExportsForTraces(tx, [id], now);
+      const row = changed[0];
+      if (row && byOwner)
+        await clawbackForTrace(tx, { traceId: id, ...row, kind: "unpublish" }, now);
     });
     await deleteBlobsQuietly(ctx, invalidated);
     return loadView(id, viewer);
@@ -578,9 +592,14 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
    * Hard delete: rows, every blob, and cached exports containing the trace. When the owner deletes
    * a trace a moderator removed, only its content is purged: the row stays as the moderation
    * record (and keeps blocking re-uploads). Traces on legal hold cannot be purged.
+   *
+   * The owner's delete takes back 50% of the credit the session earned (a removed trace's
+   * session already gave everything back, so the ceiling leaves nothing); an admin deleting
+   * someone else's trace takes nothing.
    */
   async function remove(id: string, viewer: Viewer): Promise<void> {
     const t = await loadOwned(id, viewer, { allowAdmin: true, allowRemoved: true });
+    const byOwner = viewer?.userId === t.userId;
     if (t.status === "removed" && !isAdmin(viewer)) {
       if (t.contentPurgedAt) return;
       if (t.legalHoldAt) {
@@ -589,10 +608,17 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
           { reason: "legal_hold" },
         );
       }
-      await purgeRemovedTraceContent(ctx, id, clock.now());
+      const now = clock.now();
+      await purgeRemovedTraceContent(ctx, id, now, (tx) =>
+        clawbackForTrace(
+          tx,
+          { traceId: id, userId: t.userId, sourceKeyHash: t.sourceKeyHash, kind: "delete" },
+          now,
+        ),
+      );
       return;
     }
-    await deleteTraceInternal(id);
+    await deleteTraceInternal(id, { ownerDelete: byOwner });
   }
 
   /**
@@ -622,7 +648,11 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     };
   }
 
-  async function deleteTraceInternal(id: string): Promise<void> {
+  /** `ownerDelete`: the owner asked, so the session's credit clawback (50%) applies. */
+  async function deleteTraceInternal(
+    id: string,
+    opts: { ownerDelete?: boolean } = {},
+  ): Promise<void> {
     const now = clock.now();
     const pending = await db
       .select({ blobKey: uploads.blobKey })
@@ -630,6 +660,13 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       .where(eq(uploads.traceId, id));
     const keys: string[] = pending.map((p) => p.blobKey);
     await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ userId: traces.userId, sourceKeyHash: traces.sourceKeyHash })
+        .from(traces)
+        .where(eq(traces.id, id))
+        .for("update");
+      if (locked && opts.ownerDelete)
+        await clawbackForTrace(tx, { traceId: id, ...locked, kind: "delete" }, now);
       await deps.ranking.releaseTraceStanding(tx, id);
       keys.push(...(await invalidateExportsForTraces(tx, [id], now)));
       await tx.execute(sql`

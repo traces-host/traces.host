@@ -164,8 +164,6 @@ export function clientIp(req: Request): string {
 /** Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits. */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
-  /** Traces Code uploads (agent "traces-code"): three times the CLI's per-IP upload limit. */
-  uploadAgent: { capacity: 540, refillPerSec: 540 / 3600 },
   vote: { capacity: 600, refillPerSec: 600 / 86_400 },
   report: { capacity: 60, refillPerSec: 60 / 86_400 },
   export: { capacity: 30, refillPerSec: 30 / 3600 },

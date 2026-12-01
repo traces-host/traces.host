@@ -2,11 +2,8 @@ import { defineConfig } from "tsdown";
 
 /**
  * One self-contained ESM file for the Traces Code (OpenCode fork) host: every workspace package
- * and pure-JS dependency is inlined. Only the NER runtimes stay external; redact-ner imports them
- * lazily and treats a missing one as "NER unavailable".
+ * is inlined, and nothing may be imported at runtime except Node built-ins.
  */
-const EXTERNAL = ["onnxruntime-node", "onnxruntime-web", "@huggingface/tokenizers"];
-
 export default defineConfig({
   entry: { "agent-core": "src/index.ts" },
   format: "esm",
@@ -18,11 +15,10 @@ export default defineConfig({
   fixedExtension: false,
   dts: { tsc: { eager: true } },
   deps: {
-    alwaysBundle: [/^@traces-host\//, "smol-toml"],
-    neverBundle: EXTERNAL,
+    alwaysBundle: [/^@traces-host\//],
     onlyBundle: false,
     // Fails the build if anything else would be imported at runtime.
-    onlyImport: EXTERNAL,
+    onlyImport: [],
     dts: { alwaysBundle: [/^@traces-host\//] },
   },
   outputOptions: {

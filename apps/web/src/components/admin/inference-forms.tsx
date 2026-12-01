@@ -5,6 +5,7 @@ import { inferenceAction } from "@/app/admin/inference/actions";
 import { AdminDialog, AdminForm } from "@/components/admin/admin-form";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Field, Input, Label, Select, Textarea } from "@/components/ui/input";
+import { formatMicros } from "@/lib/format";
 
 // ------------------------------------------------------------------ view types (serializable)
 
@@ -76,6 +77,21 @@ export interface UserLimitView {
   limitWeekMicros: number | null;
   blocked: boolean;
   note: string | null;
+}
+
+export interface CreditSettingsView {
+  creditMicrosPerMtok: number | null;
+  creditMaxPerTraceMicros: number | null;
+  creditMaxPerWeekMicros: number | null;
+  creditMaxBalanceMicros: number | null;
+}
+
+export interface CreditUserView {
+  userId: string;
+  username: string;
+  balanceMicros: number;
+  /** Effective debt (what clearing would clear). */
+  debtMicros: number;
 }
 
 /** Micro-USD → the plain USD string an input shows ("" for null). */
@@ -763,6 +779,206 @@ export function LimitActions({ limit }: { limit: UserLimitView }) {
         submitLabel="Clear override"
         {...d.props("clear")}
       />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ credit
+
+export function CreditSettingsForm({ settings }: { settings: CreditSettingsView }) {
+  return (
+    <AdminForm action={action} op="creditSettings" submitLabel="Save credit settings">
+      <div className="flex basis-full flex-col gap-4 pb-2">
+        <div className="grid w-full gap-4 sm:grid-cols-2">
+          <TextField
+            name="creditUsdPerMtok"
+            label="Earn rate (USD per 1M tokens)"
+            hint="Counted tokens: uncached input + output, bounded by what the gateway served. Blank = earning off."
+            defaultValue={usdInput(settings.creditMicrosPerMtok)}
+            inputMode="decimal"
+            placeholder="Off"
+          />
+          <UsdField
+            name="creditMaxPerTraceUsd"
+            label="Cap per trace (USD)"
+            micros={settings.creditMaxPerTraceMicros}
+            hint="Total one session can earn. Blank = no cap."
+          />
+          <UsdField
+            name="creditMaxPerWeekUsd"
+            label="Cap per rolling week (USD)"
+            micros={settings.creditMaxPerWeekMicros}
+            hint="Credit one user can earn in any 7 days. Blank = no cap."
+          />
+          <UsdField
+            name="creditMaxBalanceUsd"
+            label="Balance cap (USD)"
+            micros={settings.creditMaxBalanceMicros}
+            hint="Spendable balance after a grant. Blank = no cap."
+          />
+        </div>
+      </div>
+    </AdminForm>
+  );
+}
+
+function NoteField({ hint }: { hint?: string }) {
+  const id = useId();
+  return (
+    <Field
+      label="Note"
+      htmlFor={id}
+      hint={hint ?? "Optional. Saved with the event and the audit log."}
+    >
+      <Textarea id={id} name="note" rows={2} maxLength={500} className="min-h-16" />
+    </Field>
+  );
+}
+
+/** Grant credit, revoke all of it, clear debt: the per-user credit panel's actions. */
+export function CreditUserActions({ user }: { user: CreditUserView }) {
+  const d = useDialog<"grant" | "revoke" | "debt">();
+  const hidden = { userId: user.userId, username: user.username };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" onClick={d.show("grant")}>
+        Grant credit…
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={d.show("debt")}
+        disabled={user.debtMicros <= 0}
+        title={user.debtMicros <= 0 ? "No debt to clear" : undefined}
+      >
+        Clear debt…
+      </Button>
+      <Button
+        size="sm"
+        variant="danger-ghost"
+        onClick={d.show("revoke")}
+        disabled={user.balanceMicros <= 0}
+        title={user.balanceMicros <= 0 ? "No spendable credit" : undefined}
+      >
+        Revoke all…
+      </Button>
+      <AdminDialog
+        action={action}
+        op="creditGrant"
+        hidden={hidden}
+        title={`Grant credit to @${user.username}`}
+        description="Adds a lot they spend before their usage windows. It doesn't repay debt; clear debt separately."
+        submitLabel="Grant credit"
+        {...d.props("grant")}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField name="usd" label="Amount (USD)" inputMode="decimal" required placeholder="5" />
+          <TextField
+            name="expiresInDays"
+            label="Expires after (days)"
+            hint="1-365."
+            type="number"
+            inputMode="numeric"
+            defaultValue={30}
+          />
+        </div>
+        <NoteField />
+      </AdminDialog>
+      <AdminDialog
+        action={action}
+        op="creditClearDebt"
+        hidden={hidden}
+        title={`Clear @${user.username}'s debt?`}
+        description={`Their debt of ${formatMicros(user.debtMicros)} goes to zero. Future credit is no longer used to repay it.`}
+        submitLabel="Clear debt"
+        {...d.props("debt")}
+      >
+        <NoteField />
+      </AdminDialog>
+      <AdminDialog
+        action={action}
+        op="creditRevoke"
+        hidden={hidden}
+        title={`Revoke all of @${user.username}'s credit?`}
+        description={`Every active lot (${formatMicros(user.balanceMicros)} in total) is revoked. Their debt is unchanged.`}
+        submitLabel="Revoke credit"
+        submitVariant="danger"
+        {...d.props("revoke")}
+      >
+        <NoteField />
+      </AdminDialog>
+    </div>
+  );
+}
+
+/** Revokes one active lot. */
+export function CreditLotRevokeButton({
+  user,
+  lot,
+}: {
+  user: Pick<CreditUserView, "userId" | "username">;
+  lot: { id: string; remainingMicros: number };
+}) {
+  const d = useDialog<"revoke">();
+  return (
+    <>
+      <Button size="sm" variant="danger-ghost" onClick={d.show("revoke")}>
+        Revoke…
+      </Button>
+      <AdminDialog
+        action={action}
+        op="creditRevoke"
+        hidden={{ userId: user.userId, username: user.username, lotId: lot.id }}
+        title="Revoke this lot?"
+        description={`The ${formatMicros(lot.remainingMicros)} left in it can no longer be spent.`}
+        submitLabel="Revoke lot"
+        submitVariant="danger"
+        {...d.props("revoke")}
+      >
+        <NoteField />
+      </AdminDialog>
+    </>
+  );
+}
+
+/** Review or dismiss an open credit flag, with a note. */
+export function CreditFlagActions({
+  flag,
+}: {
+  flag: { id: string; label: string; username: string | null };
+}) {
+  const d = useDialog<"reviewed" | "dismissed">();
+  const who = flag.username ? ` for @${flag.username}` : "";
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <Button size="sm" variant="outline" onClick={d.show("reviewed")}>
+        Review…
+      </Button>
+      <Button size="sm" variant="ghost" onClick={d.show("dismissed")}>
+        Dismiss…
+      </Button>
+      {(["reviewed", "dismissed"] as const).map((status) => (
+        <AdminDialog
+          key={status}
+          action={action}
+          op="creditFlagReview"
+          hidden={{ flagId: flag.id, status }}
+          title={
+            status === "reviewed"
+              ? `Mark “${flag.label}”${who} reviewed?`
+              : `Dismiss “${flag.label}”${who}?`
+          }
+          description={
+            status === "reviewed"
+              ? "Use this once you've acted on it (blocked inference, revoked credit, cleared or kept debt). Flags never act on their own."
+              : "Use this when it needs no action. A repeat raises a new flag."
+          }
+          submitLabel={status === "reviewed" ? "Mark reviewed" : "Dismiss flag"}
+          {...d.props(status)}
+        >
+          <NoteField hint="Optional. Shown with the flag and in the audit log." />
+        </AdminDialog>
+      ))}
     </div>
   );
 }

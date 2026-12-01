@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
+import type { Executor } from "../db/client.js";
 import { traceRevisions, traceSearchChunks, traces } from "../db/schema.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { deleteBlobsQuietly } from "./shared.js";
@@ -10,12 +11,14 @@ import { deleteBlobsQuietly } from "./shared.js";
  * moderation record (status, reason, dates, stats) and keeps blocking re-uploads of the session.
  *
  * Does nothing unless the trace is removed, not on legal hold and not purged yet; returns whether
- * it purged.
+ * it purged. `inTx` runs in the same transaction after a purge (the owner's delete uses it for
+ * the credit clawback).
  */
 export async function purgeRemovedTraceContent(
   ctx: Pick<ServiceContext, "db" | "blobs" | "logger">,
   traceId: string,
   now: Date,
+  inTx?: (tx: Executor) => Promise<unknown>,
 ): Promise<boolean> {
   const purged = await ctx.db.transaction(async (tx) => {
     const rows = await tx
@@ -45,6 +48,7 @@ export async function purgeRemovedTraceContent(
       .update(traceRevisions)
       .set({ blobDeletedAt: now })
       .where(and(eq(traceRevisions.traceId, traceId), isNull(traceRevisions.blobDeletedAt)));
+    if (inTx) await inTx(tx);
     return true;
   });
   if (!purged) return false;

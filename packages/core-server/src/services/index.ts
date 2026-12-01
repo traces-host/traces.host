@@ -3,6 +3,7 @@ import { createRankingService } from "../ranking/service.js";
 import { createPostgresSearchService, type SearchService } from "../search/service.js";
 import { createCleanupService } from "./cleanup.js";
 import { createCollectionService } from "./collections.js";
+import { createCreditAdminService, createCreditService } from "./credit.js";
 import { createDeviceService, type MintApiKey } from "./device.js";
 import { createExportService } from "./exports.js";
 import { createInferenceAdminService, createInferenceRuntimeService } from "./inference.js";
@@ -40,6 +41,8 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
   const pricing = createPricingService(ctx);
   const inference = createInferenceRuntimeService(ctx);
   const inferenceAdmin = createInferenceAdminService(ctx);
+  const credit = createCreditService(ctx);
+  const creditAdmin = createCreditAdminService(ctx);
   return {
     ctx,
     rateLimit,
@@ -58,6 +61,8 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
     pricing,
     inference,
     inferenceAdmin,
+    credit,
+    creditAdmin,
   };
 }
 

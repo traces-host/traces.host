@@ -17,7 +17,6 @@ export default defineConfig({
     neverBundle: [
       // Native / optional: loaded lazily and allowed to be missing.
       "onnxruntime-node",
-      "onnxruntime-web",
       "@huggingface/tokenizers",
       "@napi-rs/keyring",
       // Optional Ink devtools import (only used with DEV=true).

@@ -302,10 +302,11 @@ describe("runtime service", () => {
           resetsAt: new Date(t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
         },
       ],
+      credit: { balanceUsd: 0, debtUsd: 0, nextExpiry: null },
     });
     const recent = await t.services.inference.recentUsageByModel(user.id);
     expect(recent).toEqual([
-      expect.objectContaining({ modelId: "m", requests: 1, costMicros: 500_000 }),
+      expect.objectContaining({ modelId: "m", requests: 1, costMicros: 500_000, creditMicros: 0 }),
     ]);
   });
 

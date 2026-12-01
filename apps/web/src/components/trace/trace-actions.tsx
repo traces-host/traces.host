@@ -19,6 +19,7 @@ import {
 import { Checkbox, FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorMessage } from "@/lib/api-client";
+import { approxCredit, creditUsd } from "@/lib/credit";
 import { REPORT_REASON_LABELS } from "@/lib/report-reasons";
 
 const downloadHref = (
@@ -325,15 +326,28 @@ function ReportDialog({
   );
 }
 
+/** "Unpublishing takes back $X of the Traces Code credit this session earned." */
+function CreditTakeback({ verb, micros }: { verb: string; micros: number }) {
+  if (micros <= 0) return null;
+  return (
+    <p className="text-sm text-fg-muted">
+      {verb} takes back {creditUsd(micros)} of the Traces Code credit this session earned.
+    </p>
+  );
+}
+
 /** Confirmation dialog for deleting a trace (DELETE /api/v1/traces/:id). */
 function DeleteTraceDialog({
   traceId,
   redirectTo,
+  creditMicros = 0,
   open,
   onOpenChange,
 }: {
   traceId: string;
   redirectTo: string;
+  /** Credit the delete takes back (Traces Code traces that earned some). */
+  creditMicros?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -372,7 +386,52 @@ function DeleteTraceDialog({
           </Button>
         </>
       }
-    />
+    >
+      {creditMicros > 0 ? <CreditTakeback verb="Deleting" micros={creditMicros} /> : null}
+    </Dialog>
+  );
+}
+
+/** Confirmation for unpublishing, shown only when it takes credit back (otherwise one click). */
+function UnpublishDialog({
+  creditMicros,
+  onConfirm,
+  open,
+  onOpenChange,
+}: {
+  creditMicros: number;
+  onConfirm: () => Promise<void>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  async function confirm() {
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Unpublish this trace?"
+      description="It becomes a private draft again. You can publish it again later."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={confirm} loading={busy}>
+            Unpublish
+          </Button>
+        </>
+      }
+    >
+      <CreditTakeback verb="Unpublishing" micros={creditMicros} />
+    </Dialog>
   );
 }
 
@@ -385,13 +444,17 @@ export function TraceMoreMenu({
   signedIn,
   isOwner,
   published,
+  credit,
 }: {
   traceId: string;
   signedIn: boolean;
   isOwner: boolean;
   published: boolean;
+  /** Owner only: Traces Code credit an unpublish / delete would take back (micro-USD). */
+  credit?: { unpublishMicros: number; deleteMicros: number };
 }) {
-  const [dialog, setDialog] = useState<"report" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"report" | "delete" | "unpublish" | null>(null);
+  const unpublishCredit = credit?.unpublishMicros ?? 0;
   const { toast } = useToast();
   const router = useRouter();
 
@@ -403,6 +466,7 @@ export function TraceMoreMenu({
         description: "The trace is a private draft again.",
         tone: "success",
       });
+      setDialog(null);
       router.push(`/drafts/${traceId}`);
       router.refresh();
     } catch (err) {
@@ -425,7 +489,8 @@ export function TraceMoreMenu({
         label: "Unpublish",
         description: "Back to a private draft",
         icon: <EyeOffIcon />,
-        onSelect: () => void unpublish(),
+        // Confirm first when it takes credit back; otherwise unpublishing stays one click.
+        onSelect: () => (unpublishCredit > 0 ? setDialog("unpublish") : void unpublish()),
       });
     items.push({
       label: "Delete trace",
@@ -454,8 +519,17 @@ export function TraceMoreMenu({
         <DeleteTraceDialog
           traceId={traceId}
           redirectTo="/dashboard/traces"
+          creditMicros={credit?.deleteMicros}
           open={dialog === "delete"}
           onOpenChange={(o) => setDialog(o ? "delete" : null)}
+        />
+      ) : null}
+      {isOwner && published && unpublishCredit > 0 ? (
+        <UnpublishDialog
+          creditMicros={unpublishCredit}
+          onConfirm={unpublish}
+          open={dialog === "unpublish"}
+          onOpenChange={(o) => setDialog(o ? "unpublish" : null)}
         />
       ) : null}
     </>
@@ -467,10 +541,13 @@ export function PublishButton({
   traceId,
   disabled,
   disabledReason,
+  credit,
 }: {
   traceId: string;
   disabled?: boolean;
   disabledReason?: string;
+  /** Traces Code credit publishing would earn, computed on the server (micro-USD). */
+  credit?: { micros: number; repayMicros: number };
 }) {
   const [open, setOpen] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -532,6 +609,7 @@ export function PublishButton({
               cannot be recalled.
             </li>
           </ul>
+          {credit && credit.micros > 0 ? <PublishCredit {...credit} /> : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}
@@ -566,13 +644,38 @@ export function PublishButton({
   );
 }
 
+/** "Publishing earns about $X of Traces Code credit" (and how much of it repays debt). */
+export function PublishCredit({
+  micros,
+  repayMicros,
+  verb = "Publishing",
+}: {
+  micros: number;
+  repayMicros: number;
+  verb?: string;
+}) {
+  return (
+    <p className="text-sm text-fg-muted">
+      {verb} earns {approxCredit(micros)} of Traces Code credit
+      {repayMicros > 0
+        ? repayMicros >= micros
+          ? ", all of it toward your debt."
+          : ` (${creditUsd(repayMicros)} of it pays off your debt).`
+        : "."}
+    </p>
+  );
+}
+
 /** Delete action for an owner's draft. */
 export function DeleteTraceButton({
   traceId,
   redirectTo = "/dashboard/traces",
+  creditMicros,
 }: {
   traceId: string;
   redirectTo?: string;
+  /** Credit the delete takes back (Traces Code traces that earned some). */
+  creditMicros?: number;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -584,6 +687,7 @@ export function DeleteTraceButton({
       <DeleteTraceDialog
         traceId={traceId}
         redirectTo={redirectTo}
+        creditMicros={creditMicros}
         open={open}
         onOpenChange={setOpen}
       />

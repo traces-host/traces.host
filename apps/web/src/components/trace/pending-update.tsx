@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { PublishCredit } from "@/components/trace/trace-actions";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,20 +16,24 @@ const ownerHref = (traceId: string, published: boolean) =>
   published ? `/t/${traceId}` : `/drafts/${traceId}`;
 
 /**
- * Owner notice for a re-upload held back as a pending revision (Traces Code syncs every turn;
- * the CLI without --publish too). Review opens it in the draft review UI; Publish/Discard
- * call POST /traces/:id/pending/publish and DELETE /traces/:id/pending.
+ * Owner notice for a re-upload held back as a pending revision (a CLI upload of a session that
+ * kept going, without --publish). Review opens it in the draft review UI; Publish/Discard call
+ * POST /traces/:id/pending/publish and DELETE /traces/:id/pending. `credit` is the Traces Code
+ * credit publishing the update would earn, shown in the publish dialog.
  */
 export function PendingUpdateBanner({
   traceId,
   published,
   reviewing = false,
+  credit,
 }: {
   traceId: string;
   /** The live trace is public (otherwise the update applies to the draft). */
   published: boolean;
   /** Rendered on the review page itself (no Review button). */
   reviewing?: boolean;
+  /** Traces Code credit publishing the update would earn, computed on the server (micro-USD). */
+  credit?: { micros: number; repayMicros: number };
 }) {
   const [dialog, setDialog] = useState<"publish" | "discard" | null>(null);
   const toggle = (d: "publish" | "discard") => (o: boolean) => setDialog(o ? d : null);
@@ -58,6 +63,7 @@ export function PendingUpdateBanner({
       <PublishPendingDialog
         traceId={traceId}
         published={published}
+        credit={credit}
         open={dialog === "publish"}
         onOpenChange={toggle("publish")}
       />
@@ -74,11 +80,13 @@ export function PendingUpdateBanner({
 function PublishPendingDialog({
   traceId,
   published,
+  credit,
   open,
   onOpenChange,
 }: {
   traceId: string;
   published: boolean;
+  credit?: { micros: number; repayMicros: number };
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -133,17 +141,22 @@ function PublishPendingDialog({
       }
     >
       {published ? (
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
-          <Checkbox
-            checked={accepted}
-            onChange={(e) => setAccepted(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            I have reviewed the newer version, including its redactions, and dedicate it to the
-            public domain under CC0-1.0 like the current one.
-          </span>
-        </label>
+        <div className="grid gap-4">
+          {credit && credit.micros > 0 ? (
+            <PublishCredit {...credit} verb="Publishing this update" />
+          ) : null}
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
+            <Checkbox
+              checked={accepted}
+              onChange={(e) => setAccepted(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              I have reviewed the newer version, including its redactions, and dedicate it to the
+              public domain under CC0-1.0 like the current one.
+            </span>
+          </label>
+        </div>
       ) : null}
     </Dialog>
   );

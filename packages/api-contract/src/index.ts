@@ -11,7 +11,7 @@ import { z } from "zod";
 export const API_PREFIX = "/api/v1";
 /**
  * Header sent by clients: "cli/<version> redact/<version>" (traces CLI) or
- * "traces-code/<version> redact/<version>" (Traces Code).
+ * "traces-code/<version>" (Traces Code).
  */
 export const CLIENT_HEADER = "x-traces-client";
 
