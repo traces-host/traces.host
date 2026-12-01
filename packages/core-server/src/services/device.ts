@@ -38,7 +38,7 @@ export const DEVICE_FLOW = {
 
 /** Which app started a device sign-in, from its stored client info (`traces-code/<v>` or `cli/<v>`). */
 export function deviceClientApp(info: Pick<DeviceClientInfo, "client"> | null | undefined): {
-  /** Display name, also the minted API key's name. */
+  /** Display name; the minted API key's name is this plus the user code (`deviceApiKeyName`). */
   name: string;
   /** What the user did to start the sign-in, for the approval page. */
   action: string;
@@ -46,6 +46,18 @@ export function deviceClientApp(info: Pick<DeviceClientInfo, "client"> | null | 
   return info?.client?.startsWith("traces-code/")
     ? { name: "Traces Code", action: "signed in to traces.host from Traces Code" }
     : { name: DEVICE_FLOW.apiKeyName, action: "ran `traces login`" };
+}
+
+/**
+ * The minted API key's name, e.g. "Traces Code (WDJB-MJHT)". Clerk rejects a second active key with the
+ * same name and subject (409 token_creation_conflict), so each sign-in's key carries its user code: signing
+ * in again, or on another machine, must not collide with (or revoke) an earlier key.
+ */
+export function deviceApiKeyName(
+  info: Pick<DeviceClientInfo, "client"> | null | undefined,
+  userCode: string,
+): string {
+  return `${deviceClientApp(info).name} (${userCode})`;
 }
 
 /** RFC 8628 §6.1: consonants only (no vowels → no words; no 0/O, 1/I ambiguity). */
@@ -279,7 +291,7 @@ export function createDeviceService(
       const app = deviceClientApp(row.clientInfo);
       const key = await deps.mintApiKey({
         user,
-        name: app.name,
+        name: deviceApiKeyName(row.clientInfo, row.userCode),
         description: `Created by ${app.name} device sign-in (code ${row.userCode})${client ? ` from ${client}` : ""} on ${now.toISOString().slice(0, 10)}`,
       });
       await db

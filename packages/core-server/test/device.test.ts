@@ -80,7 +80,7 @@ describe("device flow", () => {
     expect(approved).toEqual({ status: "approved", apiKey: "sk_test_secret_1" });
     expect(mint).toHaveBeenCalledTimes(1);
     expect(mint.mock.calls[0]![0].user.clerkUserId).toBe("clerk_jmarlow");
-    expect(mint.mock.calls[0]![0].name).toBe("traces CLI");
+    expect(mint.mock.calls[0]![0].name).toBe(`traces CLI (${s.userCode})`);
 
     const after = await row(s.userCode);
     expect(after.status).toBe("consumed");
@@ -91,6 +91,23 @@ describe("device flow", () => {
     t.clock.advance(DEVICE_FLOW.intervalSec * 1000);
     expect(await t.services.device.poll(s.deviceCode)).toEqual({ status: "expired" });
     expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each sign-in's key a distinct name (Clerk rejects duplicate names per user)", async () => {
+    const signIn = async () => {
+      const s = await t.services.device.start({ client: "traces-code/0.1.0" });
+      await t.services.device.approve(s.userCode, as(jmarlow));
+      t.clock.advance(DEVICE_FLOW.intervalSec * 1000);
+      expect((await t.services.device.poll(s.deviceCode)).status).toBe("approved");
+      return s.userCode;
+    };
+    const first = await signIn();
+    const second = await signIn();
+    expect(mint.mock.calls.map((c) => c[0].name)).toEqual([
+      `Traces Code (${first})`,
+      `Traces Code (${second})`,
+    ]);
+    expect(first).not.toBe(second);
   });
 
   it("answers slow_down to early polls and grows the interval", async () => {

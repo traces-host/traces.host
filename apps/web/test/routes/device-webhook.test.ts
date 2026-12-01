@@ -77,7 +77,7 @@ describe("fallback device flow", () => {
     const approved = await pollOnce(flow.deviceCode);
     expect(approved.body).toEqual({ status: "approved", apiKey: "sk_device_1" });
     expect(minted).toHaveLength(1);
-    expect(minted[0]?.name).toBe("traces CLI");
+    expect(minted[0]?.name).toBe(`traces CLI (${flow.userCode})`);
 
     t.clock.advance(60_000);
     expect((await pollOnce(flow.deviceCode)).body).toEqual({ status: "expired" });

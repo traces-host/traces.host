@@ -145,6 +145,7 @@ export {
   DEVICE_FLOW,
   type DeviceRequestView,
   type DeviceService,
+  deviceApiKeyName,
   deviceClientApp,
   generateUserCode,
   type MintApiKey,
