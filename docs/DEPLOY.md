@@ -69,7 +69,7 @@ reverted on the next apply). Always run `plan` before `apply`.
 | `CLERK_DEVICE_GRANT`                                                 | web                  | `false`                                    |
 | `MIN_CLI_VERSION`                                                    | web                  | `0.2.1`                                    |
 | `MIN_REDACTOR_VERSION`                                               | web                  | `0.1.0`                                    |
-| `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.0.0` (one constant in the file)         |
+| `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.1.0` (one constant in the file)         |
 | `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
 | `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |
 
@@ -220,6 +220,12 @@ client-side fix). Web and the gateway read the same constant and apply the same 
 (`meetsMinimumVersion` in `packages/agent-protocol`). Only MAJOR.MINOR.PATCH counts: prerelease
 and build tags are ignored, so `0.3.0-beta.1` and source runs reporting `0.0.0-local` count as
 `0.3.0` and `0.0.0`. A version that isn't semver is always refused.
+
+The minimum is `0.1.0`, the first release on npm (`@traces-host/code`). Source runs report
+`0.0.0-local`, so they get 426 from deployed environments; run them against a local stack, whose
+`.env.example` files keep `MIN_AGENT_VERSION=0.0.0`. Releasing a new agent version is
+`pnpm --filter @traces-host/agent release` (see `apps/agent/README.md`); raise the minimum only
+after that version is on npm.
 
 ## Production
 

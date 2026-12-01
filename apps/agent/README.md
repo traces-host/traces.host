@@ -14,7 +14,9 @@ We don't keep a copy of OpenCode here. The fork is:
 | `upstream.json` | The upstream repository, the pinned commit and its version. |
 | `patches/NNNN-*.patch` | Small edits to upstream files, applied in order with `git apply`. |
 | `overlay/` | New files copied over the upstream tree. Today: `packages/core/src/plugin/traces/` (the TracesPlugin). |
-| `scripts/` | `prepare.mjs`, `check.mjs`, `update-upstream.mjs`, `session-schema.mjs` (Node built-ins only, no dependencies). |
+| `scripts/` | `prepare.mjs`, `check.mjs`, `update-upstream.mjs`, `session-schema.mjs`, `release.mjs` and `npm-packages.mjs` (Node built-ins only, no dependencies). |
+| `npm/` | What the published `@traces-host/code` package carries besides the binaries: the `traces-code` launcher, its README and third-party notices. |
+| `test/` | `node --test` tests for the npm packaging and the launcher (`pnpm --filter @traces-host/agent test`). |
 | `.upstream/` | The materialized tree. Ignored by git; recreated by `prepare.mjs`. |
 
 `prepare.mjs` also copies the agent-core bundle (`packages/agent-core/dist/agent-core.{js,d.ts}`) into
@@ -30,7 +32,7 @@ We don't keep a copy of OpenCode here. The fork is:
 | `0004-cli-name` | `cli/script/build.ts`: binary and `OPENCODE_CLI_NAME` are `traces-code`; root command description. | The built binary is `traces-code`. Source runs keep upstream's `opencode` fallback name so upstream's CLI help tests stay valid. |
 | `0005-tui-branding` | TUI logo (`traces` + `code`), terminal titles, exit hints (`traces-code -s …`), their tests. | Branding, kept to the strings people see. |
 | `0006-no-models-fetch` | The server no longer fetches models.dev unless `OPENCODE_DISABLE_MODELS_FETCH=0`; `ModelsDev` defaults to the bundled snapshot. | No third-party call at startup. |
-| `0007-no-autoupdate` | The updater has no release channel: no update checks, and `upgrade` says to download Traces Code from https://traces.host. `upgrade.test.ts` is skipped. | Upstream updates come from opencode.ai; we have no release channel yet. |
+| `0007-no-autoupdate` | The updater is switched off: no update checks, and `upgrade` says to update with `npm install -g @traces-host/code@latest`. `upgrade.test.ts` is skipped. | Upstream updates come from opencode.ai. Traces Code ships on npm, but the updater isn't wired to it yet. |
 | `0008-vendor-typecheck` | `core/tsconfig.json` excludes `src/plugin/traces/vendor/*.js`. | The bundle is checked through its `.d.ts`; with `allowJs`, `tsc` would emit declarations for the bundled JS and fail. |
 | `0009-tests-app-dir` | Upstream tests that hardcode `…/opencode` data/config/state paths now expect `…/traces-code`. | Follows 0002. Regenerate after an upstream update (see below). |
 
@@ -113,16 +115,46 @@ It also compares upstream's session tables with the pinned schema (see "Sessions
 
 Upstream's tests run from `.upstream/packages/<name>` with `bun test <files>`.
 
-### Build (not automated here)
+### Release to npm
 
-Releases use upstream's build script from the prepared tree. Patch 0004 already names the binary `traces-code`:
+Traces Code is published to npmjs as [`@traces-host/code`](https://www.npmjs.com/package/@traces-host/code), the way
+upstream ships OpenCode:
+
+| Package | Contents |
+| --- | --- |
+| `@traces-host/code` | The `traces-code` command: `npm/launcher.cjs`, a Node script that finds the installed platform package and runs its binary (stdio, arguments, signals and exit status pass through). It depends on every platform package as an exact-version optional dependency and has no install scripts, so it works where package managers block them. `TRACES_CODE_BIN_PATH` runs another binary. |
+| `@traces-host/code-<target>` | One per upstream build target (12: darwin, linux and windows on arm64 and x64, plus x64 `-baseline` builds for CPUs without AVX2 and linux `-musl` builds), restricted with `os`/`cpu` so npm installs only the matching ones. Each holds `bin/traces-code[.exe]`. |
+
+Every package carries our MIT license followed by OpenCode's. The version lives in `apps/agent/package.json`; the
+binary reports it (`traces-code --version`, the `traces-code/<version>` client header the gateway gates on).
 
 ```sh
-cd apps/agent/.upstream/packages/cli
-OPENCODE_VERSION=0.1.0 OPENCODE_CHANNEL=latest bun script/build.ts
+pnpm --filter @traces-host/agent release                 # publish the version in apps/agent/package.json
+pnpm --filter @traces-host/agent release patch --dry-run # bump, build and pack everything, publish nothing
+pnpm --filter @traces-host/agent release --help
 ```
 
-Bundling pulls the models.dev snapshot at build time unless one is cached.
+The script (`scripts/release.mjs`) checks the git tree, the npm login and that the version is new for all 13
+packages, bumps `apps/agent/package.json`, lints and tests `apps/agent` and agent-core, prepares the tree, runs
+`bun install --frozen-lockfile` in it, runs `check.mjs`, then builds all 12 targets with upstream's
+`packages/cli/script/build.ts` (`OPENCODE_VERSION=<version>`, `OPENCODE_CHANNEL=latest`, or `next` for other
+dist-tags; both keep sessions in `opencode.db`, where the traces CLI reads them). It smoke-tests this machine's binary,
+packs and inspects every tarball, asks for confirmation, and publishes the platform packages before
+`@traces-host/code`.
+
+Needs bun at upstream's version (on `PATH`, at `~/.bun/bin/bun` or as `BUN=`), several GB of disk, and the network
+for `bun install`. The release uses a real install in `.upstream`: node_modules mirrors made by `prepare.mjs --deps`
+are deleted first (they're symlinks into another checkout, which `bun install` would write into); run `prepare.mjs
+--deps` again afterwards if you want them back. `--from <clone>` fetches the pinned commit from a local clone.
+
+If publishing stops part-way, the script asks for a new one-time password and retries. If it can't, it leaves the
+bumped version in place: `pnpm --filter @traces-host/agent release --resume --skip-build` publishes the packages still
+missing from the existing build. Afterwards commit `apps/agent/package.json` and tag `agent-v<version>` (the script
+prints the commands). To stop older versions from working, raise `MIN_AGENT_VERSION` in `.railway/railway.ts` and
+deploy (see `docs/DEPLOY.md`); it is `0.1.0`, the first npm release, so source runs (`0.0.0-local`) only work against
+a local stack.
+
+Builds bundle upstream's committed models.dev snapshot; `OPENCODE_MODELS_SNAPSHOT=<api.json>` bundles another.
 
 ### Update upstream
 
@@ -166,7 +198,7 @@ perl -pi -e 's/((?:"\.?(?:share|state|config|data|cache)"|env\.XDG_\w+|os\.tmpdi
 None of these run at startup:
 
 - **models.dev**: off by default (patch 0006); `OPENCODE_DISABLE_MODELS_FETCH=0` turns it back on. The release build
-  may fetch the snapshot.
+  bundles upstream's committed snapshot and fetches nothing.
 - **opencode.ai console and usage limits**: only for credentials of the `opencode` integration, which no longer
   exists.
 - **Push notification relays** (`opencode-notify-relay.anomalyco.workers.dev`, `notify.dev.opencode.ai`): only when
@@ -176,7 +208,8 @@ None of these run at startup:
 - **Machines (experimental)**: Iroh uses n0's public relays.
 - **Links and strings**: TUI links to `https://opencode.ai/docs` and upsell pages (only on user action), config and
   theme `$schema` URLs, the webfetch User-Agent, and the built-in `opencode` skill docs mention OpenCode paths.
-- **Updater**: still contains the opencode.ai release URL, but every path to it is disabled (patch 0007).
+- **Updater**: still contains the opencode.ai release URL, but every path to it is disabled (patch 0007); updates
+  come from npm (`npm install -g @traces-host/code@latest`).
 
 Config discovery still reads `opencode.json` and `.opencode/`, so existing repositories keep working, but `provider`
 and `model` settings there are ignored with the config-provider plugin removed.

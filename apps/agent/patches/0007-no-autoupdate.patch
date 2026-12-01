@@ -18,14 +18,14 @@ index 0c38bab220..485f743a0e 100644
    }
  }
  
-+// traces-code: there is no release channel yet, so background checks, `/update` and `upgrade` stop before asking
-+// opencode.ai or a package manager. Set `releases` once Traces Code publishes releases.
++// traces-code: Traces Code ships on npm (@traces-host/code) but doesn't update itself yet, so background checks,
++// `/update` and `upgrade` stop before asking opencode.ai or a package manager. Set `releases` to enable updates.
 +export const releases = undefined as string | undefined
 +export const noReleases = () =>
 +  new UpgradeError({
 +    title: "Traces Code doesn't update itself yet",
 +    detail: "Automatic updates are not available for Traces Code yet.",
-+    retry: "Download the latest Traces Code from https://traces.host.",
++    retry: "Update it with your package manager, e.g. npm install -g @traces-host/code@latest",
 +  })
 +
  const decodeVpPackages = Schema.decodeUnknownOption(
@@ -61,7 +61,7 @@ index 7ba3b3cbfe..61f4a58f0d 100644
  import path from "node:path"
  
 -describe("upgrade command", () => {
-+// traces-code: `upgrade` only points at traces.host until there is a release channel (see Updater.releases).
++// traces-code: `upgrade` only prints how to update with npm until it can update itself (see Updater.releases).
 +describe.skip("upgrade command", () => {
    test("is registered in root help and documents its options", async () => {
      const root = await cli(["--help"], {}, "../src/index.ts")

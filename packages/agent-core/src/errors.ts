@@ -51,7 +51,8 @@ export class UpgradeRequiredError extends ApiError {
       426,
       "upgrade_required",
       `This version of Traces Code (${clientVersion}) is no longer accepted by ${host}` +
-        `${serverMessage ? `: ${serverMessage}` : ""}. Update Traces Code to keep using free inference.`,
+        `${serverMessage ? `: ${serverMessage}` : ""}. Update Traces Code to keep using free inference ` +
+        "(npm install -g @traces-host/code@latest).",
       { details },
     );
   }
