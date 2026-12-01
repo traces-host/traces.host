@@ -61,3 +61,22 @@ export function compareSemver(a: string, b: string): number {
 export function isSemver(value: string): boolean {
   return parse(value) !== null;
 }
+
+/**
+ * The `MIN_AGENT_VERSION` gate, shared by web and the gateway so the two always agree. Only
+ * MAJOR.MINOR.PATCH counts: prerelease tags and build metadata are ignored, so `1.2.0-beta.1`,
+ * `1.2.0-local` and `1.2.0+abc` all meet a minimum of `1.2.0`. Development and prerelease builds of
+ * a version are treated as that version rather than as older than it. A version that isn't semver
+ * never meets the minimum; `minimum` must be semver (both services validate it at startup).
+ */
+export function meetsMinimumVersion(version: string, minimum: string): boolean {
+  const v = parse(version);
+  const min = parse(minimum);
+  if (!min) throw new Error(`not a semver version: ${minimum}`);
+  if (!v) return false;
+  for (let i = 0; i < 3; i++) {
+    const d = v.core[i]! - min.core[i]!;
+    if (d !== 0) return d > 0;
+  }
+  return true;
+}

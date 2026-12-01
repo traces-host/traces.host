@@ -1,5 +1,5 @@
 import "server-only";
-import { MIN_TOKEN_SECRET_BYTES } from "@traces-host/agent-protocol";
+import { isSemver, MIN_TOKEN_SECRET_BYTES } from "@traces-host/agent-protocol";
 import { z } from "zod";
 
 const bool = z
@@ -20,8 +20,15 @@ const WebEnv = z.object({
   CLERK_DEVICE_GRANT: bool.default(false),
   MIN_CLI_VERSION: z.string().default("0.0.0"),
   MIN_REDACTOR_VERSION: z.string().default("0.0.0"),
-  /** Traces Code builds below this get 426 (the gateway applies the same minimum). */
-  MIN_AGENT_VERSION: z.string().default("0.0.0"),
+  /**
+   * Traces Code builds below this get 426. The gateway applies the same minimum with the same
+   * check (`meetsMinimumVersion`), so the two must hold the same value.
+   */
+  MIN_AGENT_VERSION: z
+    .string()
+    .trim()
+    .default("0.0.0")
+    .refine(isSemver, { message: "must be a semver version" }),
   /**
    * Shared with the inference gateway: mints and verifies Traces Code gateway tokens.
    * Unset → POST /api/v1/agent/token answers 503.

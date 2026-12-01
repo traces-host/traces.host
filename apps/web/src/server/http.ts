@@ -1,4 +1,5 @@
 import "server-only";
+import { meetsMinimumVersion } from "@traces-host/agent-protocol";
 import { CLIENT_HEADER, compareVersions } from "@traces-host/api-contract";
 import {
   AppError,
@@ -55,7 +56,8 @@ export function checkClientVersion(req: Request): void {
   const outdated: string[] = [];
   if (cli && compareVersions(cli, env.MIN_CLI_VERSION) < 0)
     outdated.push(`CLI ${cli} < ${env.MIN_CLI_VERSION}`);
-  if (agent && compareVersions(agent, env.MIN_AGENT_VERSION) < 0)
+  // Same check as the gateway's, so an agent web accepts is never turned away there.
+  if (agent && !meetsMinimumVersion(agent, env.MIN_AGENT_VERSION))
     outdated.push(`Traces Code ${agent} < ${env.MIN_AGENT_VERSION}`);
   if (redact && compareVersions(redact, env.MIN_REDACTOR_VERSION) < 0)
     outdated.push(`redactor ${redact} < ${env.MIN_REDACTOR_VERSION}`);

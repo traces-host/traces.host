@@ -91,9 +91,11 @@ export async function signedHeaders(args: {
   };
 }
 
-/** Parses `traces-code/<semver>` from the client header; null when absent or malformed. */
+/** Parses `traces-code/<semver>` (with optional `-pre` and `+build`) from the client header; null when absent or malformed. */
 export function parseAgentClient(value: string | null | undefined): string | null {
   if (!value) return null;
-  const m = /^traces-code\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(value.trim());
+  const m = /^traces-code\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(
+    value.trim(),
+  );
   return m ? m[1]! : null;
 }

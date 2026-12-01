@@ -13,7 +13,10 @@ export const promise = <A>(evaluate: (signal: AbortSignal) => PromiseLike<A>) =>
     catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
   })
 
-/** The gateway rejects clients it can't place on a version, so source checkouts ("local") report a prerelease. */
+/**
+ * The gateway rejects clients it can't place on a version, so source checkouts ("local") report `0.0.0-local`. The
+ * version gate ignores prerelease tags (`meetsMinimumVersion` in agent-protocol), so this counts as 0.0.0.
+ */
 export const clientVersion = (version: string) => (/^\d+\.\d+\.\d+/.test(version) ? version : "0.0.0-local")
 
 /**

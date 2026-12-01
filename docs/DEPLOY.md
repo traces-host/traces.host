@@ -216,7 +216,10 @@ an admin turns it on.
    or plain `curl` can't test inference itself; use the agent.
 
 Raise `MIN_AGENT_VERSION` in the file when old agents must stop working (a protocol change or a
-client-side fix). Web and the gateway read the same constant.
+client-side fix). Web and the gateway read the same constant and apply the same check
+(`meetsMinimumVersion` in `packages/agent-protocol`). Only MAJOR.MINOR.PATCH counts: prerelease
+and build tags are ignored, so `0.3.0-beta.1` and source runs reporting `0.0.0-local` count as
+`0.3.0` and `0.0.0`. A version that isn't semver is always refused.
 
 ## Production
 
