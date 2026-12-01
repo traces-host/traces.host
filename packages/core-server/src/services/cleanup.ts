@@ -1,7 +1,9 @@
 import { and, eq, inArray, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import { cliDeviceRequests, exportsTable, rateLimits, traces, uploads } from "../db/schema.js";
+import { runCreditCleanup } from "./credit.js";
 import { DEVICE_FLOW } from "./device.js";
+import { createInferenceRuntimeService } from "./inference.js";
 import type { ProcessingService } from "./processing.js";
 import { purgeRemovedTraceContent } from "./removed-content.js";
 
@@ -14,7 +16,18 @@ export interface CleanupReport {
   staleRateLimits: number;
   deviceRequests: number;
   purgedRemovedTraces: number;
+  inferenceUsageRows: number;
+  inferenceAffinityRows: number;
+  /** Lots that expired with credit left (an `expire` event each). */
+  creditLotsExpired: number;
+  /** Debts cleared after 15 unchanged days (a `debt_forgiven` event each). */
+  creditDebtsForgiven: number;
+  /** `inference_session_totals` rows idle for 180 days. */
+  inferenceSessionTotalsRows: number;
 }
+
+/** Usage ledger retention and idle sticky-route retention (docs/AGENT_PLAN.md §2, §4.3). */
+export const INFERENCE_RETENTION = { usageDays: 90, affinityDays: 7 } as const;
 
 export type CleanupService = ReturnType<typeof createCleanupService>;
 
@@ -36,6 +49,11 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       staleRateLimits: 0,
       deviceRequests: 0,
       purgedRemovedTraces: 0,
+      inferenceUsageRows: 0,
+      inferenceAffinityRows: 0,
+      creditLotsExpired: 0,
+      creditDebtsForgiven: 0,
+      inferenceSessionTotalsRows: 0,
     };
 
     // 1. Exports past their expiry (ready ones, plus invalidated ones whose blob may remain).
@@ -164,6 +182,20 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
     for (const { id } of due) {
       if (await purgeRemovedTraceContent(ctx, id, now)) report.purgedRemovedTraces++;
     }
+
+    // 9. Inference usage metadata (90 days) and idle sticky routes (7 days).
+    const pruned = await createInferenceRuntimeService(ctx).prune({
+      usageBefore: new Date(now.getTime() - INFERENCE_RETENTION.usageDays * 86_400_000),
+      affinityBefore: new Date(now.getTime() - INFERENCE_RETENTION.affinityDays * 86_400_000),
+    });
+    report.inferenceUsageRows = pruned.usage;
+    report.inferenceAffinityRows = pruned.affinity;
+
+    // 10. Credit: record expiries and debt forgiveness, prune old verified session totals.
+    const credit = await runCreditCleanup(db, now);
+    report.creditLotsExpired = credit.expiredLots;
+    report.creditDebtsForgiven = credit.forgivenDebts;
+    report.inferenceSessionTotalsRows = credit.sessionTotals;
 
     ctx.logger?.info(report, "cleanup finished");
     return report;

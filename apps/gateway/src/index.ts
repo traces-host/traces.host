@@ -1,0 +1,81 @@
+/**
+ * traces.host inference gateway (docs/AGENT_PLAN.md §4): the agent-only `/tc/1/*` API in front
+ * of the admin-configured Anthropic and OpenAI-compatible upstreams. Plain `node:http`, because
+ * it holds long streams and scales differently from the Next.js app.
+ */
+import { createServer } from "node:http";
+import {
+  createDb,
+  createInferenceRuntimeService,
+  createLogger,
+  serviceConfig,
+  systemClock,
+} from "@traces-host/core-server";
+import { loadGatewayEnv } from "./config.js";
+import { createGateway } from "./gateway.js";
+import { createNodeListener } from "./node.js";
+
+/** In-flight streams get this long after SIGTERM (Railway `drainingSeconds` is 75). */
+const DRAIN_TIMEOUT_MS = 60_000;
+
+async function main(): Promise<void> {
+  const env = loadGatewayEnv();
+  const log = createLogger({ level: env.logLevel, name: "gateway" });
+  const { db, close: closeDb } = createDb(env.databaseUrl, { max: 10 });
+  const runtime = createInferenceRuntimeService({
+    db,
+    clock: systemClock,
+    config: serviceConfig({ secretBox: env.secretBox }),
+  });
+  const gateway = createGateway({
+    runtime,
+    clock: systemClock,
+    fetch: globalThis.fetch,
+    config: env.gateway,
+    logger: log,
+  });
+  gateway.start();
+
+  const server = createServer(createNodeListener(gateway.handle, log));
+  // Streams can be silent for a while (long thinking); the gateway enforces its own idle limits.
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.listen(env.port, "::", () => {
+    log.info({ port: env.port, minAgentVersion: env.gateway.minAgentVersion }, "gateway started");
+  });
+
+  let stopping = false;
+  const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    log.info({ signal, active: gateway.activeRequests() }, "shutting down: draining streams");
+    server.close();
+    server.closeIdleConnections();
+    const deadline = Date.now() + DRAIN_TIMEOUT_MS;
+    while (gateway.activeRequests() > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (gateway.activeRequests() > 0) {
+      log.warn({ active: gateway.activeRequests() }, "drain timeout: closing remaining streams");
+    }
+    server.closeAllConnections();
+    // Let the disconnect callbacks run so cut-off streams queue their usage rows.
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      // Aborted streams record their usage on the way out; wait for that, then flush key stamps.
+      await gateway.close();
+      await closeDb();
+    } catch (err) {
+      log.error({ err }, "error during shutdown");
+      process.exitCode = 1;
+    }
+    process.exit();
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+main().catch((err) => {
+  console.error("gateway failed to start:", err);
+  process.exit(1);
+});

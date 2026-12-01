@@ -1,0 +1,110 @@
+diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index 1a1eb7dcc0..bc60ac05fb 100644
+--- a/packages/core/src/plugin/internal.ts
++++ b/packages/core/src/plugin/internal.ts
+@@ -22,7 +22,8 @@ import { ConfigFormatterPlugin } from "../config/plugin/formatter.js"
+ import { ConfigInstructionPlugin } from "../config/plugin/instruction.js"
+ import { ConfigMcpPlugin } from "../config/plugin/mcp.js"
+ import { ConfigObservers } from "../config/plugin/observers.js"
+-import { ConfigProviderPlugin } from "../config/plugin/provider.js"
++// traces-code: providers come only from TracesPlugin.
++// import { ConfigProviderPlugin } from "../config/plugin/provider.js"
+ import { ConfigPolicyPlugin } from "../config/plugin/policy.js"
+ import { ConfigReferencePlugin } from "../config/plugin/reference.js"
+ import { ConfigSessionSearchPlugin } from "../config/plugin/session-search.js"
+@@ -97,7 +98,8 @@ import { TodoTool } from "../tool/plugin/todo.js"
+ import { Tool } from "../tool.js"
+ import { ToolOutput } from "../tool-output.js"
+ import { WebFetchTool } from "../tool/plugin/webfetch.js"
+-import { WebSearchTool } from "../tool/plugin/websearch.js"
++// traces-code: no web search; searches would bypass the gateway and need a search provider.
++// import { WebSearchTool } from "../tool/plugin/websearch.js"
+ import { WellKnown } from "../wellknown.js"
+ import { WriteTool } from "../tool/plugin/write.js"
+ import { AgentPlugin } from "./agent.js"
+@@ -110,12 +112,14 @@ import { ForkNoticePlugin } from "./fork-notice.js"
+ import { HomeMemoryPlugin } from "./home-memory.js"
+ import { PlanPlugin } from "./plan.js"
+ import { GoalPlugin } from "./goal.js"
+-import { ModelsDevPlugin } from "./models-dev.js"
++// traces-code: models.dev, the bundled providers, OpenCode Console and keyed web search are not offered.
++// import { ModelsDevPlugin } from "./models-dev.js"
+ import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
+-import { ProviderPlugins } from "./provider.js"
+-import { DynamicProviderPlugin } from "./provider/dynamic.js"
+-import { OpencodePlugin } from "./provider/opencode.js"
+-import { WebSearchPlugins } from "./websearch/index.js"
++// import { ProviderPlugins } from "./provider.js"
++// import { DynamicProviderPlugin } from "./provider/dynamic.js"
++// import { OpencodePlugin } from "./provider/opencode.js"
++// import { WebSearchPlugins } from "./websearch/index.js"
++import { TracesPlugin } from "./traces/plugin.js"
+ import { SkillPlugin } from "./skill.js"
+ import { McpSkillPlugin } from "./mcp-skill.js"
+ import { VcsHgPlugin } from "./vcs/hg.js"
+@@ -214,9 +218,10 @@ const pre = [
+   GoalPlugin.Plugin,
+   SkillPlugin.Plugin,
+   VcsHgPlugin.Plugin,
+-  ModelsDevPlugin,
+-  ...ProviderPlugins,
+-  ...WebSearchPlugins,
++  // ModelsDevPlugin,
++  // ...ProviderPlugins,
++  // ...WebSearchPlugins,
++  TracesPlugin.Plugin,
+   PatchTool.Plugin,
+   ...OptimizePlugin.Plugins,
+   VerbosityPlugin.Plugin,
+@@ -243,7 +248,7 @@ const pre = [
+   CodeModeAgentsPlugin.Plugin,
+   TodoTool.Plugin,
+   WebFetchTool.Plugin,
+-  WebSearchTool.Plugin,
++  // WebSearchTool.Plugin,
+   WriteTool.Plugin,
+   WarmingPlugin.Plugin,
+ ] as const satisfies readonly InternalPlugin[]
+@@ -265,16 +270,17 @@ const post = [
+   ConfigSkillPlugin.CompatibilityPlugin,
+   ConfigSkillPlugin.Plugin,
+   McpSkillPlugin.Plugin,
+-  ConfigProviderPlugin.Plugin,
++  // ConfigProviderPlugin.Plugin,
+   // Run the dynamic npm SDK loader after SDK, instance, and external plugins register their `sdk` hooks.
+-  DynamicProviderPlugin,
++  // DynamicProviderPlugin,
+   ConfigObservers.websearch,
+   ConfigPolicyPlugin.Plugin,
+ ] as const satisfies readonly InternalPlugin[]
+ 
+ // Repository config must not switch off policy enforcement or the Console connection that delivers
+ // organization statements, so plugin remove operations skip these IDs.
+-export const guarded: ReadonlySet<string> = new Set([OpencodePlugin.id, ConfigPolicyPlugin.Plugin.id])
++// traces-code: TracesPlugin takes the Console plugin's place, so config can't remove the only provider.
++export const guarded: ReadonlySet<string> = new Set([TracesPlugin.Plugin.id, ConfigPolicyPlugin.Plugin.id])
+ 
+ export const list = Effect.fn("PluginInternal.list")(function* () {
+   // Capture only services; activation supplies the child Scope and batching context.
+diff --git a/packages/core/test/location-layer.test.ts b/packages/core/test/location-layer.test.ts
+index d6793d4fae..6c9f604f89 100644
+--- a/packages/core/test/location-layer.test.ts
++++ b/packages/core/test/location-layer.test.ts
+@@ -512,7 +512,7 @@ describe("LocationServiceMap", () => {
+             "skill",
+             "subagent",
+             "webfetch",
+-            "websearch",
++            // traces-code: the websearch tool is not registered (patch 0001).
+             "write",
+           ])
+           const allowedState = yield* update(allowed.path, allowedID)
+@@ -532,7 +532,7 @@ describe("LocationServiceMap", () => {
+             "skill",
+             "subagent",
+             "webfetch",
+-            "websearch",
++            // traces-code: the websearch tool is not registered (patch 0001).
+             "write",
+           ])
+         }),

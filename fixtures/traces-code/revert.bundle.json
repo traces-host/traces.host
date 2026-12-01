@@ -1,0 +1,115 @@
+{
+  "agentVersion": "0.1.0-dev",
+  "projectRoot": null,
+  "root": {
+    "info": {
+      "id": "ses_7f00bb01root",
+      "projectID": "prj_widgets",
+      "cost": 0.01,
+      "tokens": { "input": 100, "output": 10, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+      "time": { "created": 1767225600000, "updated": 1767225700000 },
+      "title": "New session - 2026-01-01T00:00:00.000Z",
+      "location": { "directory": "/srv/work/widgets" },
+      "revert": { "messageID": "msg_b005", "snapshot": "snp_1" }
+    },
+    "messages": [
+      {
+        "id": "msg_b001",
+        "type": "agent-switched",
+        "agent": "plan",
+        "previous": "build",
+        "time": { "created": 1767225600500 }
+      },
+      {
+        "id": "msg_b002",
+        "type": "user",
+        "text": "Summarize https://example.com/changelog for me.\n\nThen propose a plan.",
+        "files": [
+          {
+            "uri": "media:0000000000000000000000000000000000000000000000000000000000000000",
+            "mime": "image/jpeg",
+            "source": { "type": "inline" },
+            "name": "diagram.jpg"
+          }
+        ],
+        "time": { "created": 1767225601000 }
+      },
+      {
+        "id": "msg_b003",
+        "type": "assistant",
+        "agent": "plan",
+        "model": { "id": "tc-gpt", "providerID": "traces", "variant": "high" },
+        "content": [
+          {
+            "type": "tool",
+            "id": "call_fetch_1",
+            "name": "webfetch",
+            "state": {
+              "status": "completed",
+              "input": { "url": "https://example.com/changelog", "format": "markdown" },
+              "content": [
+                { "type": "text", "text": "# Changelog\n- 2.0: new widgets" },
+                {
+                  "type": "file",
+                  "uri": "data:image/png;base64,iVBORw0KGgo=",
+                  "mime": "image/png",
+                  "name": "logo.png"
+                },
+                {
+                  "type": "file",
+                  "uri": "file:///tmp/report.pdf",
+                  "mime": "application/pdf",
+                  "name": "report.pdf"
+                }
+              ]
+            },
+            "time": { "created": 1767225602000, "completed": 1767225603000 }
+          },
+          {
+            "type": "tool",
+            "id": "call_patch_1",
+            "name": "patch",
+            "state": {
+              "status": "completed",
+              "input": {
+                "patchText": "*** Begin Patch\n*** Update File: src/widget.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
+              },
+              "content": [{ "type": "text", "text": "Applied" }]
+            },
+            "time": { "created": 1767225602000, "completed": 1767225603500 }
+          }
+        ],
+        "tokens": {
+          "input": 80,
+          "output": 30,
+          "reasoning": 10,
+          "cache": { "read": 0, "write": 0 }
+        },
+        "time": { "created": 1767225602000, "completed": 1767225604000 }
+      },
+      {
+        "id": "msg_b004",
+        "type": "compaction",
+        "status": "failed",
+        "reason": "manual",
+        "error": { "type": "provider.error", "message": "context too large" },
+        "time": { "created": 1767225605000 }
+      },
+      {
+        "id": "msg_b005",
+        "type": "user",
+        "text": "Actually, never mind (this message and everything after was reverted).",
+        "time": { "created": 1767225606000 }
+      },
+      {
+        "id": "msg_b006",
+        "type": "assistant",
+        "agent": "plan",
+        "model": { "id": "tc-gpt", "providerID": "traces" },
+        "content": [{ "type": "text", "text": "This reply was reverted." }],
+        "time": { "created": 1767225607000, "completed": 1767225608000 }
+      }
+    ]
+  },
+  "descendants": []
+}

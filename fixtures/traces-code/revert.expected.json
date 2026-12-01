@@ -1,0 +1,157 @@
+{
+  "trace": {
+    "schema": "traces.host/v1",
+    "id": null,
+    "title": "Summarize https://example.com/changelog for me.",
+    "source": {
+      "agent": "traces-code",
+      "agent_version": "0.1.0-dev",
+      "parser_version": "parsers@0.1.0"
+    },
+    "models": ["tc-gpt"],
+    "usage": {
+      "input_tokens": 80,
+      "output_tokens": 40,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": 10,
+      "cost_usd": null,
+      "estimated_cost_usd": null
+    },
+    "stats": {
+      "messages": 6,
+      "turns": 1,
+      "tool_calls": 2,
+      "duration_ms": 4500,
+      "languages": [],
+      "tool_kinds": {
+        "web": 1,
+        "edit": 1
+      }
+    },
+    "started_at": "2026-01-01",
+    "tools": [
+      {
+        "name": "webfetch",
+        "kind": "web"
+      },
+      {
+        "name": "patch",
+        "kind": "edit"
+      }
+    ],
+    "messages": [
+      {
+        "role": "event",
+        "event": "mode_change",
+        "content": [
+          {
+            "type": "text",
+            "text": "Switched agent from build to plan"
+          }
+        ],
+        "t": 500
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Summarize https://example.com/changelog for me.\n\nThen propose a plan."
+          },
+          {
+            "type": "image",
+            "omitted": true,
+            "mime": "image/jpeg"
+          }
+        ],
+        "t": 1000
+      },
+      {
+        "role": "assistant",
+        "model": "tc-gpt",
+        "usage": {
+          "input_tokens": 80,
+          "output_tokens": 40,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "reasoning_tokens": 10,
+          "cost_usd": null,
+          "estimated_cost_usd": null
+        },
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "call_fetch_1",
+            "name": "webfetch",
+            "kind": "web",
+            "arguments": {
+              "url": "https://example.com/changelog",
+              "format": "markdown"
+            }
+          },
+          {
+            "type": "tool_call",
+            "id": "call_patch_1",
+            "name": "patch",
+            "kind": "edit",
+            "arguments": {
+              "patchText": "*** Begin Patch\n*** Update File: src/widget.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
+            }
+          }
+        ],
+        "t": 2000
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_fetch_1",
+        "name": "webfetch",
+        "is_error": false,
+        "content": [
+          {
+            "type": "text",
+            "text": "# Changelog\n- 2.0: new widgets"
+          },
+          {
+            "type": "image",
+            "omitted": true,
+            "mime": "image/png"
+          },
+          {
+            "type": "text",
+            "text": "[file: report.pdf]"
+          }
+        ],
+        "t": 3000
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_patch_1",
+        "name": "patch",
+        "is_error": false,
+        "content": [
+          {
+            "type": "text",
+            "text": "Applied"
+          }
+        ],
+        "t": 3500
+      },
+      {
+        "role": "event",
+        "event": "error",
+        "content": [
+          {
+            "type": "text",
+            "text": "Compaction failed: context too large"
+          }
+        ],
+        "t": 5000
+      }
+    ],
+    "subagents": [],
+    "redaction": null,
+    "license": "CC0-1.0"
+  },
+  "projectRoot": "/srv/work/widgets"
+}

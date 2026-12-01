@@ -2,7 +2,7 @@
 
 # traces.host
 
-A public library of high-quality coding-agent traces. The `traces` CLI finds local sessions from **Claude Code, Codex, Pi, OpenCode and Gemini CLI**, converts them to one standard format (`traces.host/v1`), redacts them on your machine, and uploads them as drafts. You review each draft on the site, publish it under **CC0**, and others can search, vote on, collect and export the traces as datasets.
+A public library of high-quality coding-agent traces. The `traces` CLI finds local sessions from **Claude Code, Codex, Pi, OpenCode, Gemini CLI and Traces Code**, converts them to one standard format (`traces.host/v1`), redacts them on your machine, and uploads them as drafts. You review each draft on the site, publish it under **CC0**, and others can search, vote on, collect and export the traces as datasets.
 
 > Redaction is thorough, but **use at your own risk**: review every draft before publishing.
 
@@ -12,15 +12,19 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 |---|---|
 | `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
 | `apps/worker` | pg-boss jobs: trace processing (validation, indexing; no redaction), exports, reputation, cleanup |
+| `apps/gateway` | Inference gateway for Traces Code: signed requests, usage limits and credit, routing to admin-configured providers |
+| `apps/agent` | Traces Code, our OpenCode fork: upstream pin, patches and overlay ([README](apps/agent/README.md)) |
 | `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
-| `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli |
+| `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli, traces-code |
 | `packages/redact` | Redaction engine: identity hints, secret rules (betterleaks port), entropy, PII, paths, NER hook, verification |
 | `packages/redact-ner` | Local NER backends for the CLI (bert-base-NER `small`, openai/privacy-filter `large`) via onnxruntime-node |
 | `packages/pricing` | Model price list (generated from LiteLLM + models.dev) and trace cost estimates |
 | `packages/core-server` | DB schema (Drizzle/Postgres), services, search, ranking, exports, storage, queue |
 | `packages/api-contract` | Shared REST request/response schemas |
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
-| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md), [DEPLOY](docs/DEPLOY.md) |
+| `packages/agent-protocol` | Shared by Traces Code and the gateway: request signing, gateway tokens, session keys, wire types |
+| `packages/agent-core` | Traces Code's sign-in and gateway client, bundled into the agent |
+| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md), [DEPLOY](docs/DEPLOY.md), [AGENT_PLAN](docs/AGENT_PLAN.md) |
 
 ## Development
 

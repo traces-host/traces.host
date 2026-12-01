@@ -1,0 +1,51 @@
+diff --git a/packages/cli/src/services/service-config.ts b/packages/cli/src/services/service-config.ts
+index a90ac2812d..895c3cb01c 100644
+--- a/packages/cli/src/services/service-config.ts
++++ b/packages/cli/src/services/service-config.ts
+@@ -62,9 +62,10 @@ export function defaultPort(channel = OPENCODE_CHANNEL, platform = process.platf
+   return port
+ }
+ 
++// traces-code: two above OpenCode's 0xC0DE and 0xC0DF (0x70E0 and 0x70E1 on Windows), so both servers can run.
+ function channelPort(channel: string) {
+-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
+-  if (channel === "local") return 0xc0df
++  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0e0
++  if (channel === "local") return 0xc0e1
+   return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
+ }
+ 
+diff --git a/packages/cli/test/service.test.ts b/packages/cli/test/service.test.ts
+index 7e37142f1b..bf8d2bd310 100644
+--- a/packages/cli/test/service.test.ts
++++ b/packages/cli/test/service.test.ts
+@@ -22,20 +22,20 @@ import { testEffect } from "../../core/test/lib/effect"
+ const it = testEffect(NodeFileSystem.layer)
+ 
+ test("managed service ports are stable per installation channel", () => {
+-  expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("next", "linux")).toBe(0xc0de)
+-  expect(ServiceConfig.defaultPort("local", "linux")).toBe(0xc0df)
+-  expect(ServiceConfig.defaultPort("latest", "darwin")).toBe(0xc0de)
++  expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0xc0e0)
++  expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0xc0e0)
++  expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0xc0e0)
++  expect(ServiceConfig.defaultPort("next", "linux")).toBe(0xc0e0)
++  expect(ServiceConfig.defaultPort("local", "linux")).toBe(0xc0e1)
++  expect(ServiceConfig.defaultPort("latest", "darwin")).toBe(0xc0e0)
+   expect(ServiceConfig.defaultPort("preview-a", "linux")).toBe(ServiceConfig.defaultPort("preview-a", "linux"))
+   expect(ServiceConfig.defaultPort("preview-a", "linux")).not.toBe(ServiceConfig.defaultPort("preview-b", "linux"))
+ })
+ 
+ test("managed service ports on Windows stay below the ranges Windows and WSL reserve", () => {
+-  expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x70de)
+-  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x70de)
+-  expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x70df)
++  expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x70e0)
++  expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x70e0)
++  expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x70e1)
+   const ports = Array.from({ length: 200 }, (_, index) => ({
+     windows: ServiceConfig.defaultPort(`preview-${index}`, "win32"),
+     linux: ServiceConfig.defaultPort(`preview-${index}`, "linux"),

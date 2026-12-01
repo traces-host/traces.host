@@ -1,6 +1,7 @@
-import { cp, mkdir, utimes } from "node:fs/promises";
+import { cp, mkdir, readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { SessionBundle } from "../src/adapters/traces-code-convert.js";
 import {
   adapters,
   detectAgents,
@@ -9,6 +10,7 @@ import {
   type SessionRef,
 } from "../src/index.js";
 import { FIXTURES, tempDir } from "./helpers.js";
+import { openTracesCodeDb, writeSession } from "./traces-code-db.js";
 
 /**
  * Lays out every agent's fixture under a fake home directory at the agents' default locations
@@ -32,6 +34,13 @@ async function fakeHome(): Promise<string> {
     join(home, ".local", "share", "opencode", "storage"),
     { recursive: true },
   );
+  await mkdir(join(home, ".local", "share", "traces-code"), { recursive: true });
+  const db = await openTracesCodeDb(join(home, ".local", "share", "traces-code", "opencode.db"));
+  const bundle = JSON.parse(
+    await readFile(join(FIXTURES, "traces-code", "revert.bundle.json"), "utf8"),
+  ) as SessionBundle;
+  writeSession(db, bundle.root);
+  db.close();
   return home;
 }
 
@@ -78,7 +87,14 @@ describe("discoverSessions", () => {
 
   it("finds sessions for every agent at default locations", () => {
     const agents = new Set(refs.map((r) => r.agent));
-    expect([...agents].sort()).toEqual(["claude-code", "codex", "gemini-cli", "opencode", "pi"]);
+    expect([...agents].sort()).toEqual([
+      "claude-code",
+      "codex",
+      "gemini-cli",
+      "opencode",
+      "pi",
+      "traces-code",
+    ]);
   });
 
   it("sorts newest first across agents", () => {
@@ -123,6 +139,7 @@ describe("detectAgents", () => {
       ["pi", true],
       ["opencode", true],
       ["gemini-cli", true],
+      ["traces-code", true],
     ]);
     expect(found.find((a) => a.agent === "codex")?.path).toBe(join(home, ".codex", "sessions"));
     const none = await detectAgents({ home: empty, env: {}, agents: ["codex", "gemini-cli"] });
@@ -142,6 +159,7 @@ describe("public surface", () => {
       ["pi", "pi"],
       ["opencode", "opencode"],
       ["gemini-cli", "gemini-cli"],
+      ["traces-code", "traces-code"],
     ]);
   });
 });

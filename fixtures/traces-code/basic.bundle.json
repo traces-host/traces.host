@@ -1,0 +1,548 @@
+{
+  "agentVersion": "0.1.0",
+  "projectRoot": "/home/dev/projects/demo",
+  "root": {
+    "info": {
+      "id": "ses_7f00aa01root",
+      "projectID": "prj_demo",
+      "agent": "build",
+      "model": { "id": "tc-sonnet", "providerID": "traces" },
+      "cost": 0.0611,
+      "tokens": {
+        "input": 5200,
+        "output": 610,
+        "reasoning": 90,
+        "cache": { "read": 15000, "write": 900 }
+      },
+      "outcome": "succeeded",
+      "time": {
+        "created": 1764547200000,
+        "updated": 1764547500000,
+        "busy": 1764547440000,
+        "idle": 1764547500000
+      },
+      "title": "Fix the flaky date parser test",
+      "location": { "directory": "/home/dev/projects/demo" }
+    },
+    "messages": [
+      {
+        "id": "msg_0001",
+        "type": "agent-switched",
+        "agent": "build",
+        "time": { "created": 1764547200100 }
+      },
+      {
+        "id": "msg_0002",
+        "type": "model-switched",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "time": { "created": 1764547200100 }
+      },
+      {
+        "id": "msg_0003",
+        "type": "user",
+        "text": "The date parser test fails on CI. Can you fix it?",
+        "files": [
+          {
+            "data": "iVBORw0KGgo=",
+            "mime": "image/png",
+            "source": { "type": "inline" },
+            "name": "screenshot.png"
+          },
+          {
+            "data": "aGVsbG8gd29ybGQ=",
+            "mime": "text/plain",
+            "source": { "type": "inline" },
+            "name": "ci-log.txt"
+          }
+        ],
+        "time": { "created": 1764547201000 }
+      },
+      {
+        "id": "msg_0004",
+        "type": "system",
+        "text": "<system-update>The working tree has uncommitted changes.</system-update>",
+        "description": "Working tree status",
+        "time": { "created": 1764547201001 }
+      },
+      {
+        "id": "msg_0005",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "content": [
+          {
+            "type": "reasoning",
+            "text": "Let me read the failing test first.",
+            "time": { "created": 1764547202000, "completed": 1764547202500 }
+          },
+          { "type": "text", "text": "I'll look at the test." },
+          {
+            "type": "tool",
+            "id": "call_read_1",
+            "name": "read",
+            "executed": true,
+            "state": {
+              "status": "completed",
+              "input": { "path": "src/date.test.ts" },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "1 | import { parseDate } from './date'\n2 | test('parses', () => expect(parseDate('2024-02-30')).toBeNull())"
+                }
+              ],
+              "metadata": { "lines": 2 }
+            },
+            "time": { "created": 1764547203000, "ran": 1764547203010, "completed": 1764547203100 }
+          },
+          {
+            "type": "tool",
+            "id": "call_grep_1",
+            "name": "grep",
+            "executed": true,
+            "state": {
+              "status": "completed",
+              "input": { "pattern": "parseDate", "path": "src" },
+              "content": [
+                { "type": "text", "text": "src/date.ts:3: export function parseDate(s: string)" }
+              ]
+            },
+            "time": { "created": 1764547203000, "ran": 1764547203020, "completed": 1764547203200 }
+          }
+        ],
+        "finish": "tool-calls",
+        "cost": 0.0123,
+        "tokens": {
+          "input": 1200,
+          "output": 80,
+          "reasoning": 40,
+          "cache": { "read": 3000, "write": 500 }
+        },
+        "time": {
+          "created": 1764547202000,
+          "firstToken": 1764547202200,
+          "streamed": 1764547203000,
+          "completed": 1764547203300
+        }
+      },
+      {
+        "id": "msg_0006",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "content": [
+          { "type": "text", "text": "Found it: invalid days roll over." },
+          {
+            "type": "tool",
+            "id": "call_edit_1",
+            "name": "edit",
+            "state": {
+              "status": "completed",
+              "input": {
+                "path": "src/date.ts",
+                "oldString": "return d",
+                "newString": "return isValid(d) ? d : null"
+              },
+              "content": [{ "type": "text", "text": "Edited src/date.ts" }]
+            },
+            "time": { "created": 1764547210000, "completed": 1764547210100 }
+          },
+          {
+            "type": "tool",
+            "id": "call_shell_1",
+            "name": "shell",
+            "state": {
+              "status": "error",
+              "input": { "command": "pnpm vitest run src/date.test.ts" },
+              "error": { "type": "tool.failed", "message": "Command exited with code 1" },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "FAIL src/date.test.ts > parses\nAssertionError: expected Date to be null"
+                }
+              ]
+            },
+            "time": { "created": 1764547210000, "ran": 1764547210200, "completed": 1764547215000 }
+          },
+          {
+            "type": "tool",
+            "id": "call_shell_2",
+            "name": "shell",
+            "state": {
+              "status": "error",
+              "input": { "command": "pnpm lint" },
+              "error": { "type": "aborted", "message": "The user declined this tool call" }
+            },
+            "time": { "created": 1764547210000, "completed": 1764547210300 }
+          }
+        ],
+        "finish": "tool-calls",
+        "cost": 0.0151,
+        "tokens": {
+          "input": 900,
+          "output": 150,
+          "reasoning": 0,
+          "cache": { "read": 4200, "write": 100 }
+        },
+        "time": { "created": 1764547209000, "completed": 1764547215100 }
+      },
+      {
+        "id": "msg_0007",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "content": [
+          {
+            "type": "tool",
+            "id": "call_sub_1",
+            "name": "subagent",
+            "state": {
+              "status": "completed",
+              "input": {
+                "agent": "explore",
+                "description": "Find other date uses",
+                "prompt": "Find other callers of parseDate."
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "The subagent is working in the background (sessionID: ses_7f00aa02child)."
+                }
+              ],
+              "metadata": { "sessionID": "ses_7f00aa02child", "status": "running" }
+            },
+            "time": { "created": 1764547216000, "completed": 1764547216100 }
+          },
+          {
+            "type": "tool",
+            "id": "call_todo_1",
+            "name": "todowrite",
+            "state": {
+              "status": "completed",
+              "input": { "todos": [{ "content": "Fix rollover", "status": "completed" }] },
+              "content": [{ "type": "text", "text": "1 todo" }]
+            },
+            "time": { "created": 1764547216000, "completed": 1764547216050 }
+          }
+        ],
+        "finish": "tool-calls",
+        "cost": 0.004,
+        "tokens": {
+          "input": 300,
+          "output": 60,
+          "reasoning": 0,
+          "cache": { "read": 4300, "write": 0 }
+        },
+        "time": { "created": 1764547215500, "completed": 1764547216200 }
+      },
+      {
+        "id": "msg_0008",
+        "type": "synthetic",
+        "text": "<background-result kind=\"subagent\" id=\"ses_7f00aa02child\" state=\"idle\">\nOnly src/date.ts calls parseDate.\n</background-result>",
+        "description": "Subagent finished",
+        "time": { "created": 1764547230000 }
+      },
+      {
+        "id": "msg_0009",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "content": [
+          { "type": "text", "text": "Fixed: invalid dates now return null and the test passes." }
+        ],
+        "finish": "stop",
+        "cost": 0.003,
+        "tokens": {
+          "input": 200,
+          "output": 40,
+          "reasoning": 0,
+          "cache": { "read": 4400, "write": 0 }
+        },
+        "time": { "created": 1764547231000, "completed": 1764547232000 }
+      },
+      {
+        "id": "msg_0010",
+        "type": "idle",
+        "outcome": "succeeded",
+        "time": { "created": 1764547232001 }
+      },
+      {
+        "id": "msg_0011",
+        "type": "shell",
+        "shellID": "sh_01",
+        "command": "pnpm test",
+        "status": "exited",
+        "exit": 0,
+        "output": { "output": "All tests passed", "cursor": 16, "size": 16, "truncated": false },
+        "time": { "created": 1764547300000, "completed": 1764547305000 }
+      },
+      {
+        "id": "msg_0012",
+        "type": "synthetic",
+        "text": "<background-result kind=\"shell\" id=\"sh_01\" state=\"exited\">\nAll tests passed\n</background-result>",
+        "time": { "created": 1764547305001 }
+      },
+      {
+        "id": "msg_0013",
+        "type": "user",
+        "text": "Great. Also handle leap years.",
+        "skills": [
+          { "id": "skl_testing", "name": "testing", "text": "Always run the full suite." }
+        ],
+        "time": { "created": 1764547400000 }
+      },
+      {
+        "id": "msg_0014",
+        "type": "skill",
+        "skill": "skl_testing",
+        "name": "testing",
+        "text": "# Testing skill\nAlways run the full suite before finishing.",
+        "time": { "created": 1764547400001 }
+      },
+      {
+        "id": "msg_0015",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-sonnet", "providerID": "traces" },
+        "content": [
+          { "type": "reasoning", "text": "   " },
+          {
+            "type": "tool",
+            "id": "call_read_2",
+            "name": "read",
+            "state": { "status": "streaming", "input": "{\"path\": \"src/da" },
+            "time": { "created": 1764547402000 }
+          }
+        ],
+        "error": { "type": "aborted", "message": "Step interrupted" },
+        "cost": 0.001,
+        "tokens": {
+          "input": 100,
+          "output": 5,
+          "reasoning": 0,
+          "cache": { "read": 4500, "write": 0 }
+        },
+        "time": { "created": 1764547401000, "completed": 1764547403000 }
+      },
+      {
+        "id": "msg_0016",
+        "type": "idle",
+        "outcome": "interrupted",
+        "time": { "created": 1764547403001 }
+      },
+      {
+        "id": "msg_0017",
+        "type": "model-switched",
+        "model": { "id": "tc-opus", "providerID": "traces" },
+        "previous": { "id": "tc-sonnet", "providerID": "traces" },
+        "time": { "created": 1764547410000 }
+      },
+      {
+        "id": "msg_0018",
+        "type": "compaction",
+        "status": "completed",
+        "reason": "auto",
+        "model": { "id": "tc-opus", "providerID": "traces" },
+        "summary": "The user asked to fix a flaky date parser test; invalid dates now return null.",
+        "cost": 0.02,
+        "tokens": {
+          "input": 2400,
+          "output": 200,
+          "reasoning": 50,
+          "cache": { "read": 0, "write": 300 }
+        },
+        "time": { "created": 1764547411000 }
+      },
+      {
+        "id": "msg_0019",
+        "type": "user",
+        "text": "Continue with leap years.",
+        "time": { "created": 1764547420000 }
+      },
+      {
+        "id": "msg_0020",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-opus", "providerID": "traces" },
+        "content": [
+          {
+            "type": "tool",
+            "id": "call_q_1",
+            "name": "question",
+            "state": {
+              "status": "completed",
+              "input": { "questions": [{ "question": "Use the Gregorian rule?" }] },
+              "content": [{ "type": "text", "text": "Yes" }]
+            },
+            "time": { "created": 1764547421000, "completed": 1764547425000 }
+          },
+          {
+            "type": "tool",
+            "id": "call_mcp_1",
+            "name": "calendar_lookup_holidays",
+            "state": {
+              "status": "running",
+              "input": { "year": 2024 },
+              "metadata": {}
+            },
+            "time": { "created": 1764547426000, "ran": 1764547426100 }
+          },
+          { "type": "text", "text": "Leap years are handled now." }
+        ],
+        "finish": "stop",
+        "cost": 0.0057,
+        "tokens": {
+          "input": 500,
+          "output": 75,
+          "reasoning": 50,
+          "cache": { "read": 0, "write": 0 }
+        },
+        "time": { "created": 1764547421000, "completed": 1764547430000 }
+      },
+      {
+        "id": "msg_0021",
+        "type": "assistant",
+        "agent": "build",
+        "model": { "id": "tc-opus", "providerID": "traces" },
+        "content": [],
+        "error": { "type": "provider.error", "message": "Upstream overloaded" },
+        "cost": 0.0002,
+        "tokens": { "input": 10, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+        "time": { "created": 1764547440000, "completed": 1764547441000 }
+      },
+      {
+        "id": "msg_0022",
+        "type": "idle",
+        "outcome": "failed",
+        "error": { "type": "provider.error", "message": "Upstream overloaded" },
+        "time": { "created": 1764547441001 }
+      }
+    ]
+  },
+  "descendants": [
+    {
+      "info": {
+        "id": "ses_7f00aa02child",
+        "parentID": "ses_7f00aa01root",
+        "projectID": "prj_demo",
+        "agent": "explore",
+        "model": { "id": "tc-haiku", "providerID": "traces" },
+        "cost": 0.002,
+        "tokens": {
+          "input": 400,
+          "output": 50,
+          "reasoning": 0,
+          "cache": { "read": 0, "write": 0 }
+        },
+        "time": { "created": 1764547216050, "updated": 1764547229000 },
+        "title": "Find other date uses",
+        "location": { "directory": "/home/dev/projects/demo" }
+      },
+      "messages": [
+        {
+          "id": "msg_c001",
+          "type": "user",
+          "text": "You are a subagent spawned by another session.\nFind other callers of parseDate.",
+          "time": { "created": 1764547216060 }
+        },
+        {
+          "id": "msg_c002",
+          "type": "assistant",
+          "agent": "explore",
+          "model": { "id": "tc-haiku", "providerID": "traces" },
+          "content": [
+            {
+              "type": "tool",
+              "id": "call_glob_1",
+              "name": "glob",
+              "state": {
+                "status": "completed",
+                "input": { "pattern": "src/**/*.ts" },
+                "content": [{ "type": "text", "text": "src/date.ts\nsrc/date.test.ts" }]
+              },
+              "time": { "created": 1764547217000, "completed": 1764547217100 }
+            }
+          ],
+          "finish": "tool-calls",
+          "cost": 0.001,
+          "tokens": {
+            "input": 250,
+            "output": 20,
+            "reasoning": 0,
+            "cache": { "read": 0, "write": 0 }
+          },
+          "time": { "created": 1764547216500, "completed": 1764547217200 }
+        },
+        {
+          "id": "msg_c003",
+          "type": "assistant",
+          "agent": "explore",
+          "model": { "id": "tc-haiku", "providerID": "traces" },
+          "content": [{ "type": "text", "text": "Only src/date.ts calls parseDate." }],
+          "finish": "stop",
+          "cost": 0.001,
+          "tokens": {
+            "input": 150,
+            "output": 30,
+            "reasoning": 0,
+            "cache": { "read": 0, "write": 0 }
+          },
+          "time": { "created": 1764547228000, "completed": 1764547229000 }
+        },
+        {
+          "id": "msg_c004",
+          "type": "idle",
+          "outcome": "succeeded",
+          "time": { "created": 1764547229001 }
+        }
+      ]
+    },
+    {
+      "info": {
+        "id": "ses_7f00aa03grand",
+        "parentID": "ses_7f00aa02child",
+        "projectID": "prj_demo",
+        "agent": "general",
+        "cost": 0,
+        "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+        "time": { "created": 1764547218000, "updated": 1764547219000 },
+        "location": { "directory": "/home/dev/projects/demo" }
+      },
+      "messages": [
+        {
+          "id": "msg_g001",
+          "type": "user",
+          "text": "Double-check the test helpers.",
+          "time": { "created": 1764547218100 }
+        },
+        {
+          "id": "msg_g002",
+          "type": "assistant",
+          "agent": "general",
+          "model": { "id": "tc-haiku", "providerID": "traces" },
+          "content": [{ "type": "text", "text": "Helpers look fine." }],
+          "finish": "stop",
+          "time": { "created": 1764547218500, "completed": 1764547219000 }
+        }
+      ]
+    },
+    {
+      "info": {
+        "id": "ses_7f00aa04orphan",
+        "parentID": "ses_not_in_bundle",
+        "projectID": "prj_demo",
+        "cost": 0,
+        "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
+        "time": { "created": 1764547218000, "updated": 1764547219000 },
+        "location": { "directory": "/home/dev/projects/demo" }
+      },
+      "messages": [
+        {
+          "id": "msg_o001",
+          "type": "user",
+          "text": "Orphan child; never nested.",
+          "time": { "created": 1764547218100 }
+        }
+      ]
+    }
+  ]
+}

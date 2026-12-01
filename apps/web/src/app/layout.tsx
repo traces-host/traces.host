@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: { default: "traces.host — open coding-agent traces", template: "%s · traces.host" },
   description:
-    "A public, CC0 library of high-quality coding-agent traces from Claude Code, Codex, Pi, OpenCode and Gemini CLI — redacted locally, searchable, downloadable and exportable as datasets.",
+    "A public, CC0 library of high-quality coding-agent traces from Claude Code, Codex, Pi, OpenCode, Gemini CLI and Traces Code — redacted locally, searchable, downloadable and exportable as datasets.",
   applicationName: "traces.host",
   openGraph: { type: "website", siteName: "traces.host", url: appUrl },
   twitter: { card: "summary" },

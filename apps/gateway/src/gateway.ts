@@ -1,0 +1,545 @@
+/**
+ * The agent-only inference gateway as a WHATWG handler: `(Request, ctx) => Promise<Response>`.
+ * Every dependency (runtime service, clock, upstream fetch, config, logger) is injected, so
+ * tests drive it directly with PGlite and a fake fetch; `node.ts` adapts it to `node:http`.
+ *
+ * Privacy: request and response bodies, prompts and decrypted keys are never logged or stored.
+ * Logs carry ids, model, provider, key id, status, durations and token counts only.
+ */
+import { randomUUID } from "node:crypto";
+import { GATEWAY_PATHS } from "@traces-host/agent-protocol";
+import {
+  buildCatalog,
+  type Clock,
+  costMicros,
+  type InferenceRuntimeService,
+  type InferenceSnapshot,
+  type Logger,
+  type schema,
+  type TokenCounts,
+  WINDOW_KINDS,
+} from "@traces-host/core-server";
+import { type AuthOk, authenticate } from "./auth.js";
+import {
+  AffinityStore,
+  Cooldowns,
+  KeyCache,
+  KeyTouches,
+  SnapshotCache,
+  UserStateCache,
+} from "./caches.js";
+import type { GatewayConfig } from "./config.js";
+import { errorResponse, json, jsonBytes, notFound, sse } from "./http.js";
+import {
+  chatTransform,
+  passthroughTransform,
+  readAll,
+  relay,
+  type StreamTransform,
+  type UsageStatus,
+} from "./relay.js";
+import { createAttemptPlanner, type Target } from "./routing.js";
+import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
+import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
+import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
+import {
+  buildUpstreamRequest,
+  callUpstream,
+  discard,
+  retryAfterMs,
+  upstreamErrorMessage,
+} from "./upstream.js";
+
+/** The runtime functions the gateway uses (`createInferenceRuntimeService` provides them). */
+export type GatewayRuntime = Pick<
+  InferenceRuntimeService,
+  | "loadSnapshot"
+  | "openKey"
+  | "userState"
+  | "recordUsage"
+  | "getAffinity"
+  | "setAffinity"
+  | "touchAffinity"
+  | "nextRoundRobin"
+  | "markKeyInvalid"
+  | "touchKeys"
+  | "usageFor"
+>;
+
+export interface GatewayDeps {
+  runtime: GatewayRuntime;
+  clock: Clock;
+  fetch: typeof fetch;
+  config: GatewayConfig;
+  logger: Logger;
+  /** Seeds provider choice for requests without a session (default Math.random). */
+  random?: () => number;
+  /** Message ids for translated responses (default random). */
+  newMessageId?: () => string;
+}
+
+export interface RequestContext {
+  /** Fires when the client disconnects. Defaults to `request.signal`. */
+  signal?: AbortSignal;
+}
+
+export interface Gateway {
+  handle(request: Request, ctx?: RequestContext): Promise<Response>;
+  /** Starts the periodic key-usage flush. */
+  start(): void;
+  /** Requests admitted and not yet recorded (streams included). */
+  activeRequests(): number;
+  /** Resolves once background writes (usage, affinity) have settled. */
+  idle(): Promise<void>;
+  /** Stops timers, waits for background writes and flushes key stamps. */
+  close(): Promise<void>;
+  /** Forces the next request to reload the runtime snapshot. */
+  invalidateSnapshot(): void;
+}
+
+/** Cooldowns (ms) by failure kind (docs/AGENT_PLAN.md §4.3). */
+const COOLDOWN_RATE_LIMIT_MS = 30_000;
+const COOLDOWN_FAILURE_MS = 10_000;
+const COOLDOWN_UNREADABLE_KEY_MS = 5 * 60_000;
+const MAX_RETRY_AFTER_MS = 60 * 60_000;
+/** Non-streaming upstream bodies are buffered; anything larger is an upstream bug. */
+const MAX_UPSTREAM_JSON_BYTES = 64 * 1024 * 1024;
+
+type Route = "health" | "catalog" | "usage" | "infer";
+
+function matchRoute(method: string, path: string): Route | null {
+  if (method === "GET" && path === GATEWAY_PATHS.health) return "health";
+  if (method === "GET" && path === GATEWAY_PATHS.catalog) return "catalog";
+  if (method === "GET" && path === GATEWAY_PATHS.usage) return "usage";
+  if (method === "POST" && path === GATEWAY_PATHS.infer) return "infer";
+  return null;
+}
+
+export function createGateway(deps: GatewayDeps): Gateway {
+  const { runtime, clock, config, logger } = deps;
+  const random = deps.random ?? Math.random;
+  const newMessageId = deps.newMessageId ?? (() => `msg_tc_${randomUUID().replace(/-/g, "")}`);
+
+  const keys = new KeyCache((sealed) => runtime.openKey(sealed));
+  const snapshots = new SnapshotCache(
+    async () => {
+      const s = await runtime.loadSnapshot();
+      keys.retain(s);
+      return s;
+    },
+    clock,
+    config.snapshotTtlMs,
+    logger,
+  );
+  const userStates = new UserStateCache(runtime, clock, config.userStateTtlMs);
+  const cooldowns = new Cooldowns(clock);
+  const touches = new KeyTouches(runtime, clock, logger);
+  const affinity = new AffinityStore(
+    runtime,
+    clock,
+    config.affinityCacheSize,
+    config.affinityTouchIntervalMs,
+  );
+  const inflight = new Map<string, number>();
+  const background = new Set<Promise<unknown>>();
+  let flushTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Runs a write without delaying the response; `idle()`/`close()` wait for it. */
+  function track(p: Promise<unknown>, what: string): void {
+    const q = p.catch((err) => logger.error({ err }, `${what} failed`));
+    background.add(q);
+    q.finally(() => background.delete(q));
+  }
+
+  async function handle(request: Request, ctx: RequestContext = {}): Promise<Response> {
+    const url = new URL(request.url);
+    const route = matchRoute(request.method.toUpperCase(), url.pathname);
+    if (!route) return notFound();
+    if (route === "health") return json(200, { ok: true });
+    try {
+      const auth = await authenticate(request, url, config, clock.now());
+      if (!auth.ok) return auth.response;
+      if (route === "catalog") return json(200, buildCatalog(await snapshots.get()));
+      if (route === "usage") {
+        const usage = await runtime.usageFor(auth.userId);
+        if (!usage) return errorResponse("blocked", "Inference is not available for this account");
+        return json(200, usage);
+      }
+      return await infer(request, auth, ctx.signal ?? request.signal);
+    } catch (err) {
+      logger.error({ err, route }, "gateway request failed");
+      return errorResponse("upstream_error", "Internal gateway error", {}, 500);
+    }
+  }
+
+  async function infer(request: Request, auth: AuthOk, signal: AbortSignal): Promise<Response> {
+    const startedAt = clock.now();
+    let body: AnthropicRequest;
+    try {
+      body = JSON.parse(new TextDecoder().decode(auth.body));
+    } catch {
+      return errorResponse("bad_request", "Request body must be JSON");
+    }
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof body.model !== "string" ||
+      !Array.isArray(body.messages)
+    ) {
+      return errorResponse("bad_request", "Expected an Anthropic Messages body");
+    }
+
+    const snap = await snapshots.get();
+    const model = snap.models.get(body.model);
+    if (!model?.enabled) {
+      return errorResponse("model_not_found", `Model ${body.model.slice(0, 64)} is not available`);
+    }
+    if (!snap.settings.enabled) {
+      return errorResponse("inference_disabled", "Free inference is switched off right now");
+    }
+    const state = await userStates.get(auth.userId, snap.settings);
+    if (!state || state.banned || state.blocked) {
+      return errorResponse("blocked", "Inference is not available for this account");
+    }
+    if ((inflight.get(auth.userId) ?? 0) >= snap.settings.maxConcurrentRequests) {
+      return errorResponse(
+        "too_many_concurrent",
+        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
+      );
+    }
+    const nowMs = startedAt.getTime();
+    // Credit is spent before the windows (docs/AGENT_PLAN.md §9): while the user has any, the
+    // windows don't gate the request. Recording takes the cost from credit first.
+    for (const kind of state.creditMicros > 0 ? [] : WINDOW_KINDS) {
+      const limit = state.limits[kind];
+      const w = state.windows[kind];
+      // The cached state can outlive its window; an elapsed window has nothing spent.
+      const live = w.resetsAt !== null && w.resetsAt.getTime() > nowMs;
+      const spent = live ? w.spentMicros : 0;
+      if (limit !== null && spent >= limit) {
+        return errorResponse(
+          "limit_reached",
+          kind === "5h" ? "5-hour usage limit reached" : "Weekly usage limit reached",
+          live && w.resetsAt
+            ? { window: kind, resetsAt: w.resetsAt.toISOString() }
+            : { window: kind },
+        );
+      }
+    }
+
+    inflight.set(auth.userId, (inflight.get(auth.userId) ?? 0) + 1);
+    const done = finisher({ auth, model, startedAt });
+    try {
+      return await dispatch({ request, auth, body, model, snap, signal, done });
+    } catch (err) {
+      done({ status: "error", httpStatus: 500, tokens: ZERO_TOKENS, target: null, attempts: 0 });
+      throw err;
+    }
+  }
+
+  interface Outcome {
+    status: UsageStatus;
+    httpStatus: number | null;
+    tokens: TokenCounts;
+    target: Target | null;
+    attempts: number;
+  }
+
+  /** Records one admitted request exactly once, then releases its concurrency slot. */
+  function finisher(r: { auth: AuthOk; model: schema.InferenceModelRow; startedAt: Date }) {
+    let finished = false;
+    return (o: Outcome) => {
+      if (finished) return;
+      finished = true;
+      const cost = costMicros(o.tokens, r.model);
+      const durationMs = Math.max(0, clock.now().getTime() - r.startedAt.getTime());
+      logger.info(
+        {
+          userId: r.auth.userId,
+          jti: r.auth.jti,
+          model: r.model.id,
+          provider: o.target?.provider.id ?? null,
+          keyId: o.target?.key.id ?? null,
+          status: o.status,
+          httpStatus: o.httpStatus,
+          attempts: o.attempts,
+          durationMs,
+          ...o.tokens,
+          costMicros: cost,
+        },
+        "infer",
+      );
+      const release = () => {
+        const n = (inflight.get(r.auth.userId) ?? 1) - 1;
+        if (n <= 0) inflight.delete(r.auth.userId);
+        else inflight.set(r.auth.userId, n);
+        userStates.invalidate(r.auth.userId);
+      };
+      track(
+        runtime
+          .recordUsage({
+            userId: r.auth.userId,
+            modelId: r.model.id,
+            providerId: o.target?.provider.id ?? null,
+            keyId: o.target?.key.id ?? null,
+            sessionKey: r.auth.session || null,
+            ...o.tokens,
+            costMicros: cost,
+            status: o.status,
+            httpStatus: o.httpStatus,
+            durationMs,
+            startedAt: r.startedAt,
+          })
+          .finally(release),
+        "recording usage",
+      );
+    };
+  }
+
+  async function dispatch(a: {
+    request: Request;
+    auth: AuthOk;
+    body: AnthropicRequest;
+    model: schema.InferenceModelRow;
+    snap: InferenceSnapshot;
+    signal: AbortSignal;
+    done: (o: Outcome) => void;
+  }): Promise<Response> {
+    const { auth, body, model, snap, signal, done } = a;
+    const pin = auth.session ? await affinity.get(auth.session, model.id) : null;
+    const planner = createAttemptPlanner({
+      snapshot: snap,
+      modelId: model.id,
+      sessionKey: auth.session,
+      pin,
+      isCoolingDown: (id) => cooldowns.active(id),
+      nextRoundRobin: (id) => runtime.nextRoundRobin(id),
+      random,
+    });
+    const anthropicBeta = a.request.headers.get("anthropic-beta");
+    let attempts = 0;
+    let last: Target | null = null;
+
+    while (attempts < config.maxAttempts) {
+      if (signal.aborted) return clientGone(done, last, attempts);
+      const target = await planner.next();
+      if (!target) break;
+      attempts++;
+      last = target;
+      const log = { model: model.id, provider: target.provider.id, keyId: target.key.id };
+
+      let apiKey: string;
+      try {
+        apiKey = keys.get(target.key);
+      } catch (err) {
+        // Wrong SECRETS_ENCRYPTION_KEY or a corrupt row: bench the key, don't invalidate it.
+        logger.error({ ...log, err }, "cannot open provider key");
+        cooldowns.set(target.key.id, COOLDOWN_UNREADABLE_KEY_MS);
+        continue;
+      }
+
+      const upstreamReq = buildUpstreamRequest({
+        provider: target.provider,
+        route: target.route,
+        model,
+        apiKey,
+        body,
+        anthropicBeta,
+      });
+      const r = await callUpstream(
+        deps.fetch,
+        upstreamReq,
+        signal,
+        config.upstreamHeadersTimeoutMs,
+      );
+      if (r.kind === "aborted") return clientGone(done, last, attempts);
+      if (r.kind === "timeout" || r.kind === "network") {
+        logger.warn(
+          { ...log, reason: r.kind, err: r.kind === "network" ? r.error : undefined },
+          "upstream failed; failing over",
+        );
+        cooldowns.set(target.key.id, COOLDOWN_FAILURE_MS);
+        continue;
+      }
+
+      const res = r.res;
+      if (res.ok) {
+        touches.add(target.key.id);
+        if (auth.session) {
+          track(
+            affinity.record({
+              sessionKey: auth.session,
+              modelId: model.id,
+              userId: auth.userId,
+              providerId: target.provider.id,
+              keyId: target.key.id,
+            }),
+            "saving session affinity",
+          );
+        }
+        return respond({ ...a, target, res, call: r, attempts });
+      }
+
+      r.detach();
+      const status = res.status;
+      if (status === 429 || status === 529) {
+        const wait = retryAfterMs(res.headers.get("retry-after"), clock.now().getTime());
+        cooldowns.set(target.key.id, Math.min(wait ?? COOLDOWN_RATE_LIMIT_MS, MAX_RETRY_AFTER_MS));
+        discard(res);
+        logger.warn({ ...log, httpStatus: status }, "upstream rate limited; failing over");
+        continue;
+      }
+      if (status === 401 || status === 403) {
+        discard(res);
+        logger.warn({ ...log, httpStatus: status }, "upstream rejected key; marking invalid");
+        // Local copy too, so this replica stops using it before the next snapshot reload.
+        target.key.status = "invalid";
+        try {
+          await runtime.markKeyInvalid(target.key.id, `Upstream returned HTTP ${status}`);
+        } catch (err) {
+          logger.error({ ...log, err }, "failed to mark key invalid");
+        }
+        continue;
+      }
+      if (status >= 500) {
+        discard(res);
+        cooldowns.set(target.key.id, COOLDOWN_FAILURE_MS);
+        logger.warn({ ...log, httpStatus: status }, "upstream error; failing over");
+        continue;
+      }
+
+      // Any other 4xx is about the request itself (too long, bad parameter): another key or
+      // provider would say the same, so the upstream's message goes back to the agent.
+      const message = await upstreamErrorMessage(res);
+      done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
+      return errorResponse(
+        "bad_request",
+        message ?? `Upstream rejected the request (HTTP ${status})`,
+        {},
+        status,
+      );
+    }
+
+    const code = attempts === 0 ? "no_capacity" : "upstream_error";
+    done({
+      status: "error",
+      httpStatus: code === "no_capacity" ? 503 : 502,
+      tokens: ZERO_TOKENS,
+      target: last,
+      attempts,
+    });
+    return code === "no_capacity"
+      ? errorResponse("no_capacity", "No capacity for this model right now. Try again shortly.")
+      : errorResponse("upstream_error", "The model provider failed. Try again shortly.");
+  }
+
+  function clientGone(done: (o: Outcome) => void, target: Target | null, attempts: number) {
+    done({ status: "aborted", httpStatus: null, tokens: ZERO_TOKENS, target, attempts });
+    // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    return new Response(null, { status: 499 });
+  }
+
+  async function respond(a: {
+    body: AnthropicRequest;
+    model: schema.InferenceModelRow;
+    signal: AbortSignal;
+    done: (o: Outcome) => void;
+    target: Target;
+    res: Response;
+    call: Extract<Awaited<ReturnType<typeof callUpstream>>, { kind: "response" }>;
+    attempts: number;
+  }): Promise<Response> {
+    const { target, res, call, done, attempts } = a;
+    const anthropic = target.provider.format === "anthropic";
+    const upstreamBody = res.body;
+    if (!upstreamBody) {
+      call.detach();
+      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      return errorResponse("upstream_error", "The model provider sent an empty response");
+    }
+
+    if (a.body.stream === true) {
+      const transform: StreamTransform = anthropic
+        ? passthroughTransform()
+        : chatTransform({ messageId: newMessageId(), model: a.model.id });
+      return sse(
+        relay({
+          upstream: upstreamBody,
+          transform,
+          abort: call.abort,
+          clientSignal: a.signal,
+          idleTimeoutMs: config.upstreamIdleTimeoutMs,
+          onDone: (status) => {
+            call.detach();
+            done({ status, httpStatus: res.status, tokens: transform.tokens, target, attempts });
+          },
+        }),
+      );
+    }
+
+    let raw: Uint8Array;
+    try {
+      raw = await readAll(upstreamBody, config.upstreamIdleTimeoutMs, MAX_UPSTREAM_JSON_BYTES);
+    } catch {
+      call.abort.abort();
+      call.detach();
+      if (a.signal.aborted) return clientGone(done, target, attempts);
+      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      return errorResponse("upstream_error", "The model provider's response failed");
+    }
+    call.detach();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(raw));
+    } catch {
+      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      return errorResponse("upstream_error", "The model provider sent an invalid response");
+    }
+    if (anthropic) {
+      const usage = new AnthropicUsageObserver();
+      usage.observeMessage(parsed);
+      done({
+        status: usage.completed ? "ok" : "error",
+        httpStatus: res.status,
+        tokens: usage.tokens,
+        target,
+        attempts,
+      });
+      return jsonBytes(200, raw);
+    }
+    const out = chatCompletionToAnthropic(parsed as ChatCompletion, {
+      messageId: newMessageId(),
+      model: a.model.id,
+    });
+    done({ status: "ok", httpStatus: res.status, tokens: out.tokens, target, attempts });
+    return json(200, out.body);
+  }
+
+  async function idle(): Promise<void> {
+    while (background.size > 0) await Promise.allSettled([...background]);
+  }
+
+  return {
+    handle,
+    start() {
+      if (flushTimer) return;
+      flushTimer = setInterval(() => void touches.flush(), config.keyTouchFlushMs);
+      flushTimer.unref?.();
+    },
+    activeRequests() {
+      let n = 0;
+      for (const v of inflight.values()) n += v;
+      return n;
+    },
+    idle,
+    async close() {
+      if (flushTimer) clearInterval(flushTimer);
+      flushTimer = null;
+      await idle();
+      await touches.flush();
+    },
+    invalidateSnapshot() {
+      snapshots.invalidate();
+    },
+  };
+}

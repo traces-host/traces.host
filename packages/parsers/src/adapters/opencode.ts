@@ -24,6 +24,7 @@ import {
   str,
   toMs,
 } from "../util/fs.js";
+import { loadSqlite, openDb, tableNames } from "../util/sqlite.js";
 import { type KindTable, toolArguments, toolKind } from "../util/tools.js";
 import { Warnings } from "../util/warnings.js";
 import { type AdapterImpl, addExtra, firstPromptLine } from "./common.js";
@@ -65,35 +66,6 @@ const KNOWN_PARTS = new Set([
 ]);
 
 type Rec = Record<string, unknown>;
-type SqliteModule = typeof import("node:sqlite");
-
-let sqlite: SqliteModule | null | undefined;
-
-/** Loads node:sqlite lazily, silencing its ExperimentalWarning on Node versions that emit it. */
-async function loadSqlite(): Promise<SqliteModule | null> {
-  if (sqlite !== undefined) return sqlite;
-  const original = process.emitWarning;
-  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
-    const type =
-      typeof rest[0] === "string" ? rest[0] : isRecord(rest[0]) ? str(rest[0].type) : null;
-    const name = warning instanceof Error ? warning.name : type;
-    if (
-      name === "ExperimentalWarning" &&
-      /sqlite/i.test(String(warning instanceof Error ? warning.message : warning))
-    )
-      return;
-    return (original as (...a: unknown[]) => void).call(process, warning, ...rest);
-  }) as typeof process.emitWarning;
-  try {
-    sqlite = await import("node:sqlite");
-  } catch {
-    sqlite = null;
-  } finally {
-    process.emitWarning = original;
-  }
-  return sqlite;
-}
-
 function dataDir(env: DiscoverEnv): string {
   return join(env.env.XDG_DATA_HOME || join(env.home, ".local", "share"), "opencode");
 }
@@ -108,18 +80,10 @@ async function dbPaths(env: DiscoverEnv): Promise<string[]> {
   return out.sort();
 }
 
-function openDb(mod: SqliteModule, path: string): DatabaseSync {
-  return new mod.DatabaseSync(path, { readOnly: true });
-}
-
 type Schema = "current" | "v2" | "unknown";
 
 function detectSchema(db: DatabaseSync, w: Warnings | null): Schema {
-  const tables = new Set(
-    (
-      db.prepare("select name from sqlite_master where type = 'table'").all() as { name: string }[]
-    ).map((r) => r.name),
-  );
+  const tables = tableNames(db);
   const hasV2 =
     tables.has("session_v2") ||
     tables.has("session_part") ||

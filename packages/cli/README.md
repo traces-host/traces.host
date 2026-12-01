@@ -1,7 +1,7 @@
 # traces
 
-`traces` finds your local coding-agent sessions (Claude Code, Codex CLI, Pi, OpenCode and
-Gemini CLI), converts them to the standard `traces.host/v1` format, **redacts them on your
+`traces` finds your local coding-agent sessions (Claude Code, Codex CLI, Pi, OpenCode, Gemini
+CLI and Traces Code), converts them to the standard `traces.host/v1` format, **redacts them on your
 machine** and uploads them to [traces.host](https://traces.host) as private drafts.
 
 ```sh

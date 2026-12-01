@@ -1,0 +1,276 @@
+diff --git a/packages/cli/test/debug-config.test.ts b/packages/cli/test/debug-config.test.ts
+index 8c0c43993b..d678eee11a 100644
+--- a/packages/cli/test/debug-config.test.ts
++++ b/packages/cli/test/debug-config.test.ts
+@@ -21,7 +21,7 @@ describe("debug config command", () => {
+   test("prints config entries from the invoking directory without reordering permissions", async () => {
+     const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-debug-config-"))
+     const project = path.join(import.meta.dir, "..")
+-    const registration = path.join(root, "state", "opencode", "service-local.json")
++    const registration = path.join(root, "state", "traces-code", "service-local.json")
+     const entries = [
+       {
+         type: "document",
+diff --git a/packages/cli/test/debug-heap-dump.test.ts b/packages/cli/test/debug-heap-dump.test.ts
+index 58ac7c24d0..15065300c0 100644
+--- a/packages/cli/test/debug-heap-dump.test.ts
++++ b/packages/cli/test/debug-heap-dump.test.ts
+@@ -69,7 +69,7 @@ test("fails without starting a server when none is registered", async () => {
+ 
+   expect(result.stderr).toContain("No background server is running")
+   expect(result.code).toBe(1)
+-  expect(await Bun.file(path.join(root.path, "state", "opencode", ServiceConfig.filename())).exists()).toBe(false)
++  expect(await Bun.file(path.join(root.path, "state", "traces-code", ServiceConfig.filename())).exists()).toBe(false)
+ })
+ 
+ test("explains when the server predates heap dumps", async () => {
+@@ -99,7 +99,7 @@ function fake(handle: (request: Request) => Response) {
+ }
+ 
+ async function register(root: string, url: string) {
+-  const file = path.join(root, "state", "opencode", ServiceConfig.filename())
++  const file = path.join(root, "state", "traces-code", ServiceConfig.filename())
+   const info = { version: OPENCODE_VERSION, url, pid: process.pid, password: "secret" }
+   await fs.mkdir(path.dirname(file), { recursive: true })
+   await fs.writeFile(file, JSON.stringify(info))
+diff --git a/packages/cli/test/debug-paths.test.ts b/packages/cli/test/debug-paths.test.ts
+index 60e00ec4db..bf076160f0 100644
+--- a/packages/cli/test/debug-paths.test.ts
++++ b/packages/cli/test/debug-paths.test.ts
+@@ -34,16 +34,16 @@ describe("debug paths command", () => {
+       expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
+       expect(paths).toMatchObject({
+         home: os.homedir(),
+-        data: path.join(root, "data", "opencode"),
+-        config: path.join(root, "config", "opencode"),
+-        cache: path.join(root, "cache", "opencode"),
+-        state: path.join(root, "state", "opencode"),
+-        bin: path.join(root, "cache", "opencode", "bin"),
+-        log: path.join(root, "data", "opencode", "log"),
+-        repos: path.join(root, "data", "opencode", "repos"),
++        data: path.join(root, "data", "traces-code"),
++        config: path.join(root, "config", "traces-code"),
++        cache: path.join(root, "cache", "traces-code"),
++        state: path.join(root, "state", "traces-code"),
++        bin: path.join(root, "cache", "traces-code", "bin"),
++        log: path.join(root, "data", "traces-code", "log"),
++        repos: path.join(root, "data", "traces-code", "repos"),
+       })
+       expect(paths.tmp).toBeTruthy()
+-      expect(await Bun.file(path.join(root, "state", "opencode", "service-local.json")).exists()).toBe(false)
++      expect(await Bun.file(path.join(root, "state", "traces-code", "service-local.json")).exists()).toBe(false)
+     } finally {
+       await fs.rm(root, { recursive: true, force: true })
+     }
+diff --git a/packages/cli/test/server-connection.test.ts b/packages/cli/test/server-connection.test.ts
+index 293c0cef10..a8375de124 100644
+--- a/packages/cli/test/server-connection.test.ts
++++ b/packages/cli/test/server-connection.test.ts
+@@ -210,7 +210,7 @@ test("local config commands do not start or require a server", async () => {
+         },
+       },
+     })
+-    expect(await Bun.file(path.join(root, "state", "opencode", ServiceConfig.filename())).exists()).toBe(false)
++    expect(await Bun.file(path.join(root, "state", "traces-code", ServiceConfig.filename())).exists()).toBe(false)
+   } finally {
+     await fs.rm(root, { recursive: true, force: true })
+   }
+diff --git a/packages/cli/test/service-config.test.ts b/packages/cli/test/service-config.test.ts
+index a7ee2064d2..878cb06cc1 100644
+--- a/packages/cli/test/service-config.test.ts
++++ b/packages/cli/test/service-config.test.ts
+@@ -82,7 +82,7 @@ it.live("corrupt or unreadable service.json fails cleanly and is never overwritt
+ test("CLI refuses to overwrite an invalid service.json on serve --service while status and stop still work", async () => {
+   await using root = await tmpdir()
+   const file = path.join(root.path, "config", ServiceConfig.filename())
+-  const registration = path.join(root.path, "state", "opencode", ServiceConfig.filename())
++  const registration = path.join(root.path, "state", "traces-code", ServiceConfig.filename())
+   const raw = '{"hostname":"127.0.0.1","port":"4096","password":"keep-me","env":{"KEEP":"1"}}\n'
+   await fs.mkdir(path.dirname(file), { recursive: true })
+   await fs.mkdir(path.dirname(registration), { recursive: true })
+diff --git a/packages/cli/test/service-lifecycle.test.ts b/packages/cli/test/service-lifecycle.test.ts
+index 4af0a73c03..f5afcdde4e 100644
+--- a/packages/cli/test/service-lifecycle.test.ts
++++ b/packages/cli/test/service-lifecycle.test.ts
+@@ -191,7 +191,7 @@ async function serviceHome(options: { readonly failBoot?: boolean } = {}) {
+     root,
+     port,
+     entry: homeEntry,
+-    registration: path.join(root, "state", "opencode", "service-local.json"),
++    registration: path.join(root, "state", "traces-code", "service-local.json"),
+     env: Object.fromEntries(
+       Object.entries(isolatedEnv(root, overrides)).filter((entry): entry is [string, string] => entry[1] !== undefined),
+     ),
+diff --git a/packages/cli/test/service.test.ts b/packages/cli/test/service.test.ts
+index bf8d2bd310..95b76a1d45 100644
+--- a/packages/cli/test/service.test.ts
++++ b/packages/cli/test/service.test.ts
+@@ -85,7 +85,7 @@ test.each([
+     stderr: "ignore",
+   })
+   await child.exited
+-  const directory = path.join(root.path, "data", "opencode", "log")
++  const directory = path.join(root.path, "data", "traces-code", "log")
+   const log = (
+     await Promise.all((await fs.readdir(directory)).map((file) => Bun.file(path.join(directory, file)).text()))
+   ).join("")
+@@ -426,10 +426,10 @@ test("concurrent service processes elect one server", async () => {
+   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-election-"))
+   const env = serviceEnv(root)
+   const command = [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"]
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
+   const port = await availablePort()
+-  const config = path.join(root, "config", "opencode", "service-local.json")
+-  await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
++  const config = path.join(root, "config", "traces-code", "service-local.json")
++  await fs.mkdir(path.join(root, "config", "traces-code"), { recursive: true })
+   await fs.writeFile(config, JSON.stringify({ port }))
+   const processes = Array.from({ length: 10 }, () => Bun.spawn(command, { env, stderr: "pipe", stdout: "pipe" }))
+ 
+@@ -465,7 +465,7 @@ test("concurrent service processes elect one server", async () => {
+       hostname: os.hostname(),
+       urls: [info.url],
+       // The server reports the canonical tmp directory; Windows os.tmpdir() can be an 8.3 short name.
+-      paths: { tmp: await fs.realpath(path.join(os.tmpdir(), "opencode")) },
++      paths: { tmp: await fs.realpath(path.join(os.tmpdir(), "traces-code")) },
+       capabilities: { persistentPty: true },
+     })
+     const contender = Bun.spawn(command, { env, stderr: "pipe", stdout: "ignore" })
+@@ -495,9 +495,9 @@ test("configured managed service port overrides the channel default", async () =
+   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-port-"))
+   const port = await availablePort()
+   const env = serviceEnv(root)
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
+-  const config = path.join(root, "config", "opencode", "service-local.json")
+-  await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
++  const config = path.join(root, "config", "traces-code", "service-local.json")
++  await fs.mkdir(path.join(root, "config", "traces-code"), { recursive: true })
+   await fs.writeFile(config, JSON.stringify({ port, password: "" }))
+   const owner = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
+     env,
+@@ -529,7 +529,7 @@ test.each([
+   async ({ args, origins }) => {
+     const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-cors-"))
+     const config = path.join(root, "config", ServiceConfig.filename())
+-    const registration = path.join(root, "state", "opencode", ServiceConfig.filename())
++    const registration = path.join(root, "state", "traces-code", ServiceConfig.filename())
+     const cors = ["http://192.0.2.10:3001", "https://configured.example.com"]
+     await fs.mkdir(path.dirname(config), { recursive: true })
+     await fs.writeFile(config, JSON.stringify({ cors }))
+@@ -575,7 +575,7 @@ test("the original managed service contender binds when the occupied port is rel
+   })
+   const port = listener.port
+   if (port === undefined) throw new Error("Server did not bind a port")
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
+   await fs.mkdir(path.join(root, "config"), { recursive: true })
+   await fs.mkdir(path.dirname(registration), { recursive: true })
+   await fs.writeFile(path.join(root, "config", "service-local.json"), JSON.stringify({ port }))
+@@ -644,11 +644,11 @@ test("unresponsive managed port occupancy reports a bounded conflict", async ()
+       return new Promise<Response>(() => {})
+     },
+   })
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
+-  await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
++  await fs.mkdir(path.join(root, "config", "traces-code"), { recursive: true })
+   await fs.mkdir(path.dirname(registration), { recursive: true })
+   await fs.writeFile(
+-    path.join(root, "config", "opencode", "service-local.json"),
++    path.join(root, "config", "traces-code", "service-local.json"),
+     JSON.stringify({ port: listener.port, env: { XDG_STATE_HOME: path.join(root, "elsewhere") } }),
+   )
+   const stale = {
+@@ -709,8 +709,8 @@ test("port contender recognizes an incumbent registered during the bind race", a
+       )
+     },
+   })
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
+-  const config = path.join(root, "config", "opencode", "service-local.json")
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
++  const config = path.join(root, "config", "traces-code", "service-local.json")
+   await fs.mkdir(path.dirname(config), { recursive: true })
+   await fs.writeFile(config, JSON.stringify({ port: listener.port }))
+   await fs.mkdir(path.dirname(registration), { recursive: true })
+@@ -753,7 +753,7 @@ test("port contender recognizes an incumbent registered during the bind race", a
+ 
+ test("service registration replaces a stale owner with the bound address", async () => {
+   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-stale-"))
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
+   await fs.mkdir(path.dirname(registration), { recursive: true })
+   await fs.writeFile(
+     registration,
+@@ -788,11 +788,11 @@ test("a failed service stays registered and owns the selected port until stopped
+   const port = await availablePort()
+   const database = path.join(root, "database")
+   await fs.mkdir(database)
+-  await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
+-  await fs.writeFile(path.join(root, "config", "opencode", "service-local.json"), JSON.stringify({ port }))
++  await fs.mkdir(path.join(root, "config", "traces-code"), { recursive: true })
++  await fs.writeFile(path.join(root, "config", "traces-code", "service-local.json"), JSON.stringify({ port }))
+   const env = { ...serviceEnv(root), OPENCODE_DB: database }
+   const command = [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"]
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
+   const owner = Bun.spawn(command, { env, stderr: "pipe", stdout: "ignore" })
+ 
+   try {
+@@ -895,10 +895,10 @@ function serviceEnv(root: string) {
+ async function startManagedService(prefix: string, failBoot = false) {
+   const root = await fs.mkdtemp(path.join(os.tmpdir(), prefix))
+   const port = await availablePort()
+-  const registration = path.join(root, "state", "opencode", "service-local.json")
+-  await fs.mkdir(path.join(root, "config", "opencode"), { recursive: true })
++  const registration = path.join(root, "state", "traces-code", "service-local.json")
++  await fs.mkdir(path.join(root, "config", "traces-code"), { recursive: true })
+   if (failBoot) await fs.mkdir(path.join(root, "database"))
+-  await fs.writeFile(path.join(root, "config", "opencode", "service-local.json"), JSON.stringify({ port }))
++  await fs.writeFile(path.join(root, "config", "traces-code", "service-local.json"), JSON.stringify({ port }))
+   const owner = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--service"], {
+     env: failBoot ? { ...serviceEnv(root), OPENCODE_DB: path.join(root, "database") } : serviceEnv(root),
+     stderr: "pipe",
+diff --git a/packages/cli/test/upgrade.test.ts b/packages/cli/test/upgrade.test.ts
+index 61f4a58f0d..9edcbd5579 100644
+--- a/packages/cli/test/upgrade.test.ts
++++ b/packages/cli/test/upgrade.test.ts
+@@ -114,7 +114,7 @@ async function cli(args: string[], env: Record<string, string> = {}, entry = "fi
+       .split("\n")
+       .filter((line) => line.startsWith("EVENT "))
+       .map((line) => JSON.parse(line.slice(6)))
+-    expect(await Bun.file(path.join(root, "state", "opencode", "service-local.json")).exists()).toBe(false)
++    expect(await Bun.file(path.join(root, "state", "traces-code", "service-local.json")).exists()).toBe(false)
+     return { stdout, stderr, exitCode, events }
+   } finally {
+     await rm(root, { recursive: true, force: true })
+diff --git a/packages/core/test/preload.test.ts b/packages/core/test/preload.test.ts
+index 4fe3025629..00befd74e3 100644
+--- a/packages/core/test/preload.test.ts
++++ b/packages/core/test/preload.test.ts
+@@ -15,10 +15,10 @@ describe("Core test environment", () => {
+ 
+     expect(os.homedir()).toBe(home)
+     expect(Global.Path.home).toBe(home)
+-    expect(Global.Path.config).toBe(path.join(home, ".config", "opencode"))
+-    expect(Global.Path.data).toBe(path.join(home, ".local", "share", "opencode"))
+-    expect(Global.Path.cache).toBe(path.join(home, ".cache", "opencode"))
+-    expect(Global.Path.state).toBe(path.join(home, ".local", "state", "opencode"))
++    expect(Global.Path.config).toBe(path.join(home, ".config", "traces-code"))
++    expect(Global.Path.data).toBe(path.join(home, ".local", "share", "traces-code"))
++    expect(Global.Path.cache).toBe(path.join(home, ".cache", "traces-code"))
++    expect(Global.Path.state).toBe(path.join(home, ".local", "state", "traces-code"))
+     expect(os.tmpdir()).toBe(path.join(home, "tmp"))
+     expect(process.env.OPENCODE_CONFIG_DIR).toBe(Global.Path.config)
+     expect(process.env.OPENCODE_CONFIG).toBeUndefined()
+@@ -55,7 +55,7 @@ describe("Core test environment", () => {
+     const result = JSON.parse(stdout.trim())
+     expect(result.envHome).toBeDefined()
+     expect(result.home).toBe(result.envHome)
+-    expect(result.config).toBe(path.join(result.envHome, ".config", "opencode"))
+-    expect(result.data).toBe(path.join(result.envHome, ".local", "share", "opencode"))
++    expect(result.config).toBe(path.join(result.envHome, ".config", "traces-code"))
++    expect(result.data).toBe(path.join(result.envHome, ".local", "share", "traces-code"))
+   })
+ })

@@ -11,7 +11,7 @@ import {
 export const metadata: Metadata = {
   title: "Terms of Service",
   description:
-    "The agreement for using traces.host, its REST API and CLI: accounts, your content, the CC0 dedication for published traces, acceptable use, moderation, copyright complaints, liability and governing law.",
+    "The agreement for using traces.host, its REST API, CLI and the Traces Code agent: accounts, your content, the CC0 dedication for published traces, free inference and credit, acceptable use, moderation, copyright complaints, liability and governing law.",
 };
 
 /** The public source repository (the contact URL is its issue tracker). */
@@ -26,6 +26,7 @@ const SECTIONS = [
   { id: "eligibility", title: "Eligibility" },
   { id: "accounts", title: "Your account and credentials" },
   { id: "cli", title: "The CLI and local processing" },
+  { id: "traces-code", title: "Traces Code, free inference and credit" },
   { id: "your-content", title: "Your content" },
   { id: "publishing-cc0", title: "Publishing and the CC0 dedication" },
   { id: "draft-review", title: "Draft review and redaction" },
@@ -85,8 +86,9 @@ export default function TermsPage() {
       <p>
         These Terms of Service (the “Terms”) are an agreement between you and {LEGAL_OPERATOR}, the
         individual who operates traces.host (“we”, “us”, “our”). They govern your use of traces.host
-        (the “Service”): the website at traces.host, the REST API, and the <code>traces</code>{" "}
-        command-line tool published on npm as <code>@traces-host/cli</code>.
+        (the “Service”): the website at traces.host, the REST API, the <code>traces</code>{" "}
+        command-line tool published on npm as <code>@traces-host/cli</code>, and the Traces Code
+        coding agent together with the inference gateway it uses.
       </p>
       <p>
         The <Link href="/disclaimer">Disclaimer</Link> is part of this agreement. Please also read
@@ -112,6 +114,15 @@ export default function TermsPage() {
           personal data.
         </li>
         <li>
+          Traces Code gets free model access through our inference gateway, within usage limits we
+          can change at any time. What it sends goes to third-party model providers without
+          redaction. You are responsible for the code it writes and the commands it runs.
+        </li>
+        <li>
+          Publishing a Traces Code trace can earn usage credit. Credit has no cash value, expires,
+          and is partly or fully taken back if you unpublish or delete the trace or it is removed.
+        </li>
+        <li>
           The Service is free and provided as is, without warranties. To the extent the law allows,
           we are not liable for any loss.
         </li>
@@ -134,14 +145,14 @@ export default function TermsPage() {
       <Section id="acceptance" />
       <p>You accept these Terms when you first do any of the following:</p>
       <ul>
-        <li>create an account or sign in;</li>
+        <li>create an account or sign in, including from the CLI or Traces Code;</li>
         <li>
           accept these Terms and the Disclaimer in{" "}
           <Link href="/settings/account">Settings → Account</Link> or when the CLI asks you to; or
         </li>
         <li>
-          otherwise use the Service, including browsing the website, calling the API, or using the
-          CLI to upload or download traces.
+          otherwise use the Service, including browsing the website, calling the API, using the CLI
+          to upload or download traces, or using Traces Code with the inference gateway.
         </li>
       </ul>
       <p>
@@ -160,23 +171,45 @@ export default function TermsPage() {
         “we” means {LEGAL_OPERATOR}. When we take moderation or administrative actions, “we” also
         includes the admins and moderators {LEGAL_OPERATOR} appoints, who act on our behalf.
       </p>
-      <p>The Service is free. We do not charge fees, show advertising, or sell personal data.</p>
+      <p>
+        The Service is free, including Traces Code inference. We do not charge fees, show
+        advertising, or sell personal data.
+      </p>
       <p>
         The source code of the Service and the CLI is published at{" "}
         <External href={REPO_URL}>{REPO_URL.replace(/^https:\/\//, "")}</External> under the MIT
-        License. People who contribute to that code are not parties to these Terms and are not
-        responsible for operating the Service.
+        License. Our changes to OpenCode that make up Traces Code are published in the same
+        repository; OpenCode itself is licensed by its authors under its own licence. People who
+        contribute to that code, including OpenCode’s authors, are not parties to these Terms and
+        are not responsible for operating the Service.
       </p>
 
       <Section id="definitions" />
       <ul>
         <li>
-          <strong>Service</strong>: the traces.host website, the REST API, the CLI when it connects
-          to them, and everything we host through them.
+          <strong>Service</strong>: the traces.host website, the REST API, the inference gateway,
+          the CLI and Traces Code when they connect to them, and everything we host through them.
         </li>
         <li>
           <strong>CLI</strong>: the <code>traces</code> command-line tool (
           <code>@traces-host/cli</code>), including its local redaction tools.
+        </li>
+        <li>
+          <strong>Traces Code</strong>: the open-source coding agent, based on OpenCode, that we
+          publish and that uses the inference gateway for model access.
+        </li>
+        <li>
+          <strong>Inference gateway</strong>: our service that receives model requests from Traces
+          Code, forwards them to model providers and returns their responses.
+        </li>
+        <li>
+          <strong>Model providers</strong>: the third-party AI model services, reached through
+          OpenAI-compatible or Anthropic-compatible APIs, that Admins choose to serve Traces Code
+          requests.
+        </li>
+        <li>
+          <strong>Credit</strong>: usage credit for Traces Code inference that you can earn by
+          publishing Traces Code traces, as described in <See id="traces-code" />.
         </li>
         <li>
           <strong>API</strong>: the REST API under <code>/api/v1</code>.
@@ -262,9 +295,11 @@ export default function TermsPage() {
           is shown only once.
         </li>
         <li>
-          When you log in from the CLI, you approve the login in your browser and an API key is
-          created for the CLI. It does not expire until you revoke it in Settings → Tokens. The CLI
-          stores it on your computer, in your operating system’s keychain where available.
+          When you log in from the CLI or Traces Code, you approve the login in your browser and an
+          API key is created for that client, named “traces CLI” or “Traces Code”. It does not
+          expire until you revoke it in Settings → Tokens. The CLI stores it on your computer, in
+          your operating system’s keychain where available; Traces Code stores it in its own
+          credential store on your computer.
         </li>
         <li>
           Treat API keys like passwords. Do not share them, commit them to code, or include them in
@@ -275,18 +310,19 @@ export default function TermsPage() {
       <h3>Your responsibility</h3>
       <p>
         You are responsible for all activity under your account and credentials, including activity
-        by scripts, tools or AI agents you allow to run the CLI or call the API. Your account is
-        personal: do not sell, transfer or share it. If you believe someone has used your account
-        without permission, revoke your keys and tell us using the route in <See id="contact" />.
+        by scripts, tools or AI agents you allow to run the CLI, call the API or use Traces Code.
+        Your account is personal: do not sell, transfer or share it. If you believe someone has used
+        your account without permission, revoke your keys and tell us using the route in{" "}
+        <See id="contact" />.
       </p>
 
       <Section id="cli" />
       <ul>
         <li>
           <strong>It runs on your computer.</strong> The CLI reads session files that supported
-          coding agents (currently Claude Code, Codex, Pi, OpenCode and Gemini CLI) store on your
-          computer. It reads these files and does not modify them. The list of supported agents may
-          change.
+          coding agents (currently Claude Code, Codex, Pi, OpenCode, Gemini CLI and Traces Code)
+          store on your computer. It reads these files and does not modify them. The list of
+          supported agents may change.
         </li>
         <li>
           <strong>It redacts locally.</strong> The CLI converts each session to the traces.host
@@ -338,6 +374,187 @@ export default function TermsPage() {
         </li>
       </ul>
 
+      <Section id="traces-code" />
+      <h3>What Traces Code is</h3>
+      <ul>
+        <li>
+          Traces Code is a coding agent that runs on your computer. To use it, you sign in with your
+          traces.host account, which creates an API key as described in <See id="accounts" />.
+        </li>
+        <li>
+          Its source code is open; <See id="who-we-are" /> describes the licences. These Terms
+          govern your use of the inference gateway and the rest of the Service, not your rights in
+          that source code.
+        </li>
+        <li>
+          Traces Code does not upload your sessions. To share one, upload it with the CLI (
+          <See id="cli" />
+          ). The rules in <See id="publishing-cc0" /> and <See id="draft-review" /> then apply, as
+          for any other agent.
+        </li>
+      </ul>
+      <h3>Free inference</h3>
+      <ul>
+        <li>
+          Through the inference gateway, we give you access to AI models at no charge; we pay the
+          model providers. Free inference gives you no right to any amount of use, to any particular
+          model, or to any level of quality or availability.
+        </li>
+        <li>
+          We may change the models and model providers offered, change limits, and suspend, limit or
+          end free inference, for everyone or for your account, at any time and with or without
+          notice.
+        </li>
+        <li>
+          The gateway is not a public API. Its protocol is undocumented and may change at any time,
+          and older versions of Traces Code may stop working until you update.
+        </li>
+      </ul>
+      <h3>Usage limits</h3>
+      <p>
+        Your use is subject to a 5-hour and a weekly usage limit, measured in US dollars of model
+        cost at the prices we set for each model. Each window starts with your first request after
+        the previous window ended. When a limit is reached, requests are refused until that window
+        ends, unless you have credit. Admins set the limits and may change them at any time, set
+        different limits for individual accounts, or block an account from inference. Other limits
+        may also apply, such as how many requests you can make at once. You can see your usage in{" "}
+        <Link href="/settings/usage">Settings → Usage</Link>.
+      </p>
+      <h3>Rules for using the gateway</h3>
+      <p>
+        In addition to the rules in <See id="acceptable-use" />, you must not:
+      </p>
+      <ul>
+        <li>
+          use the inference gateway other than through Traces Code, or through another client that
+          uses the gateway’s protocol in good faith in the same way, such as your own modified build
+          of Traces Code;
+        </li>
+        <li>
+          extract, share, publish or sell your API key, gateway tokens or request-signing secrets,
+          let anyone else use your inference access, or resell or otherwise provide access to the
+          gateway or its models to others, including as part of a product or service;
+        </li>
+        <li>
+          circumvent or try to circumvent usage limits, blocks or client version checks, for example
+          by using several accounts or misrepresenting your client or its version;
+        </li>
+        <li>
+          generate usage automatically or in bulk other than for your own genuine work, for example
+          by running the agent in a loop to consume inference or to produce sessions for credit;
+        </li>
+        <li>
+          send content you do not have the right to share with third parties, or content or requests
+          that breach the usage policies of the model providers serving your requests;
+        </li>
+        <li>use the models or their output to break the law or infringe anyone’s rights; or</li>
+        <li>
+          probe, overload or attack the gateway, or try to obtain the credentials we use with model
+          providers.
+        </li>
+      </ul>
+      <h3>Your responsibility for what the agent does</h3>
+      <ul>
+        <li>
+          Traces Code runs on your computer with your permissions. It can read and change files, run
+          commands and contact other services.{" "}
+          <strong>
+            You are responsible for the code it writes, the commands it runs and anything else it
+            does on your systems, and for the consequences
+          </strong>
+          , including lost or damaged data, exposed secrets and costs. Review what it does, and use
+          version control, backups and isolated environments where appropriate.
+        </li>
+        <li>
+          <strong>Model output may be wrong</strong>, incomplete, insecure or outdated, and may
+          resemble existing material, including code under licences you would have to follow. Review
+          it before you rely on it, run it or publish it. Output is generated by the models, not
+          written or checked by us, and is not advice from us.
+        </li>
+        <li>
+          We do not claim ownership of model output. Whether it is protected by copyright, and who
+          owns it, depends on the law.
+        </li>
+      </ul>
+      <h3>Model providers</h3>
+      <ul>
+        <li>
+          The content of every request Traces Code sends, including your prompts, code, file
+          contents and tool output, goes through the inference gateway to a model provider chosen by
+          Admins, which processes it to generate the response.{" "}
+          <strong>These requests are not redacted.</strong> The gateway does not store the content
+          of requests or responses.
+        </li>
+        <li>
+          Model providers process this content under their own terms and privacy policies, which we
+          do not control, and may keep it as those allow. Do not use Traces Code on code, data or
+          other material you are not allowed to share with third parties, such as an employer’s or
+          client’s confidential information or other people’s personal data.
+        </li>
+        <li>
+          The <Link href="/privacy#traces-code">Privacy notice</Link> explains what the gateway
+          records.
+        </li>
+      </ul>
+      <h3>Credit for published Traces Code traces</h3>
+      <ul>
+        <li>
+          <strong>Earning.</strong> When you publish a Traces Code trace, you may earn credit at a
+          rate per million input and output tokens that Admins set. Credit is only earned for tokens
+          our gateway verifiably served to your account for that session: we compare the token
+          counts in the trace with the gateway’s records for the session and count the lower of the
+          two. Traces from other agents, sessions served to other accounts, and sessions for which
+          we no longer hold gateway records earn nothing. The same tokens earn credit only once:
+          publishing an update earns credit only for new tokens, and republishing or uploading the
+          session again earns nothing more.
+        </li>
+        <li>
+          <strong>Using.</strong> Credit is spent on Traces Code inference before your regular usage
+          limits. Credit expires 30 days after it is granted, unless we tell you otherwise when we
+          grant it.
+        </li>
+        <li>
+          <strong>No value.</strong> Credit has no cash value. It is not your property, cannot be
+          transferred, sold or exchanged for money or anything else, and is not replaced if it
+          expires, is taken back, or ends when your account is deleted or credit is discontinued.
+        </li>
+        <li>
+          <strong>Taking credit back.</strong> If you unpublish a credited trace, we take back 5% of
+          the credit that session earned, each time you unpublish it. If you delete it, we take back
+          50%. If an Admin removes it, we take back all of it. In total, we never take back more
+          than the session earned.
+        </li>
+        <li>
+          <strong>Debt.</strong> Credit taken back comes out of your remaining credit. If that is
+          not enough, the difference is recorded as debt, and future credit repays the debt before
+          you can use it. Debt is not a debt of money; it is only repaid from future credit. We may
+          adjust or cancel debt at our discretion.
+        </li>
+        <li>
+          <strong>Revocation.</strong> We may refuse to grant credit, or revoke credit, if we
+          reasonably believe it was obtained through abuse, fraud, manipulated or fabricated
+          sessions, or a breach of these Terms.
+        </li>
+        <li>
+          <strong>Changes.</strong> We may change the earning rate, set or change caps on how much
+          credit can be earned or held, change these rules, or discontinue credit, at any time.
+        </li>
+        <li>
+          <strong>Monitoring.</strong> We record credit activity and automatically flag patterns
+          that may indicate abuse for review by Admins, as described in the{" "}
+          <Link href="/privacy#credit-abuse">Privacy notice</Link>.
+        </li>
+      </ul>
+      <h3>Suspending inference access</h3>
+      <p>
+        We may limit, suspend or block your access to the inference gateway, revoke credit, or
+        revoke the API key Traces Code uses, at any time and with or without notice, if we
+        reasonably believe you have broken these Terms, if this is needed to protect the Service,
+        model providers, other users or us, if the law requires it, or if we change or end free
+        inference. To the extent the law allows, we may also do so for any other reason. This does
+        not by itself affect the rest of your account. <See id="termination" /> also applies.
+      </p>
+
       <Section id="your-content" />
       <h3>You keep ownership</h3>
       <p>
@@ -364,8 +581,9 @@ export default function TermsPage() {
       </ul>
       <p>
         We may let the service providers that host and run the Service exercise this licence on our
-        behalf. This licence covers drafts, private collections, reports and all other Content, and
-        lasts for as long as we hold the Content, including any retention described in the{" "}
+        behalf, including model providers processing Traces Code requests. This licence covers
+        drafts, private collections, reports and all other Content, and lasts for as long as we hold
+        the Content, including any retention described in the{" "}
         <Link href="/privacy#retention">Privacy notice</Link>. For published traces and public
         collection text, the CC0 dedication in <See id="publishing-cc0" /> gives us and everyone
         else broader rights.
@@ -576,9 +794,9 @@ export default function TermsPage() {
           Use the API and export features instead.
         </li>
         <li>
-          Circumventing or probing rate limits, authentication, access controls, client version
-          checks or other security measures, or accessing accounts, drafts or private collections
-          that are not yours.
+          Circumventing or probing rate limits, usage limits, authentication, access controls,
+          client version checks or other security measures, or accessing accounts, drafts or private
+          collections that are not yours.
         </li>
         <li>
           Reverse-engineering, decompiling or otherwise trying to extract non-public parts of the
@@ -596,6 +814,9 @@ export default function TermsPage() {
         <li>Breaking any applicable law, including export control and sanctions laws.</li>
         <li>Helping or encouraging anyone else to do any of the above.</li>
       </ul>
+      <p>
+        <See id="traces-code" /> sets out further rules for Traces Code and the inference gateway.
+      </p>
       <p>
         If you believe you have found a security vulnerability, stop, do not access or keep other
         users’ data, and report it privately using the route in <See id="contact" />.
@@ -693,6 +914,7 @@ export default function TermsPage() {
         <li>quarantine (hide pending review), remove or restore traces;</li>
         <li>hide or unhide collections and remove collection items;</li>
         <li>void votes and adjust reputation;</li>
+        <li>limit or block access to the inference gateway, and revoke credit;</li>
         <li>limit features, revoke credentials, and suspend or ban accounts; and</li>
         <li>take any other action we consider appropriate to enforce these Terms or the law.</li>
       </ul>
@@ -708,7 +930,8 @@ export default function TermsPage() {
           be uploaded again. We keep its content for 90 days after removal, so that we can handle
           appeals and disputes, and then delete it automatically. A record of the removal (its date,
           reason and statistics, but not its content) remains until you delete your account. You can
-          delete the content sooner from the trace’s page.
+          delete the content sooner from the trace’s page. If the trace earned credit, the credit is
+          taken back as described in <See id="traces-code" />.
         </li>
         <li>
           We may place a removed trace on legal hold, for example during a copyright dispute or
@@ -853,6 +1076,11 @@ export default function TermsPage() {
           CLI.
         </li>
         <li>
+          Model providers: generating responses to Traces Code requests, under their own terms (see{" "}
+          <See id="traces-code" />
+          ).
+        </li>
+        <li>
           Your coding-agent providers, whose terms govern your use of their tools and may limit what
           you can share.
         </li>
@@ -883,6 +1111,10 @@ export default function TermsPage() {
           but do not guarantee it.
         </li>
         <li>
+          The inference gateway and the endpoints Traces Code uses to obtain gateway tokens are not
+          part of the public API. <See id="traces-code" /> governs their use.
+        </li>
+        <li>
           If you build something on the API, it must comply with these Terms, must not suggest that
           we endorse it, and you are responsible for it and its users.
         </li>
@@ -892,9 +1124,9 @@ export default function TermsPage() {
       <ul>
         <li>
           We may change, add or remove features, change limits, and suspend or discontinue all or
-          part of the Service, temporarily or permanently, at any time and with or without notice.
-          If we decide to shut the Service down permanently, we intend to post a notice on the site
-          in advance where practical.
+          part of the Service, including free inference and credit, temporarily or permanently, at
+          any time and with or without notice. If we decide to shut the Service down permanently, we
+          intend to post a notice on the site in advance where practical.
         </li>
         <li>
           The Service is free and comes with no service level agreement. It may be unavailable for
@@ -921,18 +1153,19 @@ export default function TermsPage() {
           <See id="account-deletion" />.
         </li>
         <li>
-          We may suspend, restrict or terminate your access, ban your account, revoke your
-          credentials or remove your Content, at any time and with or without notice, if we
-          reasonably believe you have broken these Terms, if this is needed to protect the Service,
-          its users, third parties or us, if the law requires it, or if we discontinue the Service.
-          To the extent the law allows, we may also do so for any other reason.
+          We may suspend, restrict or terminate your access (including access to the inference
+          gateway), ban your account, revoke your credentials or credit, or remove your Content, at
+          any time and with or without notice, if we reasonably believe you have broken these Terms,
+          if this is needed to protect the Service, its users, third parties or us, if the law
+          requires it, or if we discontinue the Service. To the extent the law allows, we may also
+          do so for any other reason.
         </li>
         <li>
-          If you are banned, you cannot create, upload, publish or vote. Your profile and
-          collections are hidden, and your traces are removed from search, listings and exports. You
-          must not create another account. You can still delete your account in Settings → Account.
-          If you do, we keep your GitHub account id and the reason for the ban, so that signing up
-          again with the same GitHub account creates a banned account.
+          If you are banned, you cannot create, upload, publish, vote or use the inference gateway.
+          Your profile and collections are hidden, and your traces are removed from search, listings
+          and exports. You must not create another account. You can still delete your account in
+          Settings → Account. If you do, we keep your GitHub account id and the reason for the ban,
+          so that signing up again with the same GitHub account creates a banned account.
         </li>
         <li>
           Termination does not affect copies of published traces that others already have, which
@@ -966,8 +1199,15 @@ export default function TermsPage() {
           the collections you own, with their items, contributors and likes, and your memberships
           and likes in other collections;
         </li>
-        <li>your upload records, CLI login requests and reputation history; and</li>
-        <li>finally, your Clerk sign-in account, which ends your sessions and API keys.</li>
+        <li>your upload records, CLI and Traces Code login requests and reputation history;</li>
+        <li>
+          your Traces Code usage records, limits, credit, debt and credit history (unused credit is
+          lost); and
+        </li>
+        <li>
+          finally, your Clerk sign-in account, which ends your sessions and API keys, including the
+          one Traces Code uses.
+        </li>
       </ul>
       <p>
         Exports created by others that contain your traces are invalidated. If your Clerk sign-in
@@ -993,15 +1233,18 @@ export default function TermsPage() {
       <p>
         You can also delete or unpublish individual traces at any time. Deleting a trace removes it
         and all its revisions permanently and reverses the reputation it earned. Unpublishing
-        returns it to draft; its votes are kept but stop counting.
+        returns it to draft; its votes are kept but stop counting. If the trace earned credit,
+        unpublishing or deleting it takes back part of that credit, as described in{" "}
+        <See id="traces-code" />.
       </p>
 
       <Section id="warranties" />
       <p>
         <strong>
-          The Service, the CLI, the redaction tools and all Content, including traces in the
-          library, are provided “as is” and “as available”, with all faults and without warranties
-          of any kind, whether express, implied or statutory.
+          The Service, the CLI, Traces Code, the inference gateway, model output, credit, the
+          redaction tools and all Content, including traces in the library, are provided “as is” and
+          “as available”, with all faults and without warranties of any kind, whether express,
+          implied or statutory.
         </strong>
       </p>
       <p>
@@ -1018,15 +1261,20 @@ export default function TermsPage() {
         <li>the Service will be uninterrupted, timely, secure or error-free;</li>
         <li>Content will be accurate, safe, lawful or free of malicious code;</li>
         <li>your data will not be lost or corrupted;</li>
-        <li>defects will be corrected; or</li>
+        <li>defects will be corrected;</li>
+        <li>
+          model output, or code Traces Code writes, will be accurate, secure, working, free of
+          third-party rights or fit for your purpose;
+        </li>
+        <li>free inference, any model, any amount of usage or credit will remain available; or</li>
         <li>the CLI will keep working with your coding agents as their file formats change.</li>
       </ul>
       <p>
-        You use the Service and the CLI at your own risk, and you are responsible for any damage to
-        your systems or loss of data that results. No advice or information you get from us or
-        through the Service creates a warranty. Some jurisdictions do not allow implied warranties
-        to be excluded; there, the exclusions apply to the fullest extent permitted, and any implied
-        warranty lasts only for the shortest period the law allows. See also the{" "}
+        You use the Service, the CLI and Traces Code at your own risk, and you are responsible for
+        any damage to your systems or loss of data that results. No advice or information you get
+        from us or through the Service creates a warranty. Some jurisdictions do not allow implied
+        warranties to be excluded; there, the exclusions apply to the fullest extent permitted, and
+        any implied warranty lasts only for the shortest period the law allows. See also the{" "}
         <Link href="/disclaimer">Disclaimer</Link>.
       </p>
 
@@ -1046,9 +1294,17 @@ export default function TermsPage() {
           publish, including anything redaction missed;
         </li>
         <li>your use of traces from the library, including running code or commands from them;</li>
+        <li>
+          code Traces Code writes, commands it runs or other actions it takes on your systems, and
+          model output;
+        </li>
+        <li>the processing of your content by model providers;</li>
         <li>the conduct or Content of other users or third parties;</li>
         <li>unauthorised access to your account, credentials or data;</li>
-        <li>any suspension, discontinuation or loss of data; or</li>
+        <li>
+          any suspension, discontinuation or loss of data, or any change to, limit on or end of free
+          inference or credit; or
+        </li>
         <li>third-party services.</li>
       </ul>
       <p>
@@ -1080,8 +1336,11 @@ export default function TermsPage() {
         expenses (including reasonable legal fees) arising out of or relating to:
       </p>
       <ul>
-        <li>Your Content, including any secret, personal data or third-party material in it;</li>
-        <li>your use of the Service or the CLI;</li>
+        <li>
+          Your Content, including any secret, personal data or third-party material in it, and
+          content you send to model providers through Traces Code;
+        </li>
+        <li>your use of the Service, the CLI or Traces Code;</li>
         <li>your breach of these Terms or of the promises you make in them;</li>
         <li>
           your violation of any law or of anyone else’s rights, including your employer’s or
@@ -1168,10 +1427,10 @@ export default function TermsPage() {
           <Link href="/disclaimer">Disclaimer</Link>, together with the confirmations you give in
           the Service (such as the CC0 confirmation when you publish), are the entire agreement
           between you and us about the Service, and replace any earlier agreement on that subject.
-          The MIT License separately governs the source code, and CC0 governs published Content. If
-          these Terms conflict with the Disclaimer, these Terms prevail. The{" "}
-          <Link href="/privacy">Privacy notice</Link> describes how we handle personal data; it
-          informs you but is not part of this contract.
+          The MIT License and the other applicable open-source licences separately govern the source
+          code, and CC0 governs published Content. If these Terms conflict with the Disclaimer,
+          these Terms prevail. The <Link href="/privacy">Privacy notice</Link> describes how we
+          handle personal data; it informs you but is not part of this contract.
         </li>
         <li>
           <strong>Severability.</strong> If a court finds any provision unenforceable, it will be

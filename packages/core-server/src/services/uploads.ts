@@ -16,19 +16,24 @@ import type { RateLimitService } from "./rate-limit.js";
 import { loadActiveUser, requireAcceptedTerms } from "./shared.js";
 
 export interface ClientInfo {
-  /** e.g. "cli/0.3.1" from the x-traces-client header. */
+  /** e.g. "cli/0.3.1" (traces CLI) or "traces-code/0.1.0" (Traces Code) from x-traces-client. */
   clientVersion?: string | null;
   /** e.g. "redact@1.0.0". */
   redactorVersion?: string | null;
 }
 
-/** Parses `x-traces-client: cli/<ver> redact/<ver>`. */
+/**
+ * Parses `x-traces-client: cli/<ver> redact/<ver>` (traces CLI) or `traces-code/<ver>` (Traces
+ * Code, which calls the API but never uploads). The client prefix is kept so version checks can
+ * tell the two apart.
+ */
 export function parseClientHeader(value: string | null | undefined): ClientInfo {
   if (!value) return {};
+  const agent = /\btraces-code\/([\w.+-]+)/.exec(value)?.[1];
   const cli = /\bcli\/([\w.+-]+)/.exec(value)?.[1];
   const redact = /\bredact\/([\w.+-]+)/.exec(value)?.[1];
   return {
-    clientVersion: cli ? `cli/${cli}` : null,
+    clientVersion: agent ? `traces-code/${agent}` : cli ? `cli/${cli}` : null,
     redactorVersion: redact ? `redact@${redact}` : null,
   };
 }

@@ -1,0 +1,27 @@
+diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
+index 131b23fd3c..0f338f2ad5 100644
+--- a/packages/cli/src/server-process.ts
++++ b/packages/cli/src/server-process.ts
+@@ -117,7 +117,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+           models: {
+             url: process.env.OPENCODE_MODELS_URL,
+             file: process.env.OPENCODE_MODELS_PATH,
+-            fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
++            // traces-code: no models.dev fetch unless OPENCODE_DISABLE_MODELS_FETCH=0; the gateway serves the catalog.
++            fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH ?? "1"),
+           },
+           config: {
+             directory: process.env.OPENCODE_CONFIG_DIR,
+diff --git a/packages/core/src/models-dev.ts b/packages/core/src/models-dev.ts
+index 87f16260d4..77699f76af 100644
+--- a/packages/core/src/models-dev.ts
++++ b/packages/core/src/models-dev.ts
+@@ -880,7 +880,7 @@ export const layer = (options?: Options) =>
+       )
+ 
+       const source = options?.url || defaultSource
+-      const fetch = options?.fetch ?? true
++      const fetch = options?.fetch ?? false // traces-code: off unless a caller asks for it
+       const useKV = !options?.file
+       const userAgent = App.useragent(app)
+       const key = cacheKey(source)

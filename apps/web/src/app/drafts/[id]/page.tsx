@@ -8,6 +8,7 @@ import {
   RedactableConversation,
 } from "@/components/drafts/draft-review";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
+import { PendingUpdateBanner } from "@/components/trace/pending-update";
 import { DeleteTraceButton, PublishButton } from "@/components/trace/trace-actions";
 import { AgentBadge, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +17,7 @@ import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
-import { loadTrace } from "@/server/loaders";
+import { loadTrace, ownerCreditEstimates } from "@/server/loaders";
 import { orNotFound, requirePageUser } from "@/server/pages";
 
 const INLINE_CONTENT_MAX_BYTES = 400_000;
@@ -27,15 +28,16 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function DraftPage({ params }: Props) {
   const { id } = await params;
-  await requirePageUser(`/drafts/${id}`);
+  const { viewer } = await requirePageUser(`/drafts/${id}`);
   const { view, detail } = await orNotFound(loadTrace(id), `/drafts/${id}`);
   if (!detail.isOwner) notFound();
   if (detail.status === "published") redirect(`/t/${detail.id}`);
 
+  const services = await getServices();
   let initial: Trace | null = null;
   if (view.trace.blobKey && detail.sizeBytes <= INLINE_CONTENT_MAX_BYTES) {
     try {
-      initial = await (await getServices()).traces.readCanonical(view.trace);
+      initial = await services.traces.readCanonical(view.trace);
     } catch (err) {
       console.error("[draft page] inline content failed; client will fetch", err);
     }
@@ -50,6 +52,12 @@ export default async function DraftPage({ params }: Props) {
       : detail.blocked
         ? "Blocked by server verification; a moderator must clear it before it can be published"
         : undefined;
+  // Traces Code credit publishing would earn and deleting would take back.
+  const credit = await ownerCreditEstimates(
+    detail,
+    viewer,
+    publishBlock ? ["delete"] : ["publish", "delete"],
+  );
 
   return (
     <div className="flex flex-col gap-8">
@@ -85,16 +93,24 @@ export default async function DraftPage({ params }: Props) {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <DeleteTraceButton traceId={detail.id} redirectTo="/drafts" />
+            <DeleteTraceButton
+              traceId={detail.id}
+              redirectTo="/drafts"
+              creditMicros={credit.deleteMicros}
+            />
             <PublishButton
               traceId={detail.id}
               disabled={Boolean(publishBlock)}
               disabledReason={publishBlock}
+              credit={{ micros: credit.publishMicros, repayMicros: credit.publishRepayMicros }}
             />
           </div>
         </div>
       </header>
 
+      {detail.pendingRevision !== null ? (
+        <PendingUpdateBanner traceId={detail.id} published={false} />
+      ) : null}
       {processing ? (
         <Callout tone="info" title="Processing" icon={<Spinner />}>
           <p>
@@ -152,7 +168,12 @@ export default async function DraftPage({ params }: Props) {
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <section aria-label="Conversation" className="min-w-0">
           {view.trace.blobKey ? (
-            <RedactableConversation trace={detail} initial={initial} editable={editable} />
+            <RedactableConversation
+              trace={detail}
+              initial={initial}
+              editable={editable}
+              remembersRedactions={Boolean(services.ctx.config.secretBox)}
+            />
           ) : (
             <p className="rounded-lg border border-dashed border-border-strong px-6 py-12 text-center text-sm text-fg-muted">
               {processing

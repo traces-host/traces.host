@@ -18,8 +18,11 @@ Install it globally if you use it often: `npm i -g @traces-host/cli`, then run `
 | Pi          | `$PI_CODING_AGENT_DIR` or `~/.pi/agent/sessions/`              |
 | OpenCode    | `$OPENCODE_DB` or `~/.local/share/opencode/opencode.db`        |
 | Gemini CLI  | `~/.gemini/tmp/<project>/chats/`                               |
+| Traces Code | `$XDG_DATA_HOME/traces-code/` or `~/.local/share/traces-code/` |
 
 Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default); `traces doctor` tells you how to keep them longer.
+
+Traces Code, the traces.host coding agent, doesn't upload anything itself: upload its sessions here like any other agent's. A session and all its subagents upload as one trace, and a session that is still running uploads as of its last finished step. `/traces` in Traces Code prints the `traces upload <session>` command for the session you are in. Publishing Traces Code traces earns inference credit.
 
 ## Commands
 
@@ -97,7 +100,12 @@ The large model is slower and can use about 4 GB of memory while redacting. Each
 
 ## Updating the same trace
 
-The CLI remembers which sessions it uploaded (`~/.local/state/traces/uploads.json`). Uploading a session again after it changed updates the same draft or published trace as a new revision instead of creating a duplicate.
+The CLI remembers which sessions it uploaded (`~/.local/state/traces/uploads.json`). Uploading a session again after it changed updates the same trace as a new revision instead of creating a duplicate:
+
+- A draft is simply replaced by the new version.
+- For a published trace, the new version waits for your review: the published version stays as it is until you open the trace on traces.host and choose **Publish update** (or **Discard update**). The drafts page lists every update that is waiting. With `--publish` the new version goes live right away.
+- The title follows the session until you edit it on traces.host; after that, uploads keep your title.
+- Strings you redacted by hand on traces.host are redacted again from every later upload of that trace, so you don't have to redo them.
 
 ## Version checks
 

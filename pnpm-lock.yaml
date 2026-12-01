@@ -27,6 +27,27 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
+  apps/agent: {}
+
+  apps/gateway:
+    dependencies:
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../../packages/agent-protocol
+      '@traces-host/core-server':
+        specifier: workspace:*
+        version: link:../../packages/core-server
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.1
+        version: 0.6.1
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
   apps/web:
     dependencies:
       '@aws-sdk/client-s3':
@@ -35,6 +56,9 @@ importers:
       '@clerk/nextjs':
         specifier: 7.10.10
         version: 7.10.10(next@16.4.6(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../../packages/agent-protocol
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../../packages/api-contract
@@ -119,6 +143,21 @@ importers:
         specifier: 0.23.7
         version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
 
+  packages/agent-core:
+    dependencies:
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
+      '@traces-host/api-contract':
+        specifier: workspace:*
+        version: link:../api-contract
+    devDependencies:
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
+  packages/agent-protocol: {}
+
   packages/api-contract:
     dependencies:
       '@traces-host/format':
@@ -149,6 +188,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract
@@ -195,6 +237,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: 3.1179.0
         version: 3.1179.0
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract

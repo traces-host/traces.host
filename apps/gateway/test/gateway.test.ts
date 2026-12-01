@@ -1,0 +1,1034 @@
+import type { UsageResponse } from "@traces-host/agent-protocol";
+import { schema } from "@traces-host/core-server";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  anthropicMessageStart,
+  anthropicSse,
+  chatSse,
+  createHarness,
+  type Harness,
+  MIN_VERSION,
+  parseSse,
+  pieces,
+  SECRET,
+  session,
+  sseEvent,
+  streamResponse,
+  USAGE,
+  USAGE_COST,
+} from "./helpers.js";
+
+let h: Harness;
+
+interface SeededKey {
+  id: string;
+  apiKey: string;
+}
+
+/** Anthropic provider with `keyCount` keys serving model `claude-x`. Keys sorted by id. */
+async function seedAnthropic(
+  keyCount = 2,
+  providerName = "Anth",
+  baseUrl = "https://anth.test/v1",
+) {
+  const a = h.t.services.inferenceAdmin;
+  await a.updateSettings(h.admin, { enabled: true, maxConcurrentRequests: 4 });
+  const provider = await a.createProvider(h.admin, {
+    name: providerName,
+    format: "anthropic",
+    baseUrl,
+    headers: { "x-org": "org-1" },
+  });
+  const keys: SeededKey[] = [];
+  for (let i = 0; i < keyCount; i++) {
+    const apiKey = `sk-${providerName.toLowerCase()}-key-${i}`;
+    const k = await a.addProviderKey(h.admin, provider.id, { label: `k${i}`, apiKey });
+    keys.push({ id: k.id, apiKey });
+  }
+  keys.sort((x, y) => (x.id < y.id ? -1 : 1));
+  const existing = await a.listModels(h.admin);
+  if (!existing.some((m) => m.id === "claude-x")) {
+    await a.createModel(h.admin, {
+      id: "claude-x",
+      name: "Claude X",
+      enabled: true,
+      isDefault: true,
+      priceInput: 3,
+      priceOutput: 15,
+      priceCacheRead: 0.3,
+      priceCacheWrite: 3.75,
+    });
+  }
+  await a.upsertRoute(h.admin, {
+    modelId: "claude-x",
+    providerId: provider.id,
+    upstreamModel: "claude-up",
+  });
+  return { provider, keys };
+}
+
+const inferBody = (extra: Record<string, unknown> = {}) => ({
+  model: "claude-x",
+  max_tokens: 1024,
+  stream: true,
+  messages: [{ role: "user", content: "secret prompt text" }],
+  ...extra,
+});
+
+/** Default upstream: a complete Anthropic stream, cut into small pieces. */
+function okAnthropic() {
+  h.upstream.handler = (c) =>
+    streamResponse(pieces(anthropicSse()), {
+      signal: c.signal,
+      headers: { "request-id": "req_upstream", "anthropic-ratelimit-requests-remaining": "9" },
+    });
+}
+
+async function errorBody(res: Response) {
+  return (await res.json()) as {
+    type: string;
+    error: { type: string; message: string };
+    tc: { code: string; window?: string; resetsAt?: string; minVersion?: string };
+  };
+}
+
+beforeEach(async () => {
+  h = await createHarness();
+});
+afterEach(async () => {
+  await h.close();
+});
+
+describe("routing table", () => {
+  it("serves /healthz without auth and a bare 404 everywhere else", async () => {
+    const health = await h.gw.handle(new Request("http://gateway.test/healthz"));
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ ok: true });
+
+    for (const [method, path] of [
+      ["GET", "/v1/messages"],
+      ["POST", "/v1/chat/completions"],
+      ["GET", "/tc/1/infer"],
+      ["OPTIONS", "/tc/1/infer"],
+      ["GET", "/tc/2/catalog"],
+    ] as const) {
+      const res = await h.gw.handle(new Request(`http://gateway.test${path}`, { method }));
+      expect(res.status).toBe(404);
+      expect(await res.text()).toBe("");
+      expect([...res.headers.keys()].some((k) => k.startsWith("access-control"))).toBe(false);
+    }
+  });
+});
+
+describe("auth", () => {
+  beforeEach(async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+  });
+
+  it("rejects missing and bad tokens", async () => {
+    const missing = await h.gw.handle(new Request("http://gateway.test/tc/1/catalog"));
+    expect(missing.status).toBe(401);
+    expect((await errorBody(missing)).tc.code).toBe("unauthorized");
+
+    const forged = await h.call("/tc/1/catalog", { token: "tc1.e30.bogus" });
+    expect(forged.status).toBe(401);
+    const body = await errorBody(forged);
+    expect(body.type).toBe("error");
+    expect(body.error.type).toBe("authentication_error");
+    expect(body.tc.code).toBe("unauthorized");
+  });
+
+  it("rejects expired tokens", async () => {
+    const { mintToken } = await import("@traces-host/agent-protocol");
+    const old = await mintToken(SECRET, h.user.id, {
+      now: new Date(h.t.clock.now().getTime() - 2 * 3600_000),
+    });
+    const res = await h.call("/tc/1/catalog", {
+      token: old.token,
+      signingSecret: old.signingSecret,
+    });
+    expect(res.status).toBe(401);
+    expect((await errorBody(res)).error.message).toMatch(/expired/);
+  });
+
+  it("rejects bad and stale signatures", async () => {
+    const tampered = await h.infer(inferBody(), {
+      tamper: (hd) => {
+        hd["x-tc-sig"] = `${hd["x-tc-sig"]!.slice(0, -2)}AA`;
+      },
+    });
+    expect(tampered.status).toBe(401);
+    expect((await errorBody(tampered)).tc.code).toBe("bad_signature");
+
+    // Signed for one body, sent with another.
+    const { signedHeaders, mintToken } = await import("@traces-host/agent-protocol");
+    const minted = await mintToken(SECRET, h.user.id, { now: h.t.clock.now() });
+    const headers = await signedHeaders({
+      token: minted.token,
+      signingSecret: minted.signingSecret,
+      clientVersion: "1.2.0",
+      method: "POST",
+      pathAndQuery: "/tc/1/infer",
+      session: "",
+      body: JSON.stringify(inferBody()),
+      now: h.t.clock.now(),
+    });
+    const swapped = await h.gw.handle(
+      new Request("http://gateway.test/tc/1/infer", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(inferBody({ max_tokens: 99_999 })),
+      }),
+    );
+    expect(swapped.status).toBe(401);
+    expect((await errorBody(swapped)).tc.code).toBe("bad_signature");
+
+    const stale = await h.call("/tc/1/catalog", {
+      signedAt: new Date(h.t.clock.now().getTime() - 10 * 60_000),
+    });
+    expect(stale.status).toBe(401);
+    const staleBody = await errorBody(stale);
+    expect(staleBody.tc.code).toBe("bad_signature");
+    expect(staleBody.error.message).toMatch(/clock/);
+
+    const unsigned = await h.call("/tc/1/catalog", {
+      tamper: (hd) => {
+        delete hd["x-tc-sig"];
+      },
+    });
+    expect((await errorBody(unsigned)).tc.code).toBe("bad_signature");
+    expect(h.upstream.calls).toHaveLength(0);
+  });
+
+  it("gates old and unknown clients with 426", async () => {
+    const old = await h.call("/tc/1/catalog", { clientVersion: "0.9.9" });
+    expect(old.status).toBe(426);
+    const body = await errorBody(old);
+    expect(body.tc).toEqual({ code: "client_outdated", minVersion: MIN_VERSION });
+
+    const pre = await h.call("/tc/1/catalog", { clientVersion: "1.0.0-beta.1" });
+    expect(pre.status).toBe(426);
+
+    const missing = await h.call("/tc/1/catalog", { clientVersion: null });
+    expect(missing.status).toBe(426);
+
+    const other = await h.call("/tc/1/catalog", {
+      headers: { "x-tc-client": "claude-code/9.9.9" },
+    });
+    expect(other.status).toBe(426);
+
+    expect((await h.call("/tc/1/catalog", { clientVersion: MIN_VERSION })).status).toBe(200);
+  });
+
+  it("rejects malformed session headers and oversized bodies", async () => {
+    const bad = await h.infer(inferBody(), { session: "not-a-hash" });
+    expect(bad.status).toBe(400);
+    expect((await errorBody(bad)).tc.code).toBe("bad_request");
+
+    await h.gw.close();
+    const small = await createHarness({ maxBodyBytes: 100 });
+    try {
+      const res = await small.infer(inferBody({ padding: "x".repeat(200) }));
+      expect(res.status).toBe(413);
+      expect((await errorBody(res)).tc.code).toBe("bad_request");
+    } finally {
+      await small.close();
+    }
+  });
+});
+
+describe("catalog and usage", () => {
+  it("returns the catalog built from the snapshot", async () => {
+    await seedAnthropic(1);
+    const res = await h.call("/tc/1/catalog");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/json");
+    expect(await res.json()).toEqual({
+      enabled: true,
+      defaultModel: "claude-x",
+      models: [
+        {
+          id: "claude-x",
+          name: "Claude X",
+          description: null,
+          contextWindow: 200_000,
+          maxOutputTokens: 32_000,
+          reasoning: false,
+          vision: false,
+          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+        },
+      ],
+    });
+  });
+
+  it("returns the caller's usage windows", async () => {
+    await seedAnthropic(1);
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      defaultLimit5hUsd: 2,
+      defaultLimitWeekUsd: null,
+    });
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    const res = await h.call("/tc/1/usage");
+    expect(res.status).toBe(200);
+    const resets = new Date(h.t.clock.now().getTime() + 5 * 3600_000).toISOString();
+    expect(await res.json()).toEqual({
+      enabled: true,
+      blocked: false,
+      windows: [
+        { kind: "5h", limitUsd: 2, spentUsd: USAGE_COST / 1e6, resetsAt: resets },
+        {
+          kind: "week",
+          limitUsd: null,
+          spentUsd: USAGE_COST / 1e6,
+          resetsAt: new Date(h.t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
+        },
+      ],
+      credit: { balanceUsd: 0, debtUsd: 0, nextExpiry: null },
+    });
+  });
+});
+
+describe("anthropic passthrough", () => {
+  it("streams bytes unchanged, records usage and charges both windows", async () => {
+    const { provider, keys } = await seedAnthropic(1);
+    okAnthropic();
+    const sess = await session("ses_1");
+    const res = await h.infer(inferBody(), {
+      session: sess,
+      headers: { "anthropic-beta": "interleaved-thinking-2025-05-14", cookie: "a=b" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+    expect(res.headers.get("request-id")).toBeNull();
+    expect(res.headers.get("anthropic-ratelimit-requests-remaining")).toBeNull();
+    expect(await res.text()).toBe(anthropicSse());
+    await h.gw.idle();
+
+    expect(h.upstream.calls).toHaveLength(1);
+    const call = h.upstream.calls[0]!;
+    expect(call.url).toBe("https://anth.test/v1/messages");
+    expect(call.body.model).toBe("claude-up");
+    expect(call.body.messages).toEqual(inferBody().messages);
+    expect(call.headers).toEqual({
+      "content-type": "application/json",
+      "x-api-key": keys[0]!.apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": "interleaved-thinking-2025-05-14",
+      "x-org": "org-1",
+    });
+
+    const rows = await h.usageRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      userId: h.user.id,
+      modelId: "claude-x",
+      providerId: provider.id,
+      keyId: keys[0]!.id,
+      sessionKey: sess,
+      inputTokens: USAGE.input,
+      outputTokens: USAGE.output,
+      cacheReadTokens: USAGE.cacheRead,
+      cacheWriteTokens: USAGE.cacheWrite,
+      costMicros: USAGE_COST,
+      status: "ok",
+      httpStatus: 200,
+    });
+    const windows = await h.t.db.select().from(schema.inferenceUsageWindows);
+    expect(windows.map((w) => [w.kind, w.spentMicros]).sort()).toEqual([
+      ["5h", USAGE_COST],
+      ["week", USAGE_COST],
+    ]);
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("passes non-streaming responses through and records their usage", async () => {
+    await seedAnthropic(1);
+    const message = {
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "hi" }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 0 },
+    };
+    h.upstream.handler = () =>
+      new Response(JSON.stringify(message), {
+        headers: { "content-type": "application/json", server: "upstream-proxy" },
+      });
+    const res = await h.infer(inferBody({ stream: false }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("server")).toBeNull();
+    expect(await res.json()).toEqual(message);
+    await h.gw.idle();
+    const [row] = await h.usageRows();
+    expect(row).toMatchObject({ inputTokens: 10, outputTokens: 4, status: "ok", costMicros: 90 });
+  });
+
+  it("returns non-retryable upstream 4xx errors without failing over", async () => {
+    await seedAnthropic(2);
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          type: "error",
+          error: { type: "invalid_request_error", message: "prompt is too long" },
+        }),
+        { status: 400 },
+      );
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(400);
+    const body = await errorBody(res);
+    expect(body.error.message).toBe("prompt is too long");
+    expect(body.tc.code).toBe("bad_request");
+    expect(h.upstream.calls).toHaveLength(1);
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({ status: "error", httpStatus: 400 });
+  });
+
+  it("ends the stream with an error event when the upstream stalls", async () => {
+    await h.close();
+    h = await createHarness({ upstreamIdleTimeoutMs: 30 });
+    await seedAnthropic(1);
+    h.upstream.handler = (c) =>
+      streamResponse([anthropicMessageStart()], { signal: c.signal, hang: true });
+    const res = await h.infer(inferBody());
+    const events = parseSse(await res.text());
+    expect(events.at(-1)).toEqual({
+      event: "error",
+      data: { type: "error", error: { type: "api_error", message: "Upstream timed out" } },
+    });
+    await h.gw.idle();
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+    expect((await h.usageRows())[0]).toMatchObject({ status: "error", inputTokens: USAGE.input });
+  });
+});
+
+describe("openai translation", () => {
+  async function seedOpenAI() {
+    const a = h.t.services.inferenceAdmin;
+    await a.updateSettings(h.admin, { enabled: true });
+    const provider = await a.createProvider(h.admin, {
+      name: "OpenAI-ish",
+      format: "openai",
+      baseUrl: "https://oai.test/v1",
+    });
+    await a.addProviderKey(h.admin, provider.id, { apiKey: "sk-openai-key-0" });
+    await a.createModel(h.admin, {
+      id: "open-x",
+      name: "Open X",
+      enabled: true,
+      reasoning: true,
+      priceInput: 1,
+      priceOutput: 2,
+      priceCacheRead: 0.5,
+      priceCacheWrite: 0,
+    });
+    await a.upsertRoute(h.admin, {
+      modelId: "open-x",
+      providerId: provider.id,
+      upstreamModel: "gpt-up",
+    });
+    return provider;
+  }
+
+  it("translates the request and the SSE stream end to end", async () => {
+    await seedOpenAI();
+    h.upstream.handler = (c) =>
+      streamResponse(
+        pieces(
+          chatSse([
+            {
+              id: "chatcmpl-1",
+              choices: [{ index: 0, delta: { role: "assistant", content: "" } }],
+            },
+            { choices: [{ index: 0, delta: { reasoning_content: "Thinking" } }] },
+            { choices: [{ index: 0, delta: { content: "Done." } }] },
+            {
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: "call_1", function: { name: "bash", arguments: '{"cmd":' } },
+                    ],
+                  },
+                },
+              ],
+            },
+            {
+              choices: [
+                {
+                  index: 0,
+                  delta: { tool_calls: [{ index: 0, function: { arguments: '"ls"}' } }] },
+                },
+              ],
+            },
+            { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+            {
+              choices: [],
+              usage: {
+                prompt_tokens: 1200,
+                completion_tokens: 80,
+                prompt_tokens_details: { cached_tokens: 1000 },
+              },
+            },
+          ]),
+          23,
+        ),
+        { signal: c.signal },
+      );
+    const res = await h.infer({
+      model: "open-x",
+      max_tokens: 2048,
+      stream: true,
+      system: "Be terse.",
+      thinking: { type: "enabled", budget_tokens: 20_000 },
+      messages: [{ role: "user", content: "List files" }],
+    });
+    expect(res.status).toBe(200);
+    const events = parseSse(await res.text());
+    expect(events.map((e) => e.event)).toEqual([
+      "message_start",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_delta",
+      "content_block_stop",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_stop",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_delta",
+      "content_block_stop",
+      "message_delta",
+      "message_stop",
+    ]);
+    expect(events[0]!.data.message).toMatchObject({ id: "msg_test_1", model: "open-x" });
+    expect(events[8]!.data.content_block).toEqual({
+      type: "tool_use",
+      id: "call_1",
+      name: "bash",
+      input: {},
+    });
+    expect(events[12]!.data).toEqual({
+      type: "message_delta",
+      delta: { stop_reason: "tool_use", stop_sequence: null },
+      usage: {
+        input_tokens: 200,
+        output_tokens: 80,
+        cache_read_input_tokens: 1000,
+        cache_creation_input_tokens: 0,
+      },
+    });
+
+    const call = h.upstream.calls[0]!;
+    expect(call.url).toBe("https://oai.test/v1/chat/completions");
+    expect(call.headers).toEqual({
+      "content-type": "application/json",
+      authorization: "Bearer sk-openai-key-0",
+    });
+    expect(call.body).toEqual({
+      model: "gpt-up",
+      stream: true,
+      stream_options: { include_usage: true },
+      max_completion_tokens: 2048,
+      reasoning_effort: "high",
+      messages: [
+        { role: "system", content: "Be terse." },
+        { role: "user", content: "List files" },
+      ],
+    });
+
+    await h.gw.idle();
+    const [row] = await h.usageRows();
+    expect(row).toMatchObject({
+      modelId: "open-x",
+      inputTokens: 200,
+      outputTokens: 80,
+      cacheReadTokens: 1000,
+      cacheWriteTokens: 0,
+      costMicros: 200 * 1 + 80 * 2 + 1000 * 0.5,
+      status: "ok",
+    });
+  });
+
+  it("translates non-streaming completions", async () => {
+    await seedOpenAI();
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          id: "chatcmpl-2",
+          choices: [{ message: { role: "assistant", content: "Hi!" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    const res = await h.infer({
+      model: "open-x",
+      max_tokens: 50,
+      messages: [{ role: "user", content: "hey" }],
+    });
+    expect(await res.json()).toEqual({
+      id: "msg_test_1",
+      type: "message",
+      role: "assistant",
+      model: "open-x",
+      content: [{ type: "text", text: "Hi!" }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: {
+        input_tokens: 7,
+        output_tokens: 3,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    });
+    expect(h.upstream.calls[0]!.body.stream).toBe(false);
+    expect(h.upstream.calls[0]!.body.stream_options).toBeUndefined();
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      inputTokens: 7,
+      outputTokens: 3,
+      costMicros: 13,
+    });
+  });
+});
+
+describe("admission checks", () => {
+  beforeEach(async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+  });
+
+  it("rejects unknown or disabled models", async () => {
+    const res = await h.infer(inferBody({ model: "nope" }));
+    expect(res.status).toBe(404);
+    expect((await errorBody(res)).tc.code).toBe("model_not_found");
+    await h.t.services.inferenceAdmin.updateModel(h.admin, "claude-x", { enabled: false });
+    h.gw.invalidateSnapshot();
+    expect((await h.infer(inferBody())).status).toBe(404);
+    expect(h.upstream.calls).toHaveLength(0);
+  });
+
+  it("rejects requests while inference is switched off", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { enabled: false });
+    h.gw.invalidateSnapshot();
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(503);
+    expect((await errorBody(res)).tc.code).toBe("inference_disabled");
+  });
+
+  it("rejects blocked and banned users", async () => {
+    await h.t.services.inferenceAdmin.setUserLimits(h.admin, "alice", {
+      limit5hUsd: null,
+      limitWeekUsd: null,
+      blocked: true,
+    });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(403);
+    expect((await errorBody(res)).tc.code).toBe("blocked");
+  });
+
+  it("stops a user once a window's limit is spent, with window and reset time", async () => {
+    // One request costs 0.0105 USD: it may overshoot the 0.01 limit, the next one is refused.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    h.gw.invalidateSnapshot();
+    const first = await h.infer(inferBody());
+    expect(first.status).toBe(200);
+    await first.text();
+    await h.gw.idle();
+
+    const second = await h.infer(inferBody());
+    expect(second.status).toBe(429);
+    const body = await errorBody(second);
+    expect(body.error.type).toBe("rate_limit_error");
+    expect(body.tc).toEqual({
+      code: "limit_reached",
+      window: "5h",
+      resetsAt: new Date(h.t.clock.now().getTime() + 5 * 3600_000).toISOString(),
+    });
+
+    // Once the window elapses (and the 30 s user cache with it) the user is let back in.
+    h.t.clock.advanceHours(5);
+    expect((await h.infer(inferBody())).status).toBe(200);
+  });
+
+  it("caps concurrent requests per user", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { maxConcurrentRequests: 1 });
+    h.gw.invalidateSnapshot();
+    let release: () => void = () => {};
+    h.upstream.handler = (c) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(anthropicMessageStart()));
+          release = () => {
+            controller.enqueue(
+              new TextEncoder().encode(anthropicSse().slice(anthropicMessageStart().length)),
+            );
+            controller.close();
+          };
+          c.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    };
+    const first = await h.infer(inferBody());
+    expect(first.status).toBe(200);
+    const reading = first.text();
+
+    const second = await h.infer(inferBody());
+    expect(second.status).toBe(429);
+    expect((await errorBody(second)).tc.code).toBe("too_many_concurrent");
+
+    release();
+    await reading;
+    await h.gw.idle();
+    okAnthropic();
+    expect((await h.infer(inferBody())).status).toBe(200);
+  });
+});
+
+describe("credit", () => {
+  beforeEach(async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+  });
+
+  const lastRow = async () => (await h.usageRows()).sort((a, b) => a.id - b.id).at(-1)!;
+  const windowSpend = async () =>
+    (await h.t.db.select().from(schema.inferenceUsageWindows))
+      .map((w) => [w.kind, w.spentMicros])
+      .sort();
+
+  it("admits a user whose window is spent while they have credit, and spends it first", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    h.gw.invalidateSnapshot();
+    await (await h.infer(inferBody())).text(); // 10 500 micro-USD: the 5h window is spent
+    await h.gw.idle();
+    const refused = await h.infer(inferBody());
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc.code).toBe("limit_reached");
+
+    // 15 000 of credit covers one request and part of the next.
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.015 });
+    h.t.clock.advance(31_000); // the refused request left the 30 s user state cached
+    const paid = await h.infer(inferBody());
+    expect(paid.status).toBe(200);
+    await paid.text();
+    await h.gw.idle();
+    expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: USAGE_COST });
+    expect(await windowSpend()).toEqual([
+      ["5h", USAGE_COST],
+      ["week", USAGE_COST],
+    ]);
+
+    const partly = await h.infer(inferBody()); // 4 500 credit left: still admitted
+    expect(partly.status).toBe(200);
+    await partly.text();
+    await h.gw.idle();
+    expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: 4500 });
+    expect(await windowSpend()).toEqual([
+      ["5h", USAGE_COST + 6000],
+      ["week", USAGE_COST + 6000],
+    ]);
+
+    const out = await h.infer(inferBody()); // credit used up, window spent
+    expect(out.status).toBe(429);
+    expect((await errorBody(out)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+  });
+
+  it("still refuses blocked users who have credit", async () => {
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 1 });
+    await h.t.services.inferenceAdmin.setUserLimits(h.admin, "alice", {
+      limit5hUsd: null,
+      limitWeekUsd: null,
+      blocked: true,
+    });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(403);
+    expect((await errorBody(res)).tc.code).toBe("blocked");
+  });
+
+  it("reports credit in /tc/1/usage", async () => {
+    const now = h.t.clock.now();
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.02, expiresInDays: 3 });
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    const res = await h.call("/tc/1/usage");
+    expect(((await res.json()) as UsageResponse).credit).toEqual({
+      balanceUsd: (20_000 - USAGE_COST) / 1e6,
+      debtUsd: 0,
+      nextExpiry: {
+        usd: (20_000 - USAGE_COST) / 1e6,
+        at: new Date(now.getTime() + 3 * 86_400_000).toISOString(),
+      },
+    });
+  });
+
+  it("records the session's verified token totals for earning", async () => {
+    const sess = await session("ses_credit");
+    await (await h.infer(inferBody(), { session: sess })).text();
+    await (await h.infer(inferBody(), { session: sess })).text();
+    await (await h.infer(inferBody())).text(); // no session: not tied to a trace
+    await h.gw.idle();
+    const rows = await h.t.db.select().from(schema.inferenceSessionTotals);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        userId: h.user.id,
+        sessionKey: sess,
+        inputTokens: 2 * USAGE.input,
+        outputTokens: 2 * USAGE.output,
+        requestCount: 2,
+      }),
+    ]);
+  });
+});
+
+describe("routing, stickiness and failover", () => {
+  it("keeps a session on its key and round-robins new sessions across keys", async () => {
+    const { keys } = await seedAnthropic(2);
+    okAnthropic();
+    const a = await session("ses_a");
+    const b = await session("ses_b");
+    const c = await session("ses_c");
+    for (const s of [a, b, a, c, b, a]) {
+      await (await h.infer(inferBody(), { session: s })).text();
+      await h.gw.idle();
+    }
+    const used = h.upstream.keysUsed();
+    const [k0, k1] = [keys[0]!.apiKey, keys[1]!.apiKey];
+    // a → cursor 0 → k0; b → cursor 1 → k1; c → cursor 2 → k0. Repeats stay pinned.
+    expect(used).toEqual([k0, k1, k0, k0, k1, k0]);
+    const pins = await h.t.db.select().from(schema.inferenceSessionAffinity);
+    expect(new Map(pins.map((p) => [p.sessionKey, p.keyId]))).toEqual(
+      new Map([
+        [a, keys[0]!.id],
+        [b, keys[1]!.id],
+        [c, keys[0]!.id],
+      ]),
+    );
+  });
+
+  it("routes requests without a session and never pins them", async () => {
+    await seedAnthropic(2);
+    okAnthropic();
+    for (let i = 0; i < 3; i++) await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    expect(await h.t.db.select().from(schema.inferenceSessionAffinity)).toHaveLength(0);
+    expect((await h.usageRows()).every((r) => r.sessionKey === null)).toBe(true);
+  });
+
+  it("fails over on 429, benches the key for Retry-After and re-pins", async () => {
+    const { keys } = await seedAnthropic(2);
+    const [k0, k1] = [keys[0]!, keys[1]!];
+    h.upstream.handler = (c) =>
+      c.headers["x-api-key"] === k0.apiKey
+        ? new Response('{"type":"error"}', { status: 429, headers: { "retry-after": "20" } })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const s = await session("ses_429");
+    const res = await h.infer(inferBody(), { session: s });
+    expect(res.status).toBe(200);
+    await res.text();
+    await h.gw.idle();
+    expect(h.upstream.keysUsed()).toEqual([k0.apiKey, k1.apiKey]);
+    const [pin] = await h.t.db.select().from(schema.inferenceSessionAffinity);
+    expect(pin).toMatchObject({ sessionKey: s, keyId: k1.id });
+    expect((await h.usageRows())[0]).toMatchObject({ keyId: k1.id, status: "ok" });
+
+    // A new session would get k0 by round-robin, but k0 is cooling down.
+    await (await h.infer(inferBody(), { session: await session("ses_new") })).text();
+    expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey]);
+
+    // After Retry-After the key is back in rotation.
+    h.t.clock.advance(21_000);
+    h.upstream.calls = [];
+    okAnthropic();
+    await h.gw.idle();
+    await (await h.infer(inferBody(), { session: await session("ses_later") })).text();
+    expect(h.upstream.keysUsed()).toEqual([k0.apiKey]);
+  });
+
+  it("marks a key invalid on 401 and serves the request with another key", async () => {
+    const { keys } = await seedAnthropic(2);
+    const [k0, k1] = [keys[0]!, keys[1]!];
+    h.upstream.handler = (c) =>
+      c.headers["x-api-key"] === k0.apiKey
+        ? new Response('{"type":"error","error":{"message":"invalid x-api-key"}}', { status: 401 })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const res = await h.infer(inferBody(), { session: await session("ses_401") });
+    expect(res.status).toBe(200);
+    await res.text();
+    await h.gw.idle();
+    expect(h.upstream.keysUsed()).toEqual([k0.apiKey, k1.apiKey]);
+    const keyRows = await h.t.db.select().from(schema.inferenceProviderKeys);
+    expect(keyRows.find((k) => k.id === k0.id)).toMatchObject({
+      status: "invalid",
+      lastError: "Upstream returned HTTP 401",
+    });
+    const audit = await h.t.db.select().from(schema.auditLog);
+    expect(
+      audit.some((e) => e.action === "inference.key.invalidated" && e.targetId === k0.id),
+    ).toBe(true);
+
+    // The invalid key is skipped from now on, even before the snapshot reloads.
+    await (await h.infer(inferBody(), { session: await session("ses_other") })).text();
+    expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey]);
+  });
+
+  it("fails over from a 5xx provider to the next route and pins there", async () => {
+    const first = await seedAnthropic(1, "Primary", "https://primary.test/v1");
+    const second = await seedAnthropic(1, "Backup", "https://backup.test/v1");
+    await h.t.services.inferenceAdmin.upsertRoute(h.admin, {
+      modelId: "claude-x",
+      providerId: second.provider.id,
+      upstreamModel: "claude-backup",
+      priority: 1,
+    });
+    h.upstream.handler = (c) =>
+      c.url.startsWith("https://primary.test")
+        ? new Response("upstream exploded", { status: 503 })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const s = await session("ses_5xx");
+    const res = await h.infer(inferBody(), { session: s });
+    expect(res.status).toBe(200);
+    await res.text();
+    await h.gw.idle();
+    expect(h.upstream.calls.map((c) => [c.url, c.body.model])).toEqual([
+      ["https://primary.test/v1/messages", "claude-up"],
+      ["https://backup.test/v1/messages", "claude-backup"],
+    ]);
+    const [pin] = await h.t.db.select().from(schema.inferenceSessionAffinity);
+    expect(pin).toMatchObject({ providerId: second.provider.id, keyId: second.keys[0]!.id });
+    expect(first.keys).toHaveLength(1);
+
+    // While the primary's key cools down (10 s) the pin keeps the session on the backup.
+    await (await h.infer(inferBody(), { session: s })).text();
+    expect(h.upstream.calls.at(-1)!.url).toBe("https://backup.test/v1/messages");
+  });
+
+  it("fails over when upstream headers don't arrive in time", async () => {
+    await h.close();
+    h = await createHarness({ upstreamHeadersTimeoutMs: 20 });
+    const { keys } = await seedAnthropic(2);
+    h.upstream.handler = (c) =>
+      c.headers["x-api-key"] === keys[0]!.apiKey
+        ? new Promise<Response>((_, reject) =>
+            c.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+          )
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const res = await h.infer(inferBody(), { session: await session("ses_slow") });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(h.upstream.keysUsed()).toEqual([keys[0]!.apiKey, keys[1]!.apiKey]);
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+  });
+
+  it("returns upstream_error when every attempt fails and no_capacity when nothing is usable", async () => {
+    const { keys } = await seedAnthropic(2);
+    h.upstream.handler = () => new Response("bad gateway", { status: 502 });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(502);
+    expect((await errorBody(res)).tc.code).toBe("upstream_error");
+    expect(h.upstream.calls).toHaveLength(2);
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({ status: "error", httpStatus: 502 });
+
+    // Both keys are cooling down now: nothing to try.
+    const none = await h.infer(inferBody());
+    expect(none.status).toBe(503);
+    expect((await errorBody(none)).tc.code).toBe("no_capacity");
+    expect(h.upstream.calls).toHaveLength(2);
+
+    // Disabled keys are never usable either.
+    h.t.clock.advance(11_000);
+    for (const k of keys) {
+      await h.t.services.inferenceAdmin.updateProviderKey(h.admin, k.id, { enabled: false });
+    }
+    h.gw.invalidateSnapshot();
+    expect((await errorBody(await h.infer(inferBody()))).tc.code).toBe("no_capacity");
+  });
+
+  it("stops after four attempts", async () => {
+    await seedAnthropic(6);
+    h.upstream.handler = () => new Response("overloaded", { status: 529 });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(502);
+    expect(h.upstream.calls).toHaveLength(4);
+  });
+});
+
+describe("client abort", () => {
+  it("aborts the upstream and records `aborted` usage with tokens reported so far", async () => {
+    const { keys } = await seedAnthropic(1);
+    h.upstream.handler = (c) =>
+      streamResponse(
+        [
+          anthropicMessageStart(),
+          sseEvent("message_delta", {
+            type: "message_delta",
+            delta: { stop_reason: null },
+            usage: { output_tokens: 7 },
+          }),
+        ],
+        { signal: c.signal, hang: true },
+      );
+    const client = new AbortController();
+    const res = await h.infer(inferBody(), { signal: client.signal, session: await session("s") });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain("message_start");
+    // The relay is pull-based: usage counts once the client has pulled the event through.
+    const second = await reader.read();
+    expect(new TextDecoder().decode(second.value)).toContain('"output_tokens":7');
+
+    // What the node adapter does on disconnect: abort the signal and cancel the body.
+    client.abort();
+    await reader.cancel();
+    await h.gw.idle();
+
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+    const [row] = await h.usageRows();
+    expect(row).toMatchObject({
+      status: "aborted",
+      keyId: keys[0]!.id,
+      inputTokens: USAGE.input,
+      outputTokens: 7,
+      cacheReadTokens: USAGE.cacheRead,
+      cacheWriteTokens: USAGE.cacheWrite,
+      costMicros: USAGE.input * 3 + 7 * 15 + USAGE.cacheRead * 0.3 + USAGE.cacheWrite * 3.75,
+    });
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("records `aborted` when the client leaves before upstream headers", async () => {
+    await seedAnthropic(1);
+    const client = new AbortController();
+    h.upstream.handler = (c) =>
+      new Promise<Response>((_, reject) => {
+        c.signal.addEventListener("abort", () => reject(new Error("aborted")));
+        client.abort();
+      });
+    const res = await h.infer(inferBody(), { signal: client.signal });
+    expect(res.status).toBe(499);
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+  });
+});
+
+describe("key touches", () => {
+  it("stamps last_used_at in batches on flush", async () => {
+    const { keys } = await seedAnthropic(1);
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    let [row] = await h.t.db.select().from(schema.inferenceProviderKeys);
+    expect(row!.lastUsedAt).toBeNull();
+    await h.gw.close();
+    [row] = await h.t.db.select().from(schema.inferenceProviderKeys);
+    expect(row!.id).toBe(keys[0]!.id);
+    expect(row!.lastUsedAt).toEqual(h.t.clock.now());
+  });
+});

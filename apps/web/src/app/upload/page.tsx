@@ -44,7 +44,7 @@ export default async function UploadPage({ searchParams }: Props) {
     <div className="mx-auto flex max-w-2xl flex-col gap-8">
       <PageHeader
         title="Upload traces"
-        description="The traces CLI finds sessions from Claude Code, Codex, Gemini CLI, OpenCode and Pi, redacts secrets and personal data on your machine, and uploads them as private drafts."
+        description="The traces CLI finds sessions from Claude Code, Codex, Gemini CLI, OpenCode, Pi and Traces Code, redacts secrets and personal data on your machine, and uploads them as private drafts."
       />
       <ol className="flex flex-col gap-7">
         <Step n={1} title="Sign in from the terminal">

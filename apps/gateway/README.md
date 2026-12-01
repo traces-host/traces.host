@@ -1,0 +1,71 @@
+# @traces-host/gateway
+
+The agent-only inference gateway for Traces Code (design: [docs/AGENT_PLAN.md](../../docs/AGENT_PLAN.md)
+§3–§4). The agent always speaks Anthropic Messages; the gateway passes that through to Anthropic
+upstreams and translates to and from Chat Completions for OpenAI-compatible ones. Admins
+configure providers, keys, models, routes and limits in the web admin panel; the gateway reads
+them from Postgres through `createInferenceRuntimeService` in core-server.
+
+| Route              | Auth   | What it does                                                    |
+| ------------------ | ------ | --------------------------------------------------------------- |
+| `GET /healthz`     | none   | `{"ok":true}` for Railway's healthcheck                         |
+| `GET /tc/1/catalog`| signed | enabled models, prices and the default model                    |
+| `POST /tc/1/infer` | signed | Anthropic Messages in, Anthropic SSE (or JSON) out              |
+| `GET /tc/1/usage`  | signed | the caller's 5-hour and weekly windows                          |
+
+Everything else is a bare 404 with no CORS headers.
+
+## Request path (`/tc/1/infer`)
+
+1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it), body (32 MB
+   cap), HMAC signature over method, path, session and body.
+2. Model enabled, inference enabled, user not banned or blocked, concurrency cap, then each
+   spend window. Errors use the Anthropic envelope plus `tc.code`.
+3. Route: the session's pin if still usable, else the best-priority tier, weighted by a seed
+   from the session key, with keys assigned round-robin. 429/529 bench a key (Retry-After or
+   30 s), 401/403 mark it invalid, 5xx/network/timeout bench it for 10 s; then another key on
+   the same provider, then the next route, at most 4 attempts, all before the first byte.
+4. Stream to the client while reading usage from the stream; on completion, error or client
+   abort, record one `inference_usage` row and charge both windows. Timeouts: 120 s for upstream
+   headers, 5 min of silence between chunks.
+
+In memory, per process: the runtime snapshot (15 s, single-flight, stale copy kept if a reload
+fails), user limit state (30 s, dropped after each of that user's requests), in-flight counts,
+decrypted keys (keyed by id and sealed value), cooldowns, a 50k-entry affinity LRU (database
+written only when a pin changes, `updated_at` touched at most every 10 minutes), and batched
+`last_used_at` stamps (every 60 s and on shutdown).
+
+**Privacy:** request and response bodies, prompts and decrypted keys are never logged or stored.
+Logs carry user id, token id, model, provider, key id, status, durations and token counts. No
+upstream response header reaches the client.
+
+## Layout
+
+- `src/gateway.ts`: the WHATWG handler `(Request, ctx) => Promise<Response>` with injected
+  runtime, clock, fetch, config and logger. Tests call it directly.
+- `src/node.ts`: the `node:http` adapter (streams both ways, aborts on disconnect).
+- `src/translate/`: pure Anthropic ⇄ Chat Completions translators and the Anthropic usage reader.
+- `src/routing.ts`, `src/caches.ts`, `src/relay.ts`, `src/upstream.ts`, `src/auth.ts`.
+
+## Build, run, test
+
+```sh
+pnpm --filter @traces-host/gateway build   # tsdown → dist/index.js (workspace packages bundled)
+pnpm --filter @traces-host/gateway start   # node dist/index.js
+pnpm --filter @traces-host/gateway test    # vitest, in memory (PGlite + fake upstream fetch)
+```
+
+`pino` stays external and is a gateway dependency, as in the worker.
+
+## Environment
+
+See [`.env.example`](.env.example). `DATABASE_URL`, `AGENT_TOKEN_SECRET` (≥ 32 bytes, same as
+web) and `SECRETS_ENCRYPTION_KEY` (same as web and the worker) are required; `MIN_AGENT_VERSION`
+(default `0.0.0`), `PORT` (default `8080`) and `LOG_LEVEL` are optional. No bucket variables.
+
+## Railway
+
+Declared in [`.railway/railway.ts`](../../.railway/railway.ts); setup in
+[docs/DEPLOY.md](../../docs/DEPLOY.md#inference-gateway). Healthcheck `/healthz`. SIGTERM stops
+accepting, gives in-flight streams 60 s (`drainingSeconds` is 75), records their usage and
+flushes key stamps.

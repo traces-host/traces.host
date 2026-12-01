@@ -4,9 +4,31 @@ import { ReplacementShapes, SurrogateInfo } from "./shapes.js";
 /** Schema identifier embedded in every canonical trace. */
 export const SCHEMA_ID = "traces.host/v1" as const;
 
-export const AGENT_IDS = ["claude-code", "codex", "pi", "opencode", "gemini-cli"] as const;
+/**
+ * Every agent a trace can come from. `traces-code` is the traces.host coding agent; the traces CLI
+ * reads its sessions from its local database like any other agent's (LOCAL_AGENT_IDS).
+ */
+export const AGENT_IDS = [
+  "claude-code",
+  "codex",
+  "pi",
+  "opencode",
+  "gemini-cli",
+  "traces-code",
+] as const;
 export const AgentId = z.enum(AGENT_IDS);
 export type AgentId = z.infer<typeof AgentId>;
+
+/** Agents whose local session files the traces CLI discovers and parses. */
+export const LOCAL_AGENT_IDS = [
+  "claude-code",
+  "codex",
+  "pi",
+  "opencode",
+  "gemini-cli",
+  "traces-code",
+] as const satisfies readonly AgentId[];
+export type LocalAgentId = (typeof LOCAL_AGENT_IDS)[number];
 
 export const AGENT_LABELS: Record<AgentId, string> = {
   "claude-code": "Claude Code",
@@ -14,6 +36,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
   pi: "Pi",
   opencode: "OpenCode",
   "gemini-cli": "Gemini CLI",
+  "traces-code": "Traces Code",
 };
 
 /** Normalized tool categories so traces are comparable across agents. */

@@ -16,7 +16,8 @@
       "!**/*.generated.*",
       "!**/.turbo",
       "!.cache",
-      "!**/*.md"
+      "!**/*.md",
+      "!apps/agent/overlay"
     ]
   },
   "formatter": {

@@ -1,5 +1,10 @@
 import "server-only";
-import { toCollectionDetail, toTraceDetail } from "@traces-host/core-server";
+import {
+  CREDIT_AGENT,
+  toCollectionDetail,
+  toTraceDetail,
+  type Viewer,
+} from "@traces-host/core-server";
 import { cache } from "react";
 import { getViewerOrNull } from "./auth";
 import { getServices } from "./context";
@@ -41,6 +46,56 @@ export const loadCollectionByName = cache(async (owner: string, name: string) =>
   const r = await services.collections.getDetailByName(owner, name, viewer);
   return { detail: toCollectionDetail(r.detail), redirected: r.redirected, viewer };
 });
+
+export interface OwnerCreditEstimates {
+  /** What publishing (or publishing the pending update) would earn, micro-USD. */
+  publishMicros: number;
+  /** The part of `publishMicros` that repays debt. */
+  publishRepayMicros: number;
+  /** What the owner's unpublish would take back. */
+  unpublishMicros: number;
+  /** What the owner's delete would take back. */
+  deleteMicros: number;
+}
+
+const NO_CREDIT: OwnerCreditEstimates = {
+  publishMicros: 0,
+  publishRepayMicros: 0,
+  unpublishMicros: 0,
+  deleteMicros: 0,
+};
+
+/**
+ * Credit amounts the owner's publish / unpublish / delete dialogs show for a Traces Code trace
+ * (docs/AGENT_PLAN.md §9.2), computed on the server with the same math the hooks use. Zero for
+ * other agents and non-owners. Estimates are informational: a failure is logged and shows
+ * nothing rather than breaking the page. `claimed` estimates a pending revision's tokens.
+ */
+export async function ownerCreditEstimates(
+  trace: { id: string; agent: string; isOwner: boolean },
+  viewer: Viewer | null,
+  which: readonly ("publish" | "unpublish" | "delete")[],
+  claimed?: { inputTokens: number | null; outputTokens: number | null },
+): Promise<OwnerCreditEstimates> {
+  if (!viewer || !trace.isOwner || trace.agent !== CREDIT_AGENT) return NO_CREDIT;
+  const credit = (await getServices()).credit;
+  try {
+    const [publish, unpublish, del] = await Promise.all([
+      which.includes("publish") ? credit.estimatePublish(trace.id, viewer, claimed) : null,
+      which.includes("unpublish") ? credit.estimateClawback(trace.id, viewer, "unpublish") : 0,
+      which.includes("delete") ? credit.estimateClawback(trace.id, viewer, "delete") : 0,
+    ]);
+    return {
+      publishMicros: publish?.micros ?? 0,
+      publishRepayMicros: publish?.repayMicros ?? 0,
+      unpublishMicros: unpublish,
+      deleteMicros: del,
+    };
+  } catch (err) {
+    console.error("[credit] owner estimates failed", err);
+    return NO_CREDIT;
+  }
+}
 
 /** Trims text for meta descriptions. */
 export function metaDescription(

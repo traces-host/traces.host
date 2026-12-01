@@ -1,4 +1,5 @@
 import "server-only";
+import { MIN_TOKEN_SECRET_BYTES } from "@traces-host/agent-protocol";
 import { z } from "zod";
 
 const bool = z
@@ -19,6 +20,28 @@ const WebEnv = z.object({
   CLERK_DEVICE_GRANT: bool.default(false),
   MIN_CLI_VERSION: z.string().default("0.0.0"),
   MIN_REDACTOR_VERSION: z.string().default("0.0.0"),
+  /** Traces Code builds below this get 426 (the gateway applies the same minimum). */
+  MIN_AGENT_VERSION: z.string().default("0.0.0"),
+  /**
+   * Shared with the inference gateway: mints and verifies Traces Code gateway tokens.
+   * Unset → POST /api/v1/agent/token answers 503.
+   */
+  AGENT_TOKEN_SECRET: z
+    .string()
+    .optional()
+    .transform((v) => (v?.trim() ? v : undefined))
+    .refine(
+      (v) => v === undefined || new TextEncoder().encode(v).length >= MIN_TOKEN_SECRET_BYTES,
+      {
+        message: `must be at least ${MIN_TOKEN_SECRET_BYTES} bytes (openssl rand -base64 48)`,
+      },
+    ),
+  /** Public origin of the inference gateway, returned to Traces Code at token mint. */
+  GATEWAY_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v?.trim() ? v.trim().replace(/\/+$/, "") : undefined))
+    .pipe(z.url().optional()),
   /** Comma-separated numeric GitHub user ids that get the admin role. */
   ADMIN_GITHUB_IDS: z.string().default(""),
   /**

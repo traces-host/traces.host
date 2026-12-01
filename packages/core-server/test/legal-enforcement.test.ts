@@ -51,6 +51,30 @@ describe("Terms acceptance", () => {
     expect(pub.trace.status).toBe("published");
   });
 
+  it("is required to publish a pending update of a published trace, not of a draft", async () => {
+    const u = await createUser(t, "reviser");
+    const first = await uploadTrace(t, u.id, makeTrace({ reply: "v1" }), {
+      key: "s",
+      publish: true,
+    });
+    await uploadTrace(t, u.id, makeTrace({ reply: "v2" }), { key: "s" });
+    expect((await traceRow(first.traceId)).pendingRevision).toBe(2);
+    // Newer Terms the user hasn't accepted yet.
+    await t.db
+      .update(schema.users)
+      .set({ tosVersion: "2000-01-01" })
+      .where(eq(schema.users.id, u.id));
+    await expect(
+      t.services.traces.publishPendingRevision(first.traceId, as(u)),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "terms_required" } });
+    expect((await traceRow(first.traceId)).revision).toBe(1);
+
+    // A draft's pending update stays private, so it needs no acceptance.
+    await t.services.traces.unpublish(first.traceId, as(u));
+    const v = await t.services.traces.publishPendingRevision(first.traceId, as(u));
+    expect(v.trace).toMatchObject({ status: "draft", revision: 2 });
+  });
+
   it("refuses an outdated version and ignores unversioned acceptances", async () => {
     const u = await createUser(t, "old", { acceptedTerms: false });
     await expect(t.services.users.acceptTos(u.id, "2000-01-01")).rejects.toMatchObject({

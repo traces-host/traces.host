@@ -1,4 +1,5 @@
 import type { BadgeTone } from "@/components/ui/badge";
+import { formatMicros } from "@/lib/format";
 import { REPORT_REASON_LABELS } from "@/lib/report-reasons";
 
 /** Badge for a report reason: leaks and malicious content are the urgent ones. */
@@ -63,6 +64,11 @@ const AUDIT_VERBS: Record<string, string> = {
   "pricing.recompute": "queued a cost recompute",
   "collection.hide": "hid",
   "collection.unhide": "unhid",
+  "inference.credit.grant": "granted credit to",
+  "inference.credit.revoke": "revoked credit of",
+  "inference.credit.clear_debt": "cleared the credit debt of",
+  "inference.credit_flag.review": "reviewed a credit flag on",
+  "inference.credit_flag.dismiss": "dismissed a credit flag on",
 };
 
 /** Past-tense verb for an audit action ("trace.remove" → "removed"), read before the target. */
@@ -87,6 +93,8 @@ export function auditFacts(action: string, details: Record<string, unknown>): st
   if (to) out.push(`back to ${to}`);
   if (typeof details.traces === "number")
     out.push(`${details.traces} ${details.traces === 1 ? "trace" : "traces"} re-scored`);
+  if (typeof details.amountMicros === "number" && action.startsWith("inference.credit"))
+    out.push(formatMicros(details.amountMicros));
   const version = str("pricingVersion");
   if (version) out.push(version);
   const note = str("note");

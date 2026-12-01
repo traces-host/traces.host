@@ -33,6 +33,7 @@ export const USER_ACTION_LIMITS = {
   apiKeyRevoke: { capacity: 30, refillPerSec: 30 / 3600 },
   deviceDecide: { capacity: 20, refillPerSec: 20 / 3600 },
   moderation: { capacity: 600, refillPerSec: 600 / 3600 },
+  inferenceAdmin: { capacity: 600, refillPerSec: 600 / 3600 },
 } as const satisfies Record<string, BucketSpec>;
 
 export async function limitByUser(

@@ -189,7 +189,7 @@ describe("upload pipeline", () => {
     expect(t.blobs.keys()).toEqual([]);
   });
 
-  it("re-uploading the same session updates the trace with a new revision", async () => {
+  it("re-uploading the same session with publish: true replaces the live revision", async () => {
     const jmarlow = await createUser(t, "jmarlow");
     const first = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "first" }), {
       key: "sess",
@@ -197,8 +197,10 @@ describe("upload pipeline", () => {
     });
     const oldKey = blobKeys.traceRevision(first.traceId, 1);
     expect(t.blobs.keys()).toContain(oldKey);
+    // Without publish: true this would become a pending revision (see revisions.test.ts).
     const second = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "second version" }), {
       key: "sess",
+      publish: true,
     });
     expect(second.traceId).toBe(first.traceId);
     expect(second.isUpdate).toBe(true);

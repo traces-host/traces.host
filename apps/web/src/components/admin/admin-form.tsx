@@ -11,15 +11,20 @@ import type { ActionState } from "@/server/actions";
 
 const IDLE: ActionState = { status: "idle" };
 
+/** A server action with the `adminAction` signature (sibling action files, e.g. Inference). */
+export type AdminActionFn = (prev: ActionState, form: FormData) => Promise<ActionState>;
+
 /**
  * Runs the admin action and toasts the result from inside the action, not an effect: a
  * successful action often removes the row this form lives in, and an effect would never run.
  * Errors are toasted unless `errorShownInline()` says the caller displays them itself.
  */
-function useAdminAction(opts: { onOk?: () => void; errorShownInline?: () => boolean } = {}) {
+function useAdminAction(
+  opts: { onOk?: () => void; errorShownInline?: () => boolean; action?: AdminActionFn } = {},
+) {
   const { toast } = useToast();
   return useActionState(async (prev: ActionState, form: FormData) => {
-    const state = await adminAction(prev, form);
+    const state = await (opts.action ?? adminAction)(prev, form);
     if (state.status === "ok") {
       toast({ title: state.message ?? "Done", tone: "success" });
       opts.onOk?.();
@@ -50,6 +55,7 @@ export function AdminForm({
   variant = "outline",
   size = "sm",
   className,
+  action: serverAction,
 }: {
   op: string;
   hidden?: Record<string, string>;
@@ -58,8 +64,10 @@ export function AdminForm({
   variant?: ButtonVariant;
   size?: ButtonSize;
   className?: string;
+  /** Defaults to the moderation `adminAction`. */
+  action?: AdminActionFn;
 }) {
-  const [, action, pending] = useAdminAction();
+  const [, action, pending] = useAdminAction({ action: serverAction });
   return (
     <form action={action} className={cn("flex flex-wrap items-center gap-2", className)}>
       <HiddenFields op={op} hidden={hidden} />
@@ -82,6 +90,8 @@ export interface AdminDialogProps {
   submitVariant?: ButtonVariant;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Defaults to the moderation `adminAction`. */
+  action?: AdminActionFn;
 }
 
 /**
@@ -98,6 +108,7 @@ export function AdminDialog({
   submitVariant = "primary",
   open,
   onOpenChange,
+  action: serverAction,
 }: AdminDialogProps) {
   const formId = useId();
   // The dialog may be closed (Escape) while the action runs; its error then goes to a toast.
@@ -108,6 +119,7 @@ export function AdminDialog({
   const [state, action, pending] = useAdminAction({
     onOk: () => onOpenChange(false),
     errorShownInline: () => openRef.current,
+    action: serverAction,
   });
   // Only show an error from a submit made since the dialog last opened.
   const [openedAt, setOpenedAt] = useState(state);

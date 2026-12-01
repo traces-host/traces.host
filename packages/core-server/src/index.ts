@@ -30,6 +30,14 @@ export { MIGRATIONS_FOLDER } from "./db/migrations.js";
 export type {
   AuditRow,
   CollectionRow,
+  CreditEventKind,
+  CreditEventRow,
+  CreditFlagKind,
+  CreditFlagRow,
+  CreditFlagSeverity,
+  CreditFlagStatus,
+  CreditLotRow,
+  CreditLotSource,
   DeviceClientInfo,
   DeviceRequestRow,
   DeviceRequestStatus,
@@ -111,9 +119,33 @@ export {
   type UpdateCollectionInput,
 } from "./services/collections.js";
 export {
+  bpsOf,
+  type ClawbackKind,
+  CREDIT_AGENT,
+  CREDIT_FLAG_KINDS,
+  CREDIT_FLAG_SEVERITY,
+  CREDIT_FLAG_STATUSES,
+  CREDIT_RULES,
+  type CreditAdminService,
+  type CreditCleanupReport,
+  type CreditFlagFilter,
+  type CreditFlagListItem,
+  type CreditLotStatus,
+  type CreditService,
+  type CreditState,
+  clawbackAmount,
+  countedTokens,
+  effectiveDebt,
+  grossCredit,
+  lotStatus,
+  planEarn,
+  takeFromLots,
+} from "./services/credit.js";
+export {
   DEVICE_FLOW,
   type DeviceRequestView,
   type DeviceService,
+  deviceClientApp,
   generateUserCode,
   type MintApiKey,
   normalizeUserCode,
@@ -123,8 +155,33 @@ export type {
   ExportService,
   ExportView,
 } from "./services/exports.js";
-// services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
+export {
+  buildCatalog,
+  costMicros,
+  createInferenceRuntimeService,
+  type EffectiveLimits,
+  effectiveLimits,
+  type InferenceAdminService,
+  type InferenceRuntimeService,
+  type InferenceSnapshot,
+  type KeyMeta,
+  type ModelInput,
+  type ModelPrices,
+  normalizeBaseUrl,
+  type ProviderInput,
+  type RecordUsageInput,
+  type RouteInput,
+  type SettingsPatch,
+  type TokenCounts,
+  type UserInferenceState,
+  type UserLimitsInput,
+  WINDOW_KINDS,
+  type WindowState,
+  windowState,
+} from "./services/inference.js";
+// services
+export { MAX_MANUAL_REDACTIONS } from "./services/manual-redactions.js";
 export {
   type AdminOverview,
   type AdminUserFilter,
@@ -163,3 +220,4 @@ export { type ClientInfo, parseClientHeader, type UploadService } from "./servic
 export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
 // storage & queue
 export * from "./storage/index.js";
+export { createSecretBox, parseSecretsKey, type SecretBox } from "./util/secret-box.js";

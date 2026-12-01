@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
+import { createSecretBox, type SecretBox } from "./util/secret-box.js";
 
 /** Settings services need at runtime (subset of AppConfig, easy to build in tests). */
 export interface ServiceConfig {
@@ -8,6 +9,11 @@ export interface ServiceConfig {
   limits: Limits;
   /** Optional token for api.github.com (raises the 60 req/h anonymous limit). */
   githubToken?: string | null;
+  /**
+   * Seals provider API keys and manual redaction strings at rest (SECRETS_ENCRYPTION_KEY).
+   * Null: features that need it fail with a clear error instead of storing plaintext.
+   */
+  secretBox?: SecretBox | null;
 }
 
 export function serviceConfig(
@@ -16,6 +22,7 @@ export function serviceConfig(
   return {
     appUrl: overrides.appUrl ?? "http://localhost:3000",
     githubToken: overrides.githubToken ?? null,
+    secretBox: overrides.secretBox ?? null,
     limits: { ...DEFAULT_LIMITS, ...overrides.limits },
   };
 }
@@ -38,6 +45,8 @@ const EnvSchema = z.object({
   /** Sign x-amz-checksum-sha256 into upload URLs so the bucket verifies the body. Disable if the bucket rejects it. */
   S3_PRESIGN_CHECKSUM: bool.default(true),
   GITHUB_TOKEN: z.string().optional(),
+  /** 32 bytes, base64 (openssl rand -base64 32). Required for inference admin and manual-redaction replay. */
+  SECRETS_ENCRYPTION_KEY: z.string().optional(),
   // Worker
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
 });
@@ -82,6 +91,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     service: serviceConfig({
       appUrl: e.APP_URL.replace(/\/$/, ""),
       githubToken: e.GITHUB_TOKEN ?? null,
+      secretBox: e.SECRETS_ENCRYPTION_KEY ? createSecretBox(e.SECRETS_ENCRYPTION_KEY) : null,
     }),
   };
 }

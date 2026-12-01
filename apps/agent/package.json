@@ -1,0 +1,13 @@
+{
+  "name": "@traces-host/agent",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Traces Code: the OpenCode fork's pin, patches, overlay and tooling",
+  "scripts": {
+    "prepare-tree": "node scripts/prepare.mjs",
+    "check": "node scripts/check.mjs",
+    "update-upstream": "node scripts/update-upstream.mjs"
+  }
+}

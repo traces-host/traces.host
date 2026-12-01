@@ -1,0 +1,155 @@
+diff --git a/packages/tui/src/app.tsx b/packages/tui/src/app.tsx
+index 637bcba0be..8fd07db88b 100644
+--- a/packages/tui/src/app.tsx
++++ b/packages/tui/src/app.tsx
+@@ -660,14 +660,14 @@ function App() {
+     if (!terminalTitleEnabled()) return
+ 
+     if (route.data.type === "home") {
+-      setTerminalTitle(renderer, "OpenCode")
++      setTerminalTitle(renderer, "Traces Code")
+       return
+     }
+ 
+     if (route.data.type === "session") {
+       const title = session?.title
+       if (!title || isFallbackTitle(title)) {
+-        setTerminalTitle(renderer, "OpenCode")
++        setTerminalTitle(renderer, "Traces Code")
+         return
+       }
+ 
+diff --git a/packages/tui/src/attention.ts b/packages/tui/src/attention.ts
+index 544668de64..37c7158798 100644
+--- a/packages/tui/src/attention.ts
++++ b/packages/tui/src/attention.ts
+@@ -32,7 +32,7 @@ type AttentionHost = Attention & {
+   dispose(): void
+ }
+ 
+-const DEFAULT_TITLE = "OpenCode"
++const DEFAULT_TITLE = "Traces Code"
+ const TITLE_LIMIT = 80
+ const MESSAGE_LIMIT = 240
+ const BUILTIN_SOUNDS: Record<AttentionSoundName, string> = {
+diff --git a/packages/tui/src/component/logo.tsx b/packages/tui/src/component/logo.tsx
+index 2c3abc3cb0..ef2e93df63 100644
+--- a/packages/tui/src/component/logo.tsx
++++ b/packages/tui/src/component/logo.tsx
+@@ -55,7 +55,7 @@ export function Logo() {
+         <For each={go.right.slice(1)}>
+           {(line) => <box flexDirection="row">{renderLine(line, theme.text.base, true)}</box>}
+         </For>
+-      ) : dimensions().width < 44 ? (
++      ) : dimensions().width < 54 ? (
+         <>
+           <For each={logo.left.slice(1)}>
+             {(line) => <box flexDirection="row">{renderLine(line, theme.text.muted, false)}</box>}
+diff --git a/packages/tui/src/logo.ts b/packages/tui/src/logo.ts
+index 8c570fb934..b75eac7fd1 100644
+--- a/packages/tui/src/logo.ts
++++ b/packages/tui/src/logo.ts
+@@ -1,5 +1,11 @@
+ export const logo = {
+-  left: ["                   ", "█▀▀█ █▀▀█ █▀▀█ █▀▀▄", "█__█ █__█ █^^^ █__█", "▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀~~▀"],
++  // traces-code: "traces" in place of "open".
++  left: [
++    "▄                            ",
++    "█▀▀▀ █▀▀▀ ▀▀▀█ █▀▀▀ █▀▀█ █▀▀▀",
++    "█___ █    █▀▀█ █___ █^^^ ▀▀▀█",
++    "▀▀▀▀ ▀    ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
++  ],
+   right: ["             ▄     ", "█▀▀▀ █▀▀█ █▀▀█ █▀▀█", "█___ █__█ █__█ █^^^", "▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"],
+ }
+ 
+diff --git a/packages/tui/src/mini/runtime.lifecycle.ts b/packages/tui/src/mini/runtime.lifecycle.ts
+index 880ca08307..20453200db 100644
+--- a/packages/tui/src/mini/runtime.lifecycle.ts
++++ b/packages/tui/src/mini/runtime.lifecycle.ts
+@@ -177,7 +177,7 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
+   if (mono) renderer.on(CliRenderEvents.EXTERNAL_OUTPUT, monoSnapshot)
+   const setTitle = (title?: string) => {
+     if (input.host.platform !== "linux") return
+-    if (!title || isFallbackTitle(title)) return setTerminalTitle(renderer, "OpenCode")
++    if (!title || isFallbackTitle(title)) return setTerminalTitle(renderer, "Traces Code")
+     setTerminalTitle(renderer, `OC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
+   }
+   setTitle(input.sessionTitle)
+diff --git a/packages/tui/src/util/presentation.ts b/packages/tui/src/util/presentation.ts
+index d6416a02f1..e8689295df 100644
+--- a/packages/tui/src/util/presentation.ts
++++ b/packages/tui/src/util/presentation.ts
+@@ -33,10 +33,13 @@ export function epilogue(input: { readonly session?: SessionEpilogue; readonly u
+     ...wordmark("  "),
+     "",
+     ...(input.updatedVersion
+-      ? [`  ${dim}Run ${reset}${bold}opencode${reset}${dim} to use ${reset}${bold}${input.updatedVersion}${reset}`, ""]
++      ? [
++          `  ${dim}Run ${reset}${bold}traces-code${reset}${dim} to use ${reset}${bold}${input.updatedVersion}${reset}`,
++          "",
++        ]
+       : []),
+     ...(input.session
+-      ? [row("Session", input.session.title), row("Continue", `opencode -s ${input.session.sessionID}`), ""]
++      ? [row("Session", input.session.title), row("Continue", `traces-code -s ${input.session.sessionID}`), ""]
+       : []),
+   ].join("\n")
+ }
+diff --git a/packages/tui/test/app-lifecycle.test.tsx b/packages/tui/test/app-lifecycle.test.tsx
+index 43edb0b01d..23900361d3 100644
+--- a/packages/tui/test/app-lifecycle.test.tsx
++++ b/packages/tui/test/app-lifecycle.test.tsx
+@@ -256,7 +256,7 @@ test("SIGHUP clears title and disposes scoped resources once", async () => {
+   })
+   const setTitle = setup.renderer.setTerminalTitle.bind(setup.renderer)
+   setup.renderer.setTerminalTitle = (title) => {
+-    if (title === "OpenCode") started()
++    if (title === "Traces Code") started()
+     setTitle(title)
+   }
+   const listeners = new Set(process.listeners("SIGHUP"))
+@@ -369,7 +369,7 @@ test("session lifecycle updates the terminal title and prints the epilogue after
+     await task
+ 
+     expect(stdout).toContain("Renamed session")
+-    expect(stdout).toContain("opencode -s dummy")
++    expect(stdout).toContain("traces-code -s dummy")
+     expect(promptRequests).toBe(0)
+   } finally {
+     process.stdout.write = originalWrite
+@@ -457,7 +457,7 @@ test("session title generated while an untitled session is loading remains visib
+ 
+     const generated = titles.lastIndexOf("OC | Generated title")
+     expect(generated).toBeGreaterThan(-1)
+-    expect(titles.slice(generated + 1)).not.toContain("OpenCode")
++    expect(titles.slice(generated + 1)).not.toContain("Traces Code")
+     setup.renderer.destroy()
+     await task
+   } finally {
+diff --git a/packages/tui/test/util/presentation.test.ts b/packages/tui/test/util/presentation.test.ts
+index e4a8e4de83..9edfbb44b3 100644
+--- a/packages/tui/test/util/presentation.test.ts
++++ b/packages/tui/test/util/presentation.test.ts
+@@ -13,18 +13,18 @@ test("prints nothing without a session or update", () => {
+ test("formats session continuation summary", () => {
+   expect(rows(epilogue({ session: { title: "A session", sessionID: "ses_123" } }))).toEqual([
+     "  Session   A session",
+-    "  Continue  opencode -s ses_123",
++    "  Continue  traces-code -s ses_123",
+   ])
+ })
+ 
+ test("tells the user to start OpenCode again after an update", () => {
+-  expect(rows(epilogue({ updatedVersion: "2.0.0" }))).toEqual(["  Run opencode to use 2.0.0"])
++  expect(rows(epilogue({ updatedVersion: "2.0.0" }))).toEqual(["  Run traces-code to use 2.0.0"])
+ })
+ 
+ test("keeps the session continuation after an update", () => {
+   expect(rows(epilogue({ session: { title: "A session", sessionID: "ses_123" }, updatedVersion: "2.0.0" }))).toEqual([
+-    "  Run opencode to use 2.0.0",
++    "  Run traces-code to use 2.0.0",
+     "  Session   A session",
+-    "  Continue  opencode -s ses_123",
++    "  Continue  traces-code -s ses_123",
+   ])
+ })
