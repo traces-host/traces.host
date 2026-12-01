@@ -42,6 +42,39 @@ export async function createTestPglite(): Promise<PGlite> {
   return (await t.clone()) as PGlite;
 }
 
+/**
+ * Makes PGlite reject `Date` query parameters, as production does: drizzle's postgres-js driver
+ * replaces postgres.js's timestamp serializers with pass-throughs, so a `Date` that no column
+ * encodes (one interpolated into sql``, or compared against a sql`` expression) reaches the wire
+ * raw and the query fails. PGlite accepts it, which would hide the bug. Wrap such values with
+ * `sqlNow` (services/shared.ts). Transactions run on their own handle, so it is wrapped as well.
+ */
+export function rejectDateParams(pg: PGlite): PGlite {
+  const guard = (target: Pick<PGlite, "query">) => {
+    const query = target.query.bind(target);
+    target.query = ((sqlText: string, params?: unknown[], options?: unknown) => {
+      const i = params?.findIndex((p) => p instanceof Date) ?? -1;
+      if (i >= 0) {
+        return Promise.reject(
+          new TypeError(
+            `Query parameter $${i + 1} is a Date, which drizzle's postgres-js driver can't send; ` +
+              `wrap it with sqlNow(): ${sqlText}`,
+          ),
+        );
+      }
+      return query(sqlText, params, options as Parameters<PGlite["query"]>[2]);
+    }) as PGlite["query"];
+  };
+  guard(pg);
+  const transaction = pg.transaction.bind(pg);
+  pg.transaction = ((callback: Parameters<PGlite["transaction"]>[0]) =>
+    transaction((tx) => {
+      guard(tx);
+      return callback(tx);
+    })) as PGlite["transaction"];
+  return pg;
+}
+
 /** Deterministic stand-in for @traces-host/redact's manual redaction. */
 export function mockRedact(): RedactDeps & { calls: number } {
   const state = {
@@ -97,7 +130,7 @@ export async function createTestContext(
     mintApiKey?: MintApiKey;
   } = {},
 ): Promise<TestContext> {
-  const pg = await createTestPglite();
+  const pg = rejectDateParams(await createTestPglite());
   const db = drizzle(pg, { schema }) as unknown as Database;
   const clock = new ManualClock(opts.now ?? "2026-11-28T12:00:00.000Z");
   const blobs = new MemoryBlobStore(() => clock.now());
