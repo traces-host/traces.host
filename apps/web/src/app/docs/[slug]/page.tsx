@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DocMarkdown } from "@/components/doc-markdown";
 import { cn } from "@/lib/cn";
-import { DOCS, extractToc, findDoc } from "@/lib/docs";
+import { DOC_GROUPS, DOCS, extractToc, findDoc } from "@/lib/docs";
 import { readDoc } from "@/server/docs";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -38,20 +38,25 @@ export default async function DocPage({ params }: Props) {
         >
           Documentation
         </Link>
-        {DOCS.map((d) => (
-          <Link
-            key={d.slug}
-            href={`/docs/${d.slug}`}
-            aria-current={d.slug === doc.slug ? "page" : undefined}
-            className={cn(
-              "rounded-md px-2 py-1.5 transition-colors",
-              d.slug === doc.slug
-                ? "bg-bg-muted font-medium text-fg"
-                : "text-fg-muted hover:bg-bg-subtle hover:text-fg",
-            )}
-          >
-            {d.title}
-          </Link>
+        {DOC_GROUPS.map((group) => (
+          <div key={group} className="flex flex-col gap-0.5 pb-3">
+            <span className="px-2 pb-1 text-xs text-fg-subtle">{group}</span>
+            {DOCS.filter((d) => d.group === group).map((d) => (
+              <Link
+                key={d.slug}
+                href={`/docs/${d.slug}`}
+                aria-current={d.slug === doc.slug ? "page" : undefined}
+                className={cn(
+                  "rounded-md px-2 py-1.5 transition-colors",
+                  d.slug === doc.slug
+                    ? "bg-bg-muted font-medium text-fg"
+                    : "text-fg-muted hover:bg-bg-subtle hover:text-fg",
+                )}
+              >
+                {d.title}
+              </Link>
+            ))}
+          </div>
         ))}
       </nav>
       <article className="min-w-0 max-w-3xl">

@@ -24,7 +24,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
 | `packages/agent-protocol` | Shared by Traces Code and the gateway: request signing, gateway tokens, session keys, wire types |
 | `packages/agent-core` | Traces Code's sign-in and gateway client, bundled into the agent |
-| `docs/` | [PLAN](docs/PLAN.md), [FORMAT](docs/FORMAT.md), [REDACTION](docs/REDACTION.md), [API](docs/API.md), [CLI](docs/CLI.md), [DEPLOY](docs/DEPLOY.md), [AGENT_PLAN](docs/AGENT_PLAN.md) |
+| `docs/` | Public docs, served at `/docs` and combined at `/docs/llms.txt`: [GETTING_STARTED](docs/GETTING_STARTED.md), [CLI](docs/CLI.md), [REVIEWING](docs/REVIEWING.md), [REDACTION](docs/REDACTION.md), [COLLECTIONS](docs/COLLECTIONS.md), [TRACES_CODE](docs/TRACES_CODE.md), [FORMAT](docs/FORMAT.md), [API](docs/API.md). Internal: [PLAN](docs/PLAN.md), [AGENT_PLAN](docs/AGENT_PLAN.md), [DEPLOY](docs/DEPLOY.md). A new public page also needs an entry in `apps/web/src/lib/docs.ts`. |
 
 ## Development
 
