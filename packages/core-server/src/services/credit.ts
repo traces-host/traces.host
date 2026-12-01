@@ -2,9 +2,10 @@
  * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
  *
  * - Earning: whenever a revision of a Traces Code trace becomes live while the trace is
- *   published, the session earns `floor(rate × min(claimed, verified) / 1e6)` (capped), minus
- *   what it already earned. New credit repays debt first; the rest becomes a lot that expires
- *   after 30 days.
+ *   published, the session earns
+ *   `floor((inputRate × countedInput + outputRate × countedOutput) / 1e6)` (capped), minus what it
+ *   already earned, where each counted figure is `min(claimed, verified)` for that token type. New
+ *   credit repays debt first; the rest becomes a lot that expires after 30 days.
  * - Spending: the gateway's `recordUsage` spends unexpired lots, soonest-expiring first, before
  *   charging the 5-hour and weekly windows.
  * - Clawbacks: owner unpublish (5%, every time), owner delete (50%) and moderator removal
@@ -102,21 +103,47 @@ const CLAWBACK_EVENTS = Object.values(CLAWBACK_EVENT);
 
 // ------------------------------------------------------------------ pure helpers
 
-/** `min(claimed, verified)`: tokens the trace claims, bounded by what the gateway served. */
+/** Counted tokens of one trace, per token type. */
+export interface CountedTokens {
+  input: number;
+  output: number;
+}
+
+/** Earn rates in micro-USD per 1M tokens (null = that token type earns nothing). */
+export interface CreditRates {
+  inputMicrosPerMtok: number | null;
+  outputMicrosPerMtok: number | null;
+}
+
+/**
+ * `min(claimed, verified)` per token type: tokens the trace claims, bounded by what the gateway
+ * served. Each type is bounded on its own, so claimed tokens can't move to the better-paid type.
+ */
 export function countedTokens(
   claimed: { inputTokens: number | null; outputTokens: number | null },
   verified: { inputTokens: number; outputTokens: number } | null,
-): number {
-  if (!verified) return 0;
-  const c = nonNegInt(claimed.inputTokens) + nonNegInt(claimed.outputTokens);
-  const v = nonNegInt(verified.inputTokens) + nonNegInt(verified.outputTokens);
-  return Math.min(c, v);
+): CountedTokens {
+  if (!verified) return { input: 0, output: 0 };
+  return {
+    input: Math.min(nonNegInt(claimed.inputTokens), nonNegInt(verified.inputTokens)),
+    output: Math.min(nonNegInt(claimed.outputTokens), nonNegInt(verified.outputTokens)),
+  };
 }
 
-/** `floor(rate × tokens / 1e6)` in micro-USD, exact for any realistic size (BigInt math). */
-export function grossCredit(rateMicrosPerMtok: number | null, tokens: number): number {
-  if (!rateMicrosPerMtok || rateMicrosPerMtok <= 0 || tokens <= 0) return 0;
-  return Number((BigInt(nonNegInt(rateMicrosPerMtok)) * BigInt(nonNegInt(tokens))) / 1_000_000n);
+/** Whether either rate earns anything (both null or 0 = earning off). */
+export function creditEarningOn(rates: CreditRates): boolean {
+  return nonNegInt(rates.inputMicrosPerMtok) > 0 || nonNegInt(rates.outputMicrosPerMtok) > 0;
+}
+
+/**
+ * `floor((inputRate × input + outputRate × output) / 1e6)` in micro-USD: the two amounts are
+ * added before rounding down once. Exact for any realistic size (BigInt math).
+ */
+export function grossCredit(rates: CreditRates, counted: CountedTokens): number {
+  const sum =
+    BigInt(nonNegInt(rates.inputMicrosPerMtok)) * BigInt(nonNegInt(counted.input)) +
+    BigInt(nonNegInt(rates.outputMicrosPerMtok)) * BigInt(nonNegInt(counted.output));
+  return Number(sum / 1_000_000n);
 }
 
 /** `amount × bps / 10000`, rounded half up (clawbacks). */
@@ -126,7 +153,7 @@ export function bpsOf(amount: number, bps: number): number {
 }
 
 export interface EarnInput {
-  /** `floor(rate × counted / 1e6)`. */
+  /** `grossCredit(rates, counted)`. */
   gross: number;
   maxPerTrace: number | null;
   /** What the session already earned (Σ `earn` events). */
@@ -220,7 +247,8 @@ const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(
 // ------------------------------------------------------------------ reads (any executor)
 
 interface CreditSettings {
-  creditMicrosPerMtok: number | null;
+  creditInputMicrosPerMtok: number | null;
+  creditOutputMicrosPerMtok: number | null;
   creditMaxPerTraceMicros: number | null;
   creditMaxPerWeekMicros: number | null;
   creditMaxBalanceMicros: number | null;
@@ -229,7 +257,8 @@ interface CreditSettings {
 async function loadCreditSettings(db: Executor): Promise<CreditSettings> {
   const [row] = await db
     .select({
-      creditMicrosPerMtok: inferenceSettings.creditMicrosPerMtok,
+      creditInputMicrosPerMtok: inferenceSettings.creditInputMicrosPerMtok,
+      creditOutputMicrosPerMtok: inferenceSettings.creditOutputMicrosPerMtok,
       creditMaxPerTraceMicros: inferenceSettings.creditMaxPerTraceMicros,
       creditMaxPerWeekMicros: inferenceSettings.creditMaxPerWeekMicros,
       creditMaxBalanceMicros: inferenceSettings.creditMaxBalanceMicros,
@@ -238,7 +267,8 @@ async function loadCreditSettings(db: Executor): Promise<CreditSettings> {
     .where(eq(inferenceSettings.id, 1));
   return (
     row ?? {
-      creditMicrosPerMtok: null,
+      creditInputMicrosPerMtok: null,
+      creditOutputMicrosPerMtok: null,
       creditMaxPerTraceMicros: null,
       creditMaxPerWeekMicros: null,
       creditMaxBalanceMicros: null,
@@ -388,7 +418,7 @@ export interface EarnSubject {
 }
 
 export interface EarnComputation extends EarnPlan {
-  counted: number;
+  counted: CountedTokens;
   gross: number;
 }
 
@@ -404,10 +434,14 @@ export async function computeEarn(
 ): Promise<EarnComputation | null> {
   if (subject.agent !== CREDIT_AGENT) return null;
   const settings = await loadCreditSettings(db);
-  if (!settings.creditMicrosPerMtok || settings.creditMicrosPerMtok <= 0) return null;
+  const rates: CreditRates = {
+    inputMicrosPerMtok: settings.creditInputMicrosPerMtok,
+    outputMicrosPerMtok: settings.creditOutputMicrosPerMtok,
+  };
+  if (!creditEarningOn(rates)) return null;
   const verified = await verifiedTotals(db, subject.userId, subject.sourceKeyHash, now);
   const counted = countedTokens(subject, verified);
-  const gross = grossCredit(settings.creditMicrosPerMtok, counted);
+  const gross = grossCredit(rates, counted);
   if (gross <= 0) return null;
   const [session, week, balance, debt] = await Promise.all([
     sessionCredit(db, subject.userId, subject.sourceKeyHash),
@@ -633,7 +667,9 @@ export async function earnForTrace(
       traceId,
       sourceKeyHash: t.sourceKeyHash,
       lotId,
-      tokens: plan.counted,
+      tokens: plan.counted.input + plan.counted.output,
+      inputTokens: plan.counted.input,
+      outputTokens: plan.counted.output,
       amountMicros: plan.granted,
       createdAt: now,
     })
@@ -962,6 +998,8 @@ export function createCreditService(ctx: Pick<ServiceContext, "db" | "clock">) {
           kind: inferenceCreditEvents.kind,
           traceId: inferenceCreditEvents.traceId,
           tokens: inferenceCreditEvents.tokens,
+          inputTokens: inferenceCreditEvents.inputTokens,
+          outputTokens: inferenceCreditEvents.outputTokens,
           amountMicros: inferenceCreditEvents.amountMicros,
           fromCreditMicros: inferenceCreditEvents.fromCreditMicros,
           toDebtMicros: inferenceCreditEvents.toDebtMicros,

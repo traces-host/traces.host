@@ -135,7 +135,8 @@ const InferenceForm = z.discriminatedUnion("op", [
   // Credit (docs/AGENT_PLAN.md §9-§10).
   z.object({
     op: z.literal("creditSettings"),
-    creditUsdPerMtok: optionalUsd,
+    creditInputUsdPerMtok: optionalUsd,
+    creditOutputUsdPerMtok: optionalUsd,
     creditMaxPerTraceUsd: optionalUsd,
     creditMaxPerWeekUsd: optionalUsd,
     creditMaxBalanceUsd: optionalUsd,
@@ -300,7 +301,8 @@ export async function inferenceAction(_prev: ActionState, form: FormData): Promi
         break;
       case "creditSettings":
         await svc.updateSettings(viewer, {
-          creditUsdPerMtok: input.creditUsdPerMtok,
+          creditInputUsdPerMtok: input.creditInputUsdPerMtok,
+          creditOutputUsdPerMtok: input.creditOutputUsdPerMtok,
           creditMaxPerTraceUsd: input.creditMaxPerTraceUsd,
           creditMaxPerWeekUsd: input.creditMaxPerWeekUsd,
           creditMaxBalanceUsd: input.creditMaxBalanceUsd,

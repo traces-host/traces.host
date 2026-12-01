@@ -13,13 +13,14 @@ import {
   CREDIT_SEVERITY_TONES,
   creditEventAmount,
   creditEventLabel,
+  creditEventTokens,
   creditFlagLabel,
   flagDetailFacts,
   goneTraceIds,
   LOT_STATUS_BADGES,
   lotSourceLabel,
 } from "@/lib/credit";
-import { formatInt, formatMicros, formatTokens } from "@/lib/format";
+import { formatInt, formatMicros } from "@/lib/format";
 
 /**
  * Admin → Inference credit views (server-rendered): the per-user credit panel and the credit
@@ -310,10 +311,8 @@ export function CreditUserPanel({
                     </td>
                     <td className={td}>
                       <span className="block">{creditEventLabel(e.kind, "admin")}</span>
-                      {e.tokens !== null && e.tokens > 0 ? (
-                        <span className="block text-xs text-fg-subtle">
-                          {formatTokens(e.tokens)} tokens counted
-                        </span>
+                      {creditEventTokens(e) ? (
+                        <span className="block text-xs text-fg-subtle">{creditEventTokens(e)}</span>
                       ) : null}
                       {e.note ? (
                         <span className="block text-xs break-words text-fg-subtle">“{e.note}”</span>

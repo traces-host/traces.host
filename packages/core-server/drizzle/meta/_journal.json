@@ -64,6 +64,13 @@
       "when": 1796094931003,
       "tag": "0008_credit",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796144795161,
+      "tag": "0009_credit_split_rates",
+      "breakpoints": true
     }
   ]
 }

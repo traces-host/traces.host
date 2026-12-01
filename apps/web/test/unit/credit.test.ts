@@ -7,6 +7,7 @@ import {
   creditEventAmount,
   creditEventLabel,
   creditEventSign,
+  creditEventTokens,
   creditFlagLabel,
   creditUsd,
   flagDetailFacts,
@@ -65,6 +66,22 @@ describe("credit event labels", () => {
     expect(lotSourceLabel("earned")).toBe("Published trace");
     expect(lotSourceLabel("admin")).toBe("Granted by traces.host");
     expect(lotSourceLabel("admin", "admin")).toBe("Admin grant");
+  });
+});
+
+describe("credit event token counts", () => {
+  it("shows the input / output split, or the total for events from before the split", () => {
+    expect(creditEventTokens({ tokens: 1200, inputTokens: 1000, outputTokens: 200 })).toBe(
+      "1k input + 200 output tokens counted",
+    );
+    expect(creditEventTokens({ tokens: 1200, inputTokens: 0, outputTokens: 1200 })).toBe(
+      "0 input + 1.2k output tokens counted",
+    );
+    expect(creditEventTokens({ tokens: 1200, inputTokens: null, outputTokens: null })).toBe(
+      "1.2k tokens counted",
+    );
+    expect(creditEventTokens({ tokens: 0, inputTokens: 0, outputTokens: 0 })).toBeNull();
+    expect(creditEventTokens({ tokens: null, inputTokens: null, outputTokens: null })).toBeNull();
   });
 });
 

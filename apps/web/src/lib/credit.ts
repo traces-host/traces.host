@@ -7,7 +7,7 @@ import type {
   CreditLotStatus,
 } from "@traces-host/core-server";
 import type { BadgeTone } from "@/components/ui/badge";
-import { formatInt, formatMicros } from "@/lib/format";
+import { formatInt, formatMicros, formatTokens } from "@/lib/format";
 
 /**
  * Labels and small formatting helpers for Traces Code credit (docs/AGENT_PLAN.md §9-§10), shared
@@ -42,6 +42,23 @@ const ADMIN_EVENT_LABELS: Partial<Record<CreditEventKind, string>> = {
 export function creditEventLabel(kind: string, audience: Audience = "owner"): string {
   const k = kind as CreditEventKind;
   return (audience === "admin" ? ADMIN_EVENT_LABELS[k] : undefined) ?? EVENT_LABELS[k] ?? kind;
+}
+
+/**
+ * The "tokens counted" note under an `earn` event: the input / output split when the event has
+ * one, else the total (events from before the split). null when there is nothing to show.
+ */
+export function creditEventTokens(e: {
+  tokens: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}): string | null {
+  if (e.inputTokens !== null && e.outputTokens !== null) {
+    if (e.inputTokens + e.outputTokens <= 0) return null;
+    return `${formatTokens(e.inputTokens)} input + ${formatTokens(e.outputTokens)} output tokens counted`;
+  }
+  if (e.tokens === null || e.tokens <= 0) return null;
+  return `${formatTokens(e.tokens)} tokens counted`;
 }
 
 /**

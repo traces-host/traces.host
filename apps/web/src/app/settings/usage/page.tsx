@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import {
   creditEventAmount,
   creditEventLabel,
+  creditEventTokens,
   goneTraceIds,
   LOT_STATUS_BADGES,
   lotSourceLabel,
@@ -231,10 +232,8 @@ function CreditSection({ credit }: { credit: CreditSummary }) {
                   <DateCell date={e.createdAt} />
                   <td className={td}>
                     <span className="block">{creditEventLabel(e.kind)}</span>
-                    {e.kind === "earn" && e.tokens ? (
-                      <span className="block text-xs text-fg-subtle">
-                        {formatTokens(e.tokens)} tokens counted
-                      </span>
+                    {e.kind === "earn" && creditEventTokens(e) ? (
+                      <span className="block text-xs text-fg-subtle">{creditEventTokens(e)}</span>
                     ) : null}
                     {e.toDebtMicros > 0 ? (
                       <span className="block text-xs text-fg-subtle">
