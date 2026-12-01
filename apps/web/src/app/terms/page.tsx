@@ -124,7 +124,7 @@ export default function TermsPage() {
         </li>
         <li>
           The Service is free and provided as is, without warranties. To the extent the law allows,
-          we are not liable for any loss.
+          our total liability to you is limited to US$50.
         </li>
         <li>Oklahoma law and Oklahoma courts govern disputes.</li>
       </ul>
@@ -1310,7 +1310,7 @@ export default function TermsPage() {
       <p>
         <strong>
           To the maximum extent permitted by law, our total liability for all claims arising out of
-          or relating to these Terms or the Service is zero US dollars (US$0).
+          or relating to these Terms or the Service is fifty US dollars (US$50).
         </strong>
       </p>
       <p>
@@ -1324,7 +1324,7 @@ export default function TermsPage() {
         applicable law, such as liability for fraud or fraudulent misrepresentation, for death or
         personal injury caused by negligence, or for gross negligence or wilful misconduct where the
         law forbids excluding it, or your statutory rights as a consumer. Where the law does not
-        allow liability to be excluded entirely, our liability is limited to the smallest amount the
+        allow liability to be limited to US$50, our liability is limited to the smallest amount the
         law permits. Some jurisdictions do not allow some of these exclusions or limits, so some of
         them may not apply to you.
       </p>
