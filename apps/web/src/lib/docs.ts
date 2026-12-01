@@ -1,30 +1,67 @@
-/** Public docs rendered at /docs/<slug> from the repo's /docs/*.md files. */
+/**
+ * Public docs rendered at /docs/<slug> from the repo's /docs/*.md files, in sidebar order.
+ * /docs/llms.txt combines all of them, so a page added here appears there too.
+ */
 export const DOCS = [
+  {
+    slug: "getting-started",
+    file: "GETTING_STARTED.md",
+    group: "Guides",
+    title: "Getting started",
+    summary: "What traces.host is, and how to share your first trace in a few minutes.",
+  },
   {
     slug: "cli",
     file: "CLI.md",
+    group: "Guides",
     title: "CLI guide",
-    summary: "Install, log in, pick sessions, redact and upload.",
+    summary: "Install the traces CLI, pick sessions, configure redaction and upload.",
   },
   {
-    slug: "format",
-    file: "FORMAT.md",
-    title: "Trace format v1",
-    summary: "The canonical traces.host/v1 JSON format, field by field.",
+    slug: "reviewing",
+    file: "REVIEWING.md",
+    group: "Guides",
+    title: "Reviewing and publishing",
+    summary: "Check a draft, redact what was missed, then publish, update or delete it.",
   },
   {
     slug: "redaction",
     file: "REDACTION.md",
+    group: "Guides",
     title: "Redaction",
-    summary: "What gets redacted, how, and the limitations.",
+    summary: "What the CLI removes before upload, how placeholders work, and the limits.",
+  },
+  {
+    slug: "collections",
+    file: "COLLECTIONS.md",
+    group: "Guides",
+    title: "Collections and datasets",
+    summary: "Group traces, export datasets, and how voting and reputation work.",
+  },
+  {
+    slug: "traces-code",
+    file: "TRACES_CODE.md",
+    group: "Guides",
+    title: "Traces Code",
+    summary: "The free coding agent: usage windows, earning credit, uploading its sessions.",
+  },
+  {
+    slug: "format",
+    file: "FORMAT.md",
+    group: "Reference",
+    title: "Trace format",
+    summary: "The traces.host/v1 JSON format, field by field.",
   },
   {
     slug: "api",
     file: "API.md",
+    group: "Reference",
     title: "REST API",
-    summary: "Endpoints, authentication, errors and rate limits.",
+    summary: "Authentication, endpoints, errors and rate limits.",
   },
 ] as const;
+
+export const DOC_GROUPS = ["Guides", "Reference"] as const;
 
 export type DocEntry = (typeof DOCS)[number];
 

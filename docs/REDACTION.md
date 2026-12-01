@@ -1,64 +1,177 @@
 # Redaction
 
-Coding-agent sessions are full of things that must not be published: API keys, tokens, passwords, emails, names, home directories, internal hostnames, client names. traces.host redacts them **only on your machine, before upload**, and then shows you every redaction for review before anything becomes public. The server never redacts or re-scans what you upload.
+Coding-agent sessions are full of things that must never be published: API keys, passwords, emails, names, home directories, internal hostnames, client names. traces.host removes them **on your machine, before upload**, and then shows you every redaction so you can check the result before anything becomes public.
 
-> **Use at your own risk.** Redaction is automated. It is thorough, but it cannot be perfect. You are responsible for reviewing each draft before you publish it. See the [Disclaimer](/disclaimer).
+> **Use at your own risk.** Redaction is automated. It is thorough, but it can't be perfect. You are responsible for reviewing each draft before you publish it. See the [Disclaimer](/disclaimer).
 
 ## Where redaction happens
 
-1. **CLI (local).** The full pipeline below runs on the canonical trace in the CLI. The raw session never leaves your machine. `traces preview <session>` prints exactly what would be uploaded.
-2. **Verification (local).** The detectors run again on the redacted output. Any remaining high-confidence hit **blocks the upload** and is shown to you (fail closed).
-3. **Upload.** The server validates the format and stores the trace exactly as the CLI redacted it, together with the CLI's redaction counts and risk flags. It does not run any detectors, so what the CLI misses stays in the trace until you redact it yourself. Uploads without a client redaction summary (anything not redacted by the traces CLI) are rejected.
-4. **You.** The draft review page highlights every placeholder, lists the risk flags, and lets you select any text and **Redact selection**. Manual redactions replace every exact occurrence in the trace (messages, tool input and output, subagents) and save a new revision; older revisions are deleted.
+1. **In the CLI.** The `traces` CLI converts each session to the [trace format](FORMAT.md) and redacts it on your computer. The raw session never leaves your machine. Run `traces preview <session>` to see exactly what would be uploaded.
+2. **A second check, still in the CLI.** After redacting, the CLI scans the result again. If anything that looks like a real secret survived, the upload is **blocked** and the CLI shows you what it found. Nothing is sent.
+3. **On the server.** The server checks that the upload is a valid trace with a redaction summary, then stores it as the CLI produced it. It runs no detectors of its own, so anything the CLI missed stays until you remove it. The one thing the server does add: text you redacted by hand on an earlier version of the trace is redacted again in every new upload of that session.
+4. **By you.** The draft page highlights every placeholder and lists the CLI's risk flags. Select anything that was missed and click **Redact selection**. See [Reviewing and publishing](REVIEWING.md#redacting-what-was-missed).
+
+Nothing is sent to a third party at any step. The name-detection models run locally.
 
 ## What is detected
 
-| Step                     | What it does                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Identity hints           | Collected locally and never uploaded: OS username, home directory, hostname, full name, git name/email, git remote owners, your GitHub username, and your `deny` list. Each is matched in every encoding it appears in (case variants, path slugs like `-Users-name-`, JSON-escaped and URL-encoded paths, Windows paths, `~name`).                                |
-| Sensitive files          | If a tool reads or prints a sensitive file (`.env*`, `*.pem`, `*.key`, `id_*`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.aws/credentials`, `.docker/config.json`, kubeconfig, shell history, browser databases, keychains, `credentials.json`, service-account JSON), the whole result becomes `[REDACTED_FILE_CONTENT: <file>]`.                       |
-| Secret rules             | A rule pack ported from betterleaks (MIT) plus our own rules: cloud keys, LLM provider keys, GitHub/GitLab tokens, Stripe, Slack, Twilio, SendGrid, npm/PyPI tokens, JWTs, PEM and SSH private keys, database URLs with credentials, `user:pass@` URLs, `Authorization`/`Cookie` headers, presigned URL signatures, `.env`-style `SECRET=…` assignments, and more. |
-| Entropy                  | Long random-looking tokens (base64, hex, alphanumeric), with a lower threshold next to words like `token` or `secret`. Known non-secrets (UUIDs, lockfile integrity hashes) are allowed.                                                                                                                                                                           |
-| PII                      | Emails, phone numbers, public IP addresses (loopback and private ranges kept), MAC addresses, credit cards (Luhn-checked), SSNs, IBANs, GPS coordinates, street addresses.                                                                                                                                                                                         |
-| Paths and infrastructure | Your project root becomes `/workspace/project` (set `keep_project_name = true` to keep it), other home paths become `~/…`, usernames are removed from paths, internal hostnames and domains are replaced, git remote URLs become placeholders, and commit SHAs become consistent fake SHAs.                                                                        |
-| Names and PII (NER)      | A local named-entity model, downloaded once after asking, finds names in natural-language text. Pick it with `ner_model` or `--ner-model`: **small** (default, bert-base-NER, about 110 MB) finds person, organization and location names; **large** (openai/privacy-filter, about 950 MB, slower, can use about 4 GB of memory) also finds emails, phone numbers, addresses, account numbers, private URLs, dates and secrets. `--no-ner` or `ner = false` turns it off. |
-| Metadata                 | Session, request and message ids are re-keyed; timestamps keep the day only (message times become offsets); git branch names are dropped.                                                                                                                                                                                                                          |
+The redactor looks at every string in the trace: prompts, replies, reasoning, tool arguments and tool output, in the main conversation and in subagents. All detectors run together, and where two matches overlap, the more specific one wins.
+
+### Your identity
+
+Before redacting, the CLI collects details that identify you, and removes them wherever they appear. These details are only used locally and are never uploaded.
+
+- Your OS username, home directory and computer name.
+- Your full name, from the OS account and from git (`user.name`).
+- Your email address from git (`user.email`).
+- The owners of your git remotes, and your GitHub username.
+- Everything in your `deny` list.
+
+Paths are matched in the forms agents actually write them: different letter cases, JSON-escaped and URL-encoded, Windows and WSL forms, and the folder-name slugs that Claude Code and Pi use (like `-Users-name-project`). Names are matched with spaces, hyphens, underscores or dots, as "Last, First", and as their separate parts.
+
+### Sensitive files and commands
+
+When the agent reads a file that typically holds credentials, the **whole output** is replaced with `[REDACTED_FILE_CONTENT: <file>]`, rather than relying on spotting each secret inside it. The same happens when the agent writes to such a file. The list covers dozens of kinds of file, including:
+
+- environment files (`.env`, `.env.local`, `.envrc`, `.dev.vars`), but not examples like `.env.example`;
+- private keys and keystores (`id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.ppk`, `*.kdbx`);
+- credentials for package managers, clouds and tools (`.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `.aws/credentials`, `.docker/config.json`, kubeconfig, `gh` and gcloud credentials, Terraform state and `*.tfvars`);
+- the auth files of coding agents themselves (Claude Code, Codex, Gemini CLI, OpenCode, Pi);
+- shell history, browser profile databases, keychains, password stores, and `/etc/shadow`.
+
+Output of **commands that print secrets** is removed the same way, for example `env`, `printenv`, `history`, `gh auth token`, `gcloud auth print-access-token`, `aws configure get`, `kubectl get secret -o yaml`, `security find-generic-password`, and password-manager CLIs such as `op` and `bw`.
+
+### Secrets
+
+About 530 rules recognize credentials by their format. Most are ported from the open-source [betterleaks](https://github.com/betterleaks/betterleaks) rule pack (MIT), plus rules of our own. They cover:
+
+- cloud keys (AWS, Google Cloud, Azure and others) and LLM provider keys (Anthropic, OpenAI and others);
+- GitHub, GitLab, npm and PyPI tokens; Stripe, Slack, Twilio and SendGrid keys; JWTs;
+- PEM, SSH, PuTTY and other private key blocks;
+- database URLs with passwords, `user:password@` in any URL, and signatures in presigned URLs;
+- `Authorization` and `Cookie` headers, and `SECRET=…`-style assignments in `.env` syntax.
+
+Values that only look like secrets are left alone: `true`, `null`, `$VARIABLES`, `${{ secrets.X }}` and other template references, and obvious placeholders like `your-api-key` or `changeme`.
+
+### Random-looking tokens
+
+Secrets without a known format are caught by how random they look (their entropy). A long, mixed string of letters, digits and symbols is redacted. The bar is lower next to words like `token`, `secret` or `password` on the same line. UUIDs, lockfile integrity hashes, Docker image digests, Go module sums, data URIs and asset file hashes are recognized and kept.
+
+### Personal data
+
+| Detector | Notes |
+| --- | --- |
+| Emails | Except reserved example domains and bot `noreply` addresses. |
+| Phone numbers | Except fictional ranges like 555-01xx. |
+| IP addresses | Public addresses only. Private, loopback, link-local and documentation ranges, and well-known public DNS resolvers like 8.8.8.8 and 1.1.1.1, are kept. |
+| MAC addresses | |
+| Credit card numbers | Checked with the Luhn algorithm and the card brand. Public test numbers are kept. |
+| US Social Security numbers | |
+| IBANs | Checksum-verified. Official example IBANs are kept. |
+| GPS coordinates | |
+| Street addresses | |
+
+### Paths and infrastructure
+
+- **Your project folder** becomes `/workspace/project`. Set `keep_project_name = true` to keep the folder's name (`/workspace/<name>`).
+- **Home directories**, yours or anyone else's, become `~`.
+- **Internal hostnames** under `.local`, `.internal`, `.corp`, `.lan`, `.intranet`, `.home.arpa` and similar private suffixes are replaced. So is the domain of your own email address, if it isn't a public mail provider.
+- **Git remotes**: the owner and repository name become `GIT_OWNER` and `GIT_REPO` placeholders, and a private git host is replaced too.
+- **Commit SHAs** become consistent fake SHAs of the same length, so a conversation that mentions a commit twice still refers to the same (fake) commit.
+
+### Names (NER)
+
+Rules can't recognize a person's name in a sentence. For that, the CLI runs a named-entity recognition (NER) model on your computer. It reads natural-language text: prompts, replies, reasoning, and comments inside code. It does not scan plain tool output. There are two models to choose from with `ner_model`:
+
+| Model | Size | Finds |
+| --- | --- | --- |
+| `small` (default), bert-base-NER | about 110 MB | Names of people, organizations and places |
+| `large`, openai/privacy-filter | about 950 MB | Names of people, emails, phone numbers, street addresses, account numbers, private URLs, dates and secrets |
+
+The large model catches more kinds of personal data, but it doesn't look for organization or place names. It's also slower and can use about 4 GB of memory. Turn NER off with `ner = false` or `--no-ner`; you then rely on your identity details and deny list for names. See [NER models](CLI.md#ner-models) for downloading and switching.
+
+### Metadata
+
+- Session, request and message ids are not kept. Tool call ids become `call_1`, `call_2`…, and subagent ids `agent_1`, `agent_2`…
+- Timestamps keep only the day the session started. Message times become offsets from the start.
+- Git branch names are never read into the trace. (A branch name you typed in a prompt is just text, and is redacted only if a detector matches it.)
 
 ## Placeholders
 
-Redacted values become typed placeholders such as `[REDACTED_EMAIL_1]`, `[REDACTED_SECRET_AWS_ACCESS_KEY_1]`, `[REDACTED_PERSON_2]`, `[REDACTED_HOST_1]` or `[REDACTED_MANUAL_1]`. The same value always gets the same placeholder within one trace (keyed by an HMAC with a per-trace random salt that is thrown away), so a conversation that mentions the same email ten times still reads coherently. Original values are never stored, logged or uploaded.
+Every redacted value is replaced by a typed placeholder:
 
-Alongside each new placeholder the redactor records a **shape**: a description of the value's format only, never its content. For example `+d (ddd) ddd-dddd` with country code `1` for a phone number, `first.last` at a company domain for an email, or "prefix `ghp_`, 40 characters, base62" for a token. Shapes are stored in `redaction.shapes` (see [Format](FORMAT.md#redaction)). They are built only from fixed vocabularies, character counts, layout masks and a public list of provider prefixes, and the server rejects anything else.
+```text
+[REDACTED_EMAIL_1]   [REDACTED_PERSON_2]   [REDACTED_SECRET_AWS_ACCESS_KEY_1]
+[REDACTED_HOST_1]    [REDACTED_GIT_OWNER_1]   [REDACTED_MANUAL_1]
+[REDACTED_FILE_CONTENT: .env]
+```
+
+The name says what kind of value was there. The number tells values of the same kind apart: within one trace, the same value always gets the same placeholder, and different values get different numbers. A conversation that mentions the same email ten times still reads coherently, and you can tell that `[REDACTED_PERSON_1]` and `[REDACTED_PERSON_2]` are two different people.
+
+The mapping from values to placeholders exists only in memory while the CLI redacts. Original values are never stored, logged or uploaded.
+
+### Shapes
+
+For each placeholder, the redactor also records a **shape**: a description of the value's format, never its content. For example: a phone number with country code 1 laid out as `+d (ddd) ddd-dddd`; an email in `first.last` style at an organization's domain; a token with the prefix `ghp_`, 40 characters long, made of letters and digits.
+
+Shapes are built only from fixed lists of categories, character counts, digit layouts and a public list of provider prefixes. The server rejects an upload whose shapes contain anything else. They're stored in the trace's `redaction.shapes` (see [Trace format](FORMAT.md#redaction)) and used to generate realistic replacements.
 
 ## Synthetic replacements
 
-Downloads and dataset exports are **training-ready by default**: every placeholder is replaced by a realistic synthetic value, so the text reads like a real session. The draft page, the trace viewer and the stored trace keep the placeholders, so you always review exactly what was redacted. To get the placeholders in a download or export, choose "placeholders" (`replacements=placeholders` in the API, `traces pull --replacements placeholders`). To see the synthetic form locally before uploading, run `traces preview <session> --surrogates`.
+Placeholders are good for reviewing, but they make text read unnaturally, which matters when traces are used for training. So downloads and dataset exports are **training-ready by default**: each placeholder is replaced with a realistic synthetic value of the same shape.
 
-Synthetic values are generated from the placeholder and its shape only. The generator never sees the original, so it cannot leak it. Wherever a reserved or fictional range exists, the values come from it, so they never belong to a real person or account:
+- The draft page, the trace viewer and the stored trace always keep the placeholders, so you review exactly what was redacted.
+- To download with placeholders, choose "placeholders" (`replacements=placeholders` in the API, `traces pull --replacements placeholders`).
+- To see the synthetic form locally before uploading, run `traces preview <session> --surrogates`.
 
-| Redacted value                      | Becomes                                                                                                                                                     |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Email                               | Same local-part style at a reserved domain: `example.com`/`.org`/`.net`, `*.example.com` for company domains                                               |
-| Phone                               | Same layout. North America: `NXX-555-01xx`; UK: Ofcom drama numbers; Australia: `5550 xxxx`. Other countries: random digits in the same layout            |
-| IP address                          | Documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`                                                                   |
-| Card number, SSN, IBAN              | Public test card numbers of the same brand, SSNs that are never issued (`987-65-432x`, `666-…`), IBAN registry examples                                    |
-| Name, organization, place, username | Invented from word lists, with the same casing and word count. Your own name, email and username share **one** synthetic persona (`Priya Natarajan`, `priya.natarajan@…`, `pnatarajan`) |
-| Hostname, git owner/repo            | Invented names; internal suffixes such as `.internal` or `.corp` are kept                                                                                   |
-| Secret, token, private key, JWT     | Same provider prefix (`ghp_`, `sk-ant-api03-`, `AKIA`…), length and alphabet, random characters; PEM blocks keep their type and line count. They authenticate nothing |
-| Deny-list term or manual redaction  | An invented, pronounceable word with the same shape (or an email/URL/IP if the selection was one)                                                           |
-| Whole redacted file                 | `<contents of .env omitted>`                                                                                                                                |
+Synthetic values are generated from the placeholder and its shape only. The generator never sees the original value, so it can't leak it. Where a reserved or fictional range exists, values come from it:
 
-Within one trace, the same placeholder always becomes the same value. Each value is adapted to where it appears: hyphenated inside paths and identifiers, percent-encoded inside URLs, and on one line inside escaped strings. Values are deterministic per trace id, so an export built twice is identical, and two traces get different values. Each materialized trace lists its replacements (`redaction.surrogates.map` in canonical form, `surrogates.map` in OpenAI chat form), so you can locate, mask or revert them.
+| Redacted value | Becomes |
+| --- | --- |
+| Email | The same style of address at a reserved domain, such as `example.com`, or `<word>.example.com` for an organization's domain. |
+| Phone | The same layout. North American numbers use `555-01xx`, UK numbers use Ofcom's drama ranges, Australian numbers use `5550 xxxx`. Other countries get random digits in the same layout. |
+| IP address | The documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and `2001:db8::/32`. |
+| Card number | A public test card number of the same brand. |
+| Social Security number | A number that is never issued (`987-65-432x`, or `666-…`). |
+| IBAN | An official example IBAN when one exists for the country, otherwise a random number with a valid checksum. |
+| Person | A realistic name from common first- and last-name lists, with the same casing and number of words. |
+| Organization, place, username | Invented names with the same casing and number of words. |
+| You | Your own name, email and username share one synthetic persona (for example `Priya Natarajan`, `priya.natarajan@example.com`, `pnatarajan`), picked per trace. |
+| Hostname, git owner or repo | Invented names. Internal suffixes such as `.internal` are kept; public hosts end in `.example.com`. |
+| Street address, coordinates, MAC address | A plausible random address, random coordinates, a random locally-administered MAC address. |
+| Secret, token, private key | The same provider prefix (`ghp_`, `sk-ant-api03-`, `AKIA`…), length and alphabet, with random characters. JWTs become a fresh, well-formed token; PEM blocks keep their type. None of them authenticate anything. |
+| Deny-list term or manual redaction | A value of the same kind if the text was recognizable (an email, a phone number, a token…), otherwise an invented, pronounceable word of the same shape. |
+| Whole redacted file | `<contents of .env omitted>` |
 
-Limitations: traces uploaded by an older CLI have no shapes, so their replacements use per-type defaults (still from the ranges above). A first name alone may share the placeholder of the full name and is then rendered as the full synthetic name. Synthetic secrets look like real ones to secret scanners.
+Within one trace, the same placeholder always becomes the same value. Values are adapted to where they appear: hyphenated inside identifiers, percent-encoded inside URL query strings, kept on one line inside escaped strings. Generation is deterministic per trace, so building the same export twice gives the same file, while two different traces get different values.
+
+Every downloaded or exported trace lists its replacements, in `redaction.surrogates.map` (canonical format) or `surrogates.map` (OpenAI chat format), so you can find, mask or revert them.
+
+**Limitations.** Traces uploaded by older CLIs have no shapes, so their replacements use a default form for each type. A first name alone may share a placeholder with the full name, and is then rendered as the full synthetic name. Synthetic secrets look real to secret scanners, so expect scanners to flag them.
 
 ## Risk flags
 
-Each trace carries risk flags that explain what deserves a closer look, for example "read .env", "names found by NER", "high entropy near 'token'", or "NER did not run". The CLI computes them and uploads them with the trace. High-severity flags are shown prominently on the draft page and in the CLI review screen.
+Alongside the redacted trace, the CLI uploads risk flags: notes about what deserves a closer look before you publish. You see them in the CLI's review screen and on the draft page. High-severity flags are also shown in a banner.
+
+| Flag | Severity | Raised when |
+| --- | --- | --- |
+| `read_sensitive_file` | high | Output of a sensitive file or command was removed. |
+| `many_secrets` | high | 10 or more secrets were redacted. |
+| `private_key` | high | A private key block was redacted. |
+| `verification_failed` | high | Something that looks like a secret survived redaction. The upload is blocked. |
+| `secrets_found` | warn | 1 to 9 secrets were redacted. |
+| `high_entropy_near_keyword` | warn | A random-looking value next to a word like "token" was redacted. |
+| `ner_persons` | warn | NER found names of people. |
+| `ner_failed` | warn | The NER model failed to run. |
+| `identity_hints_missing` | warn | The CLI couldn't collect your identity details, so usernames and paths may be missed. |
+| `ner_disabled` | info | NER didn't run, so names of people and organizations may remain. |
+| `ner_budget_exceeded` | info | The trace had more text than NER scans (about 2 MB), so some text was checked by rules only. |
+| `deny_terms` | info | Terms from your deny list were redacted. |
+| `tool_results_truncated` | info | Some tool output was longer than 64 KB and was cut. |
 
 ## Configuring it
 
-`~/.config/traces/redact.toml`:
+Your settings live in `~/.config/traces/redact.toml`:
 
 ```toml
 deny = ["Acme Corp", "project-falcon", "internal.acme.dev"]
@@ -68,16 +181,19 @@ ner_model = "small"   # or "large"
 keep_project_name = false
 ```
 
-Put your employer, clients, product code names and internal domains in `deny`. Use `allow` for public names that should stay (for example your open-source project). See the [CLI guide](CLI.md#redaction-settings).
+**Put your employer, clients, product code names and internal domains in `deny`.** This is the single most useful thing you can do: the redactor can't know that "Falcon" is a secret project, but it will remove it everywhere once it's on the list. Use `allow` for exact values that should stay, such as the name of your open-source project.
+
+Change settings with `traces config`, for example `traces config add deny "Acme Corp"`. See [Redaction settings](CLI.md#redaction-settings).
 
 ## Limitations
 
-- **Unusual secrets slip through.** Custom token formats, secrets split across lines or string concatenations, and encoded values (base64, hex dumps) can evade rules and entropy checks.
-- **NER is imperfect.** It misses some names (especially unusual or non-Western ones and names inside code) and sometimes redacts ordinary words. It does not understand context. The large model catches more kinds of personal data than the small one, but neither is complete.
-- **There is no second pass.** Redaction runs once, in the CLI. If NER is off or could not load, or the CLI is out of date, nothing on the server makes up for it.
-- **Code is not a secret.** Proprietary source code, business logic, database schemas and internal APIs are kept unless they match a rule or your `deny` list.
-- **Context leaks.** A trace can reveal who you are or what you work on without containing any single sensitive token (for example a distinctive bug in a known product).
-- **Truncation is not redaction.** Tool output over 64 KB is truncated, but the first 64 KB is kept and redacted like everything else.
-- **Published copies cannot be recalled.** Once someone downloads or exports a published trace, deleting it on traces.host does not delete their copy.
+- **Unusual secrets slip through.** Custom token formats, secrets split across lines or built by string concatenation, and encoded values (base64, hex dumps) can evade the rules and the randomness check.
+- **NER is imperfect.** It misses some names, especially unusual ones and names inside code, and sometimes redacts ordinary words. It doesn't scan plain tool output.
+- **The final check is narrow.** The scan that blocks uploads only looks for high-confidence secrets with known formats. Names, random-looking tokens and personal data never block an upload; they rely on the first pass and your review.
+- **There is no server-side safety net.** Redaction runs once, in the CLI. If NER is off or failed to load, or your CLI is out of date, nothing on the server makes up for it.
+- **Code is not treated as secret.** Proprietary source code, business logic, database schemas and internal APIs are kept unless they match a rule or your deny list.
+- **Context can identify you.** A trace can reveal who you are or what you work on without containing any single sensitive value, for example through a distinctive bug in a known product.
+- **Truncation is not redaction.** Tool output longer than 64 KB is cut, but the first 64 KB is kept and redacted like everything else. Tool arguments, such as the content of a large file write, are not truncated.
+- **Published copies can't be recalled.** Once someone downloads or exports a published trace, deleting it on traces.host doesn't delete their copy.
 
-If you find a leak in a published trace — yours or anyone's — use **Report** on the trace (choose "Secret leak" or "PII leak"). Leak reports from trusted users hide the trace immediately while moderators review it.
+If you find a leak in a published trace, yours or anyone else's, use **Report** on the trace and choose "Secret leak" or "PII leak". Leak reports from the trace's owner or established users hide the trace immediately while moderators review it.

@@ -123,6 +123,7 @@ const FOOTER_GROUPS: {
       { href: "/explore/collections", label: "Collections" },
       { href: "/upload", label: "Upload" },
       { href: "/code", label: "Traces Code" },
+      { href: "/docs", label: "Docs" },
       { href: "/docs/cli", label: "CLI" },
       { href: "/docs/redaction", label: "Redaction" },
     ],
@@ -133,6 +134,7 @@ const FOOTER_GROUPS: {
       { href: "/docs/format", label: "Format spec" },
       { href: "/docs/api", label: "REST API" },
       { href: "/schema/v1.json", label: "JSON Schema", plain: true },
+      { href: "/docs/llms.txt", label: "llms.txt", plain: true },
     ],
   },
   {

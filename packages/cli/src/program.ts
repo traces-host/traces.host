@@ -39,6 +39,27 @@ const nerModelOption = () =>
     "local NER model: small (names, ~110 MB) or large (names and other personal data, ~950 MB); default from redact.toml",
   ).choices(NER_MODEL_CHOICES);
 
+interface RedactionOpts {
+  agent?: AgentId;
+  ner: boolean;
+  nerModel?: NerModelChoice;
+}
+
+/**
+ * `--agent`, `--no-ner` and `--ner-model` are defined on the root (for the bare `traces` picker)
+ * and on `upload`, `preview` and `list`. Commander matches root options anywhere on the command
+ * line, so in `traces upload x --no-ner` the root receives the flag and the subcommand only sees
+ * its defaults. Merge both, so a flag counts wherever it is written.
+ */
+export function redactionOpts(cmd: Command, own: Partial<RedactionOpts>): RedactionOpts {
+  const root = cmd.parent?.opts<Partial<RedactionOpts>>() ?? {};
+  return {
+    agent: own.agent ?? root.agent,
+    ner: own.ner !== false && root.ner !== false,
+    nerModel: own.nerModel ?? root.nerModel,
+  };
+}
+
 /** Builds the commander program. `onExitCode` receives non-zero exit codes from actions. */
 export function buildProgram(
   opts: { onExitCode?: (code: number) => void; makeContext?: (g: GlobalOpts) => CliContext } = {},
@@ -86,8 +107,9 @@ export function buildProgram(
       "--collection <collection>",
       "add the uploaded traces to a collection you own or contribute to (owner/name, URL or id)",
     )
-    .action(async (sessions: string[], o, cmd: Command) => {
+    .action(async (sessions: string[], own, cmd: Command) => {
       const ctx = ctxFor(cmd);
+      const o = { ...own, ...redactionOpts(cmd, own) };
       if (sessions.length === 0) {
         if (o.json || o.yes)
           throw new CliError(
@@ -130,7 +152,9 @@ export function buildProgram(
     .addOption(agentOption())
     .option("--json", "print as JSON")
     .option("--limit <n>", "maximum sessions to show (default 50)", parseLimit)
-    .action(async (o, cmd: Command) => runList(ctxFor(cmd), o));
+    .action(async (o, cmd: Command) =>
+      runList(ctxFor(cmd), { ...o, agent: redactionOpts(cmd, o).agent }),
+    );
 
   program
     .command("preview")
@@ -145,7 +169,7 @@ export function buildProgram(
       "show the training-ready form instead: placeholders replaced by synthetic values",
     )
     .action(async (session: string, o, cmd: Command) => {
-      const code = await runPreview(ctxFor(cmd), session, o);
+      const code = await runPreview(ctxFor(cmd), session, { ...o, ...redactionOpts(cmd, o) });
       if (code) setExit(code);
     });
 

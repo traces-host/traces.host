@@ -6,8 +6,12 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Trace workspace packages from the monorepo root so the standalone bundle includes them.
   outputFileTracingRoot: path.resolve(process.cwd(), "../.."),
-  // /docs/[slug] reads the repo's docs/*.md at request time (paths relative to apps/web).
-  outputFileTracingIncludes: { "/docs/[slug]": ["../../docs/*.md"] },
+  // /docs/[slug] and /docs/llms.txt read the repo's docs/*.md at request time (paths relative
+  // to apps/web).
+  outputFileTracingIncludes: {
+    "/docs/[slug]": ["../../docs/*.md"],
+    "/docs/llms.txt": ["../../docs/*.md"],
+  },
   // Workspace packages ship TypeScript sources.
   transpilePackages: [
     "@traces-host/agent-protocol",
