@@ -14,6 +14,7 @@ import {
   mainManifest,
   platformManifest,
   platformPackageName,
+  reportsVersion,
   TARGETS,
   tarballName,
 } from "../scripts/npm-packages.mjs";
@@ -294,6 +295,20 @@ describe("launcher process", { skip: process.platform === "win32" }, () => {
 });
 
 describe("release script", () => {
+  it("accepts --version output with or without a v prefix", () => {
+    assert.ok(reportsVersion("traces-code v0.1.0", "0.1.0"));
+    assert.ok(reportsVersion("0.1.0", "0.1.0"));
+    assert.ok(reportsVersion("traces-code 0.1.0\n", "0.1.0"));
+  });
+
+  it("rejects --version output for any other version", () => {
+    assert.ok(!reportsVersion("traces-code v0.1.1", "0.1.0"));
+    assert.ok(!reportsVersion("traces-code v0.1.0-beta.1", "0.1.0"));
+    assert.ok(!reportsVersion("traces-code v10.1.0", "0.1.0"));
+    assert.ok(!reportsVersion("traces-code vv0.1.0", "0.1.0"));
+    assert.ok(!reportsVersion("", "0.1.0"));
+  });
+
   it("prints its usage with --help without touching anything", () => {
     const result = spawnSync(
       process.execPath,

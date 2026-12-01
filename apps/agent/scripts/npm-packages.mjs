@@ -48,6 +48,13 @@ export const buildOutput = (target) => `dist/cli-${target.suffix}/bin/${executab
 export const hostTarget = (platform = process.platform, arch = process.arch) =>
   TARGETS.find((t) => t.os === platform && t.arch === arch && !t.baseline && !t.musl);
 
+/**
+ * Whether `--version` output names exactly `version`. The CLI prints `traces-code v1.2.3`, so a
+ * whitespace-separated word must be the version, optionally prefixed with `v`.
+ */
+export const reportsVersion = (output, version) =>
+  output.split(/\s+/).some((word) => word === version || word === `v${version}`);
+
 /** The npm tarball name `npm pack` writes for a package. */
 export const tarballName = (name, version) =>
   `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`;
