@@ -82,13 +82,36 @@ export function toChatRequest(req: AnthropicRequest, opts: ChatTranslationOption
     }
   }
 
-  if (opts.reasoning && req.thinking?.type === "enabled") {
-    const budget = req.thinking.budget_tokens;
-    if (typeof budget === "number" && budget > 0) out.reasoning_effort = reasoningEffort(budget);
+  if (opts.reasoning) {
+    const effort = requestedEffort(req);
+    if (effort) out.reasoning_effort = effort;
   }
 
   if (out.stream) out.stream_options = { include_usage: true };
   return out;
+}
+
+/**
+ * The reasoning effort an Anthropic request asks for, or null for none. `output_config.effort`
+ * (sent with adaptive thinking) wins over a thinking budget; disabled thinking asks for none.
+ */
+function requestedEffort(req: AnthropicRequest): "low" | "medium" | "high" | null {
+  const thinking = req.thinking?.type;
+  if (thinking === "disabled") return null;
+  const effort = req.output_config?.effort;
+  if (typeof effort === "string" && effort !== "none") return chatEffort(effort);
+  const budget = req.thinking?.budget_tokens;
+  if (thinking === "enabled" && typeof budget === "number" && budget > 0) {
+    return reasoningEffort(budget);
+  }
+  return null;
+}
+
+/** Anthropic effort → `reasoning_effort`: Chat upstreams top out at high, so xhigh and max map to it. */
+export function chatEffort(effort: string): "low" | "medium" | "high" {
+  if (effort === "low") return "low";
+  if (effort === "medium") return "medium";
+  return "high";
 }
 
 /** `thinking.budget_tokens` → `reasoning_effort`: ≤4k low, ≤16k medium, otherwise high. */

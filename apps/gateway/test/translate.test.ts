@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnthropicEvent } from "../src/sse.js";
 import { AnthropicUsageObserver } from "../src/translate/anthropic-usage.js";
 import {
+  chatEffort,
   reasoningEffort,
   toAnthropicUpstreamBody,
   toChatRequest,
@@ -203,6 +204,48 @@ describe("Anthropic → Chat request", () => {
     expect(toChatRequest(req, { upstreamModel: "u", reasoning: true }).reasoning_effort).toBe(
       "low",
     );
+  });
+
+  it("maps adaptive thinking's output_config.effort to reasoning_effort", () => {
+    expect(chatEffort("low")).toBe("low");
+    expect(chatEffort("medium")).toBe("medium");
+    expect(chatEffort("high")).toBe("high");
+    expect(chatEffort("xhigh")).toBe("high");
+    expect(chatEffort("max")).toBe("high");
+    const req: AnthropicRequest = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      thinking: { type: "adaptive" },
+      output_config: { effort: "medium" },
+    };
+    expect(toChatRequest(req, { upstreamModel: "u", reasoning: false }).reasoning_effort).toBe(
+      undefined,
+    );
+    expect(toChatRequest(req, { upstreamModel: "u", reasoning: true }).reasoning_effort).toBe(
+      "medium",
+    );
+    // An explicit effort wins over a thinking budget.
+    expect(
+      toChatRequest(
+        {
+          ...req,
+          thinking: { type: "enabled", budget_tokens: 32_000 },
+          output_config: { effort: "low" },
+        },
+        { upstreamModel: "u", reasoning: true },
+      ).reasoning_effort,
+    ).toBe("low");
+    // Disabled thinking, or adaptive thinking without an effort, sends none.
+    expect(
+      toChatRequest(
+        { ...req, thinking: { type: "disabled" } },
+        { upstreamModel: "u", reasoning: true },
+      ).reasoning_effort,
+    ).toBeUndefined();
+    expect(
+      toChatRequest({ ...req, output_config: undefined }, { upstreamModel: "u", reasoning: true })
+        .reasoning_effort,
+    ).toBeUndefined();
   });
 
   it("joins text-only user turns into a string and omits stream_options when not streaming", () => {
