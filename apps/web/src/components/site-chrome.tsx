@@ -68,6 +68,10 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
         <nav aria-label="Main" className="flex items-center">
           <NavLink href="/explore">Explore</NavLink>
           <NavLink href="/docs">Docs</NavLink>
+          <NavLink href="/code">
+            <span className="sm:hidden">Code</span>
+            <span className="hidden sm:inline">Traces Code</span>
+          </NavLink>
           {viewer ? (
             <>
               <NavLink href="/drafts" className="hidden sm:inline-flex">
@@ -118,6 +122,7 @@ const FOOTER_GROUPS: {
       { href: "/explore", label: "Explore" },
       { href: "/explore/collections", label: "Collections" },
       { href: "/upload", label: "Upload" },
+      { href: "/code", label: "Traces Code" },
       { href: "/docs/cli", label: "CLI" },
       { href: "/docs/redaction", label: "Redaction" },
     ],

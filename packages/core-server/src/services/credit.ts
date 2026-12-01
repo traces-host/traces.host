@@ -115,6 +115,16 @@ export interface CreditRates {
   outputMicrosPerMtok: number | null;
 }
 
+/** The earn rates and caps (micro-USD; a null cap = no cap), as the public Traces Code page shows them. */
+export interface CreditEarnTerms extends CreditRates {
+  /** Most one session can earn in total. */
+  maxPerTraceMicros: number | null;
+  /** Most one user can earn in a rolling 7 days. */
+  maxPerWeekMicros: number | null;
+  /** Most spendable credit earning can bring a user to. */
+  maxBalanceMicros: number | null;
+}
+
 /**
  * `min(claimed, verified)` per token type: tokens the trace claims, bounded by what the gateway
  * served. Each type is bounded on its own, so claimed tokens can't move to the better-paid type.
@@ -1069,7 +1079,22 @@ export function createCreditService(ctx: Pick<ServiceContext, "db" | "clock">) {
     return (await computeClawback(db, t.userId, t.sourceKeyHash, kind)).amount;
   }
 
-  return { summary, estimatePublish, estimateClawback };
+  /**
+   * The current earn rates and caps, for the public Traces Code page. Public on purpose: these
+   * are the credit settings people earn under, and nothing else from `inference_settings`.
+   */
+  async function earnTerms(): Promise<CreditEarnTerms> {
+    const s = await loadCreditSettings(db);
+    return {
+      inputMicrosPerMtok: s.creditInputMicrosPerMtok,
+      outputMicrosPerMtok: s.creditOutputMicrosPerMtok,
+      maxPerTraceMicros: s.creditMaxPerTraceMicros,
+      maxPerWeekMicros: s.creditMaxPerWeekMicros,
+      maxBalanceMicros: s.creditMaxBalanceMicros,
+    };
+  }
+
+  return { summary, estimatePublish, estimateClawback, earnTerms };
 }
 
 // ------------------------------------------------------------------ admin service

@@ -129,6 +129,7 @@ export {
   CREDIT_RULES,
   type CreditAdminService,
   type CreditCleanupReport,
+  type CreditEarnTerms,
   type CreditFlagFilter,
   type CreditFlagListItem,
   type CreditLotStatus,

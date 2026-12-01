@@ -10,6 +10,7 @@ import {
   formatDate,
   formatDuration,
   formatEstimatedCost,
+  formatExactMicros,
   formatInt,
   formatQuality,
   formatRelative,
@@ -137,6 +138,17 @@ describe("number and date formatting", () => {
     expect(repTier(0)).toBe("new");
     expect(repTier(60)).toBe("trusted");
     expect(repTier(900)).toBe("veteran");
+  });
+
+  it("formats configured amounts (rates, caps) exactly, never rounding them", () => {
+    expect(formatExactMicros(3_000_000)).toBe("$3.00");
+    expect(formatExactMicros(1_200_000)).toBe("$1.20");
+    expect(formatExactMicros(75_000)).toBe("$0.075");
+    expect(formatExactMicros(1_234_567)).toBe("$1.234567");
+    expect(formatExactMicros(1)).toBe("$0.000001");
+    expect(formatExactMicros(1_500_000_000)).toBe("$1,500.00");
+    expect(formatExactMicros(0)).toBe("$0.00");
+    expect(formatExactMicros(null)).toBe("—");
   });
 
   it("formats dates in UTC and relative times", () => {

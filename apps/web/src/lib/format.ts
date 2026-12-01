@@ -85,6 +85,20 @@ export function formatMicros(
   return formatUsd(micros === null || micros === undefined ? micros : micros / 1_000_000, opts);
 }
 
+/**
+ * An exact micro-USD amount (rates per 1M tokens, configured caps), never rounded: at least 2
+ * decimals, up to 6.
+ * 3_000_000 → "$3.00", 75_000 → "$0.075", 1_234_567 → "$1.234567", 1_500_000_000 → "$1,500.00".
+ */
+export function formatExactMicros(micros: number | null | undefined): string {
+  if (micros === null || micros === undefined || !Number.isFinite(micros)) return "—";
+  const m = Math.round(Math.abs(micros));
+  const frac = String(m % 1_000_000)
+    .padStart(6, "0")
+    .replace(/0{1,4}$/, "");
+  return `${micros < 0 ? "-" : ""}$${formatInt(Math.floor(m / 1_000_000))}.${frac}`;
+}
+
 /** An estimate: "≈ $1.23"; "≈ <$0.01"; "$0" stays exact. */
 export function formatEstimatedCost(usd: number | null | undefined): string {
   const s = formatCost(usd);
