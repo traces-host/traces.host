@@ -7,12 +7,13 @@ import { type ActionState, runAction } from "@/server/actions";
 import { requireSessionUser } from "@/server/auth";
 import { getServices } from "@/server/context";
 
-/** Records acceptance of the Terms, Privacy notice and Disclaimer. */
-export async function acceptTosAction(_prev: ActionState, _form: FormData): Promise<ActionState> {
+/** Records acceptance of the Terms and Disclaimer (and having read the Privacy notice). */
+export async function acceptTosAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   return runAction(async () => {
     const { user } = await requireSessionUser();
     const services = await getServices();
-    await services.users.acceptTos(user.id);
+    // The version the page showed; a stale page (Terms changed meanwhile) is refused.
+    await services.users.acceptTos(user.id, String(form.get("version") ?? ""));
     revalidatePath("/", "layout");
     return { message: "Thanks — terms accepted." };
   });
@@ -28,7 +29,8 @@ export async function deleteAccountAction(
   form: FormData,
 ): Promise<ActionState> {
   return runAction(async () => {
-    const { user, clerkUserId } = await requireSessionUser();
+    // Banned users can delete their account too (the ban is remembered for their GitHub account).
+    const { user, clerkUserId } = await requireSessionUser({ allowBanned: true });
     const confirm = String(form.get("confirm") ?? "").trim();
     if (confirm.toLowerCase() !== user.username.toLowerCase())
       throw badRequest(`Type your username (${user.username}) to confirm`);

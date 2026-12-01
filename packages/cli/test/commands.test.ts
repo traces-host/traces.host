@@ -7,7 +7,15 @@ import { runPreview } from "../src/commands/preview.js";
 import { parseCollectionTarget, runPull } from "../src/commands/pull.js";
 import { runUpload } from "../src/commands/upload.js";
 import { describeResult, type UploadResult } from "../src/core/upload.js";
-import { json, jsonBody, mockFetch, stageFixture, tempDir, testContext } from "./helpers.js";
+import {
+  json,
+  jsonBody,
+  mockFetch,
+  uploadServer as server,
+  stageFixture,
+  tempDir,
+  testContext,
+} from "./helpers.js";
 
 const SID = "11111111-1111-4111-8111-111111111111";
 const API = "https://traces.test";
@@ -48,88 +56,6 @@ function collectionJson(over: Record<string, unknown> = {}) {
     updatedAt: "2026-11-28",
     ...over,
   };
-}
-
-function server(
-  extra: Parameters<typeof mockFetch>[0] = {},
-  opts: { echoCollection?: boolean } = {},
-) {
-  let n = 0;
-  return mockFetch({
-    ...extra,
-    [`GET ${API}/api/v1/me`]: () =>
-      json(200, {
-        id: "u1",
-        username: "jdoe",
-        displayName: null,
-        avatarUrl: null,
-        reputation: 0,
-        role: "user",
-        canVote: false,
-        tosAcceptedAt: null,
-      }),
-    [`POST ${API}/api/v1/uploads/`]: () => json(200, { traceId: "t_1", status: "processing" }),
-    [`POST ${API}/api/v1/uploads`]: (req) => {
-      n++;
-      const b = jsonBody<{ sizeBytes: number; collectionId?: string }>(req);
-      return json(200, {
-        ...(opts.echoCollection !== false && b.collectionId
-          ? { collectionId: b.collectionId }
-          : {}),
-        uploadId: `up_${n}`,
-        traceId: "t_1",
-        isUpdate: n > 1,
-        putUrl: `https://bucket.test/up_${n}`,
-        putHeaders: { "content-length": String(b.sizeBytes) },
-        expiresAt: "2026-11-28T01:00:00Z",
-      });
-    },
-    "PUT https://bucket.test/": () => new Response(null, { status: 200 }),
-    [`GET ${API}/api/v1/traces/t_1`]: () =>
-      json(200, {
-        id: "t_1",
-        title: "t",
-        status: "draft",
-        author: { id: "u1", username: "jdoe", displayName: null, avatarUrl: null, reputation: 0 },
-        agent: "claude-code",
-        primaryModel: null,
-        models: [],
-        languages: [],
-        tags: [],
-        inputTokens: null,
-        outputTokens: null,
-        totalTokens: null,
-        messageCount: 1,
-        toolCallCount: 0,
-        turnCount: 1,
-        upvotes: 0,
-        downvotes: 0,
-        quality: 0.5,
-        myVote: null,
-        publishedAt: null,
-        createdAt: "2026-11-28",
-        snippet: null,
-        description: null,
-        agentVersion: null,
-        cacheReadTokens: null,
-        cacheWriteTokens: null,
-        reasoningTokens: null,
-        costUsd: null,
-        estimatedCostUsd: null,
-        costUnpricedModels: [],
-        durationMs: null,
-        toolKinds: {},
-        sizeBytes: 1,
-        redactionCounts: {},
-        riskFlags: [],
-        redactorVersions: [],
-        blocked: false,
-        lastError: null,
-        downloadCount: 0,
-        revision: 1,
-        isOwner: true,
-      }),
-  });
 }
 
 describe("traces upload (non-interactive)", () => {

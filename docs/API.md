@@ -32,7 +32,7 @@ Every error has the same shape and an HTTP status that matches the code:
 |---|---|---|
 | `bad_request` | 400 | Invalid JSON, query or body (`details` lists the zod issues). |
 | `unauthorized` | 401 | Missing or invalid credentials. |
-| `forbidden` | 403 | Not allowed (banned, not the owner, quarantined, blocked). |
+| `forbidden` | 403 | Not allowed (banned, not the owner, quarantined, blocked, legal hold). Publishing without accepting the current Terms returns `details.reason: "terms_required"`. |
 | `not_found` | 404 | Doesn't exist, or you can't see it (private things never reveal they exist). |
 | `conflict` | 409 | Wrong state (e.g. editing while processing), or a concurrent change. |
 | `payload_too_large` | 413 | Upload larger than `maxUploadBytes`. |
@@ -52,7 +52,8 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/me` | required | The signed-in user (`Me`: profile, role, `canVote`, `tosAcceptedAt`). |
+| GET | `/me` | required | The signed-in user (`Me`: profile, role, `canVote`, `tosAcceptedAt`, `tosVersion`, the current `termsVersion` and `termsAccepted`). |
+| POST | `/me/terms` | required | Body `{ "version": "<termsVersion>" }`. Accepts the Terms of Service and Disclaimer (and confirms the Privacy notice was read) at the current version, returns `Me`. `409` with `details.reason: "terms_outdated"` if `version` is not current. |
 | GET | `/cli/config` | — | CLI bootstrap: Clerk Frontend API, OAuth client id, whether the device grant is enabled, minimum versions, `maxUploadBytes`. |
 | POST | `/cli/device/start` | — | Fallback device login: returns `deviceCode`, `userCode`, `verificationUri`, `verificationUriComplete`, `interval`, `expiresIn`. |
 | POST | `/cli/device/poll` | — | Body `{ deviceCode }` → `{ status: "pending" \| "slow_down" \| "denied" \| "expired" }` or `{ status: "approved", apiKey }` (returned once). |
@@ -61,10 +62,10 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | GET | `/traces` | optional | Search (see below). Returns `{ items: TraceCard[], nextCursor, total }`. |
 | GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. `costUsd` is the cost the agent reported; `estimatedCostUsd` is the traces.host list-price estimate, which is partial when `costUnpricedModels` is non-empty. |
 | PATCH | `/traces/:id` | owner | `{ title?, description?, tags?, redactStrings? }`. `redactStrings` replaces every exact occurrence with `[REDACTED_MANUAL_n]` and saves a new revision. |
-| DELETE | `/traces/:id` | owner | Delete the trace, all revisions and cached exports containing it. `204`. |
+| DELETE | `/traces/:id` | owner | Delete the trace, all revisions and cached exports containing it. `204`. For a trace a moderator removed, this purges its content and keeps the removal record; `403` (`legal_hold`) while it is on legal hold. |
 | GET | `/traces/:id/content` | optional | The full canonical trace (decompressed JSON). Supports `ETag` / `If-None-Match`. |
 | GET | `/traces/:id/download` | optional | `?format=canonical\|openai-chat&includeReasoning=true\|false&replacements=surrogates\|placeholders`. `replacements` defaults to `surrogates` (placeholders replaced by synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)); `placeholders` returns the trace as reviewed. Redirects (`302`) to a short-lived download URL; with `Accept: application/json` returns `{ url, filename, expiresAt }`. |
-| POST | `/traces/:id/publish` | owner | Body `{ "acceptCc0": true }` (required). Publishes a draft under CC0-1.0. |
+| POST | `/traces/:id/publish` | owner | Body `{ "acceptCc0": true }` (required). Publishes a draft under CC0-1.0. Requires the current Terms (`403 terms_required` otherwise; see `POST /me/terms`). |
 | POST | `/traces/:id/unpublish` | owner | Back to a private draft. |
 | PUT | `/traces/:id/vote` | required | Body `{ "value": 1 \| -1 }` → `{ upvotes, downvotes, quality, myVote }`. Not on your own traces; new accounts must meet the eligibility rules. |
 | DELETE | `/traces/:id/vote` | required | Remove your vote. |
@@ -115,4 +116,4 @@ The JSON Schema of the trace format is served at [`/schema/v1.json`](/schema/v1.
 3. `PUT` the gzipped bytes to `putUrl` with `putHeaders` (straight to object storage).
 4. `POST /uploads/:id/complete`, then poll `GET /traces/:id` until `status` leaves `processing`.
 
-The trace lands as a private draft (or published, when `publish: true` was requested and the server found nothing new and high-severity). Review it at `/drafts/:id`.
+The trace lands as a private draft, or published when `publish: true` was requested. `POST /uploads` with `publish: true` returns `403 terms_required` unless the current Terms are accepted. Review drafts at `/drafts/:id`.

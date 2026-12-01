@@ -13,7 +13,7 @@ import { RATE_LIMITS } from "../ranking/constants.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { collectionRoleOf } from "./collections.js";
 import type { RateLimitService } from "./rate-limit.js";
-import { loadActiveUser } from "./shared.js";
+import { loadActiveUser, requireAcceptedTerms } from "./shared.js";
 
 export interface ClientInfo {
   /** e.g. "cli/0.3.1" from the x-traces-client header. */
@@ -48,7 +48,8 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
     client: ClientInfo = {},
   ): Promise<CreateUploadResponse> {
     const now = clock.now();
-    await loadActiveUser(db, userId);
+    const user = await loadActiveUser(db, userId);
+    if (req.publish) requireAcceptedTerms(user);
     if (req.sizeBytes > config.limits.maxUploadBytes) {
       throw payloadTooLarge(`Upload exceeds ${config.limits.maxUploadBytes} bytes (gzipped)`, {
         maxBytes: config.limits.maxUploadBytes,

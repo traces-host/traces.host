@@ -6,6 +6,7 @@ import { escapeLike } from "../db/helpers.js";
 import {
   type AuditRow,
   auditLog,
+  bannedGithubAccounts,
   type QuarantineSource,
   type ReportRow,
   type ReportStatusValue,
@@ -171,8 +172,13 @@ export function createModerationService(
   ): Promise<ReportResult> {
     const v = requireViewer(viewer);
     const reporter = await loadActiveUser(db, v.userId);
-    const [t] = await db.select().from(traces).where(eq(traces.id, traceId));
-    if (!t || !canViewTrace(t, viewer)) throw notFound("Trace");
+    const [row] = await db
+      .select({ trace: traces, authorBannedAt: users.bannedAt })
+      .from(traces)
+      .innerJoin(users, eq(users.id, traces.userId))
+      .where(eq(traces.id, traceId));
+    const t = row?.trace;
+    if (!t || !canViewTrace(t, viewer, { bannedAt: row.authorBannedAt })) throw notFound("Trace");
     const [dup] = await db
       .select()
       .from(reports)
@@ -327,7 +333,7 @@ export function createModerationService(
       if (t.status === "removed") return;
       await tx
         .update(traces)
-        .set({ status: "removed", removedReason: reason, updatedAt: now })
+        .set({ status: "removed", removedReason: reason, removedAt: now, updatedAt: now })
         .where(eq(traces.id, traceId));
       await deps.ranking.syncTraceStanding(tx, traceId, "trace_status");
       const selfReported = t.quarantineSource === "self_report";
@@ -368,6 +374,44 @@ export function createModerationService(
       );
     });
     await deleteBlobsQuietly(ctx, blobs);
+    return loadTrace(traceId);
+  }
+
+  /**
+   * Places or lifts a legal hold on a removed trace. A held trace keeps its content past the
+   * retention period and the owner cannot purge it; lifting the hold lets cleanup purge it on its
+   * next run once the retention period has passed.
+   */
+  async function setLegalHold(
+    traceId: string,
+    viewer: Viewer,
+    hold: boolean,
+    note?: string,
+  ): Promise<TraceRow> {
+    const admin = requireAdmin(viewer);
+    const now = clock.now();
+    await db.transaction(async (tx) => {
+      const [t] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
+      if (!t) throw notFound("Trace");
+      if (t.status !== "removed") throw conflict("Only removed traces can be placed on legal hold");
+      if (hold && t.contentPurgedAt) throw conflict("This trace's content was already purged");
+      if (hold === (t.legalHoldAt !== null)) return;
+      await tx
+        .update(traces)
+        .set({ legalHoldAt: hold ? now : null, updatedAt: now })
+        .where(eq(traces.id, traceId));
+      await writeAudit(
+        tx,
+        {
+          actorId: admin.userId,
+          action: hold ? "trace.legal_hold" : "trace.legal_hold_release",
+          targetType: "trace",
+          targetId: traceId,
+          details: { note },
+        },
+        now,
+      );
+    });
     return loadTrace(traceId);
   }
 
@@ -435,8 +479,12 @@ export function createModerationService(
         .update(users)
         .set({ bannedAt: null, banReason: null, updatedAt: now })
         .where(eq(users.id, userId))
-        .returning({ id: users.id });
+        .returning({ id: users.id, githubId: users.githubId });
       if (r.length === 0) throw notFound("User");
+      // Lifting the ban also forgets a ban carried over from a deleted account.
+      const githubId = r[0]!.githubId;
+      if (githubId)
+        await tx.delete(bannedGithubAccounts).where(eq(bannedGithubAccounts.githubId, githubId));
       await writeAudit(
         tx,
         { actorId: admin.userId, action: "user.unban", targetType: "user", targetId: userId },
@@ -695,6 +743,7 @@ export function createModerationService(
     quarantine,
     restore,
     remove,
+    setLegalHold,
     resolveReport,
     ban,
     unban,

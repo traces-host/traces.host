@@ -1,61 +1,1213 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LegalPage } from "@/components/legal-page";
+import type { ReactNode } from "react";
+import { LEGAL_CONTACT_URL, LEGAL_OPERATOR, LegalPage } from "@/components/legal-page";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
-  description: "What traces.host stores and why.",
+  description:
+    "What personal data traces.host and its CLI collect, why, who it is shared with, how long it is kept, and how to exercise your privacy rights.",
 };
+
+function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  );
+}
+
+const SECTIONS = [
+  ["who-we-are", "Who we are"],
+  ["scope", "Scope of this notice"],
+  ["summary", "Summary at a glance"],
+  ["what-we-collect", "What we collect and why"],
+  ["cli", "What the CLI does on your machine"],
+  ["public", "What becomes public when you publish"],
+  ["personal-data-in-traces", "Personal data inside traces"],
+  ["how-we-use", "How we use personal data"],
+  ["legal-bases", "Legal bases (GDPR and UK GDPR)"],
+  ["sharing", "Who we share data with"],
+  ["transfers", "International transfers"],
+  ["retention", "How long we keep data"],
+  ["security", "Security"],
+  ["cookies", "Cookies and similar technologies"],
+  ["your-rights", "Your rights"],
+  ["children", "Children"],
+  ["changes", "Changes to this notice"],
+  ["contact", "Contact"],
+] as const;
 
 export default function PrivacyPage() {
   return (
     <LegalPage title="Privacy notice">
-      <h2>What we collect</h2>
+      <p>
+        This notice explains what personal data traces.host collects, why, who it is shared with,
+        how long it is kept and what rights you have. It is written to be read, so it uses short
+        sections, lists and tables. Words such as “trace”, “draft” and “publish” have the meaning
+        given in the <Link href="/terms">Terms of Service</Link>.
+      </p>
+
+      <nav aria-label="Contents">
+        <ol>
+          {SECTIONS.map(([id, label]) => (
+            <li key={id}>
+              <a href={`#${id}`}>{label}</a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+
+      <h2 className="scroll-mt-24" id="who-we-are">
+        1. Who we are
+      </h2>
+      <p>
+        traces.host is operated by {LEGAL_OPERATOR}, an individual, not a company. In this notice
+        “we”, “us” and “our” mean {LEGAL_OPERATOR} as the operator of traces.host, and “you” means
+        anyone who uses the Service or whose personal data appears in it.
+      </p>
+      <p>
+        For the purposes of the EU General Data Protection Regulation (GDPR), the UK GDPR and
+        similar laws, {LEGAL_OPERATOR} is the <strong>controller</strong> of the personal data
+        described here. We have not appointed a data protection officer or a representative in the
+        EU or UK. You can reach us through the route described under <a href="#contact">Contact</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="scope">
+        2. Scope of this notice
+      </h2>
+      <p>This notice covers personal data processed through:</p>
       <ul>
         <li>
-          <strong>Account data</strong> from GitHub via Clerk: GitHub user id, username, display
-          name, avatar URL and account creation date (used for vote eligibility). We do not receive
-          your GitHub password or private repositories.
+          the traces.host website, including sign-in, drafts, publishing, voting, collections,
+          reports and settings;
         </li>
         <li>
-          <strong>Traces you upload</strong>, after local redaction on your machine. Drafts are
-          visible only to you and moderators; published traces are public.
+          the REST API at <code>/api/v1</code>; and
         </li>
         <li>
-          <strong>Activity</strong>: votes, reports, collections, exports, and rate-limit counters
-          keyed by account and IP address.
-        </li>
-        <li>
-          <strong>Operational logs</strong> (request metadata such as IP address and user agent)
-          kept for a limited time for security and debugging.
+          the <code>traces</code> command-line tool (<code>@traces-host/cli</code>), to the extent
+          it sends anything to us or to third parties on your behalf.
         </li>
       </ul>
-      <h2>What we don&apos;t collect</h2>
       <p>
-        Raw session files never leave your machine; the CLI redacts them before upload. We do not
-        store your CLI OAuth tokens or API key secrets — Clerk issues and stores them. We do not use
-        advertising trackers.
+        It does not cover third-party websites or services you reach from traces.host, such as
+        GitHub, Clerk or Hugging Face, which have their own privacy policies. It also does not cover
+        what other people do with published traces after downloading them (see{" "}
+        <a href="#public">section 6</a>).
       </p>
-      <h2>Processors</h2>
+
+      <h2 className="scroll-mt-24" id="summary">
+        3. Summary at a glance
+      </h2>
       <ul>
-        <li>Clerk (authentication)</li>
-        <li>Railway (hosting, Postgres database and object storage)</li>
-        <li>GitHub (public API lookups of account creation dates)</li>
+        <li>
+          You sign in with GitHub through our authentication provider, Clerk. We keep your GitHub
+          id, username, display name, avatar URL and GitHub account creation date.{" "}
+          <strong>We do not store your email address</strong>; Clerk does.
+        </li>
+        <li>
+          The CLI reads your coding-agent sessions and redacts them <strong>on your machine</strong>
+          . Raw session files never leave your computer. Only the redacted trace is uploaded.
+        </li>
+        <li>
+          Uploaded traces start as private drafts, visible only to you and our admins. Publishing is
+          your choice. A published trace is public, searchable, downloadable by anyone and dedicated
+          to the public domain under CC0. Copies others have taken cannot be recalled.
+        </li>
+        <li>
+          Traces can contain personal data about you or other people even after redaction. Review
+          every draft before you publish it, and report leaks with the <em>Report</em> button.
+        </li>
+        <li>
+          We process IP addresses for rate limiting and abuse prevention and delete those records
+          after 7 days of inactivity.
+        </li>
+        <li>
+          No analytics, no advertising, no tracking pixels, no selling or sharing of personal data
+          for advertising, and no telemetry in the CLI.
+        </li>
+        <li>
+          Our providers are Clerk (sign-in) and Railway (hosting, database and file storage). Data
+          is stored in the United States.
+        </li>
+        <li>
+          You can delete any trace, or your whole account, yourself at any time. Account deletion is
+          immediate and permanent.
+        </li>
       </ul>
-      <h2>Retention and deletion</h2>
+
+      <h2 className="scroll-mt-24" id="what-we-collect">
+        4. What we collect and why
+      </h2>
       <p>
-        Incomplete uploads, superseded revisions and expired exports are deleted automatically;
-        drafts stay until you delete them. You can delete any trace, or your whole account, from{" "}
-        <Link href="/settings/account">Settings</Link>. Published traces may already have been
-        downloaded or exported by others; those copies cannot be recalled.
+        We collect personal data from four sources: GitHub and Clerk when you sign in, content you
+        upload or create, technical data from your requests, and data we generate while running the
+        Service. Retention periods are summarised here and listed in full under{" "}
+        <a href="#retention">How long we keep data</a>.
       </p>
-      <h2>Personal data in traces</h2>
+
+      <h3 className="scroll-mt-24" id="from-sign-in">
+        4.1 From GitHub and Clerk when you sign in
+      </h3>
       <p>
-        If a published trace contains your personal data, report it with the <em>Report</em> button
-        (choose “PII leak”). The trace is hidden immediately pending review.
+        Sign-in is only available with a GitHub account, through Clerk. When you sign in, Clerk
+        receives your GitHub profile (including your email address) and passes us a limited set of
+        fields. We also make one request to GitHub’s public API to read your account’s creation
+        date.
       </p>
-      <h2>Contact</h2>
-      <p>Operator contact details: [to be completed by the operator].</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              Clerk user id, GitHub numeric id, GitHub username, display name (first and last name
+              from your GitHub profile), avatar URL
+            </td>
+            <td>
+              To create and run your account, show your public profile and attribute your published
+              traces
+            </td>
+            <td>Contract</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Your public traces.host username</td>
+            <td>
+              Your public handle. It is your GitHub username, or a generated <code>user-xxxx</code>{" "}
+              name, and may be changed if it conflicts with another account
+            </td>
+            <td>Contract</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>GitHub account creation date (from GitHub’s public API)</td>
+            <td>To check vote eligibility and limit fake-account voting</td>
+            <td>Legitimate interests</td>
+            <td>Until you delete your account</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        <strong>We do not store your email address.</strong> Clerk holds it as part of your sign-in
+        account. traces.host does not send you emails. We never receive your GitHub password, and
+        signing in does not give us access to your private repositories.
+      </p>
+
+      <h3 className="scroll-mt-24" id="content">
+        4.2 Content you upload
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              Redacted traces: title, description, tags, prompts, assistant messages, reasoning,
+              tool calls and outputs, plus metadata such as agent and version, models, token usage,
+              cost, duration, languages, tool names, the day the session started, redaction counts
+              and risk flags
+            </td>
+            <td>
+              To store your drafts, let you review and edit them, and show published traces to the
+              public
+            </td>
+            <td>Contract; consent for publishing (see section 9)</td>
+            <td>Until you delete the trace or your account</td>
+          </tr>
+          <tr>
+            <td>
+              First-prompt excerpt (up to 4,000 characters) and a search index of prompt and
+              assistant text
+            </td>
+            <td>
+              Search and listings. The index is built for drafts too, but search only ever returns
+              published traces
+            </td>
+            <td>Contract</td>
+            <td>Same as the trace</td>
+          </tr>
+          <tr>
+            <td>Earlier revisions of a trace (after a re-upload, edit or manual redaction)</td>
+            <td>Replaced by the new revision</td>
+            <td>Contract</td>
+            <td>Old files are deleted when the new revision is stored</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        A <strong>draft</strong> is visible only to you and our admins. A <strong>published</strong>{" "}
+        trace is public (see <a href="#public">section 6</a>). If you unpublish a trace it becomes a
+        draft again. Traces in other states (processing, failed, quarantined) are visible only to
+        you and admins; traces removed by a moderator are visible only to admins.
+      </p>
+
+      <h3 className="scroll-mt-24" id="community">
+        4.3 Collections, votes, likes and reports
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              Collections you create: name, title, description, README, tags, public or private
+              setting, members and contributors, items with who added them and any notes
+            </td>
+            <td>To let you curate and share sets of traces</td>
+            <td>Contract</td>
+            <td>Until you delete the collection or your account</td>
+          </tr>
+          <tr>
+            <td>Votes on traces and likes on collections</td>
+            <td>Ranking, reputation and showing counts</td>
+            <td>Contract; legitimate interests</td>
+            <td>
+              Until you remove the vote or like, the trace or collection is deleted, or you delete
+              your account
+            </td>
+          </tr>
+          <tr>
+            <td>Exports you request: filters, a manifest of the trace ids included</td>
+            <td>To build the dataset you asked for</td>
+            <td>Contract</td>
+            <td>
+              The zip file is deleted 24 hours after it is built; the record is kept until you
+              delete your account
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Reports you file: the trace, the reason, any details you write (up to 2,000
+              characters), status and resolution
+            </td>
+            <td>Moderation, removing leaked secrets and personal data, abuse prevention</td>
+            <td>Legitimate interests</td>
+            <td>Indefinitely; anonymised if you delete your account</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 className="scroll-mt-24" id="technical">
+        4.4 Technical data
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>IP address, stored as part of rate-limit records together with the action</td>
+            <td>Rate limiting and abuse prevention on uploads, votes, reports, exports and more</td>
+            <td>Legitimate interests</td>
+            <td>Deleted after 7 days without activity on that record</td>
+          </tr>
+          <tr>
+            <td>
+              CLI sign-in requests: a hashed device code, the user code, CLI and redactor versions
+              and the CLI’s user agent
+            </td>
+            <td>To link the CLI to your account securely</td>
+            <td>Contract</td>
+            <td>24 hours (codes are only valid for 15 minutes)</td>
+          </tr>
+          <tr>
+            <td>
+              Upload metadata: agent name, a one-way hash of the agent and session id, size, file
+              hash, CLI and redactor versions, publish flag, target collection, errors
+            </td>
+            <td>
+              To process uploads, recognise re-uploads of the same session, reject outdated CLI
+              versions and debug failures
+            </td>
+            <td>Contract; legitimate interests</td>
+            <td>
+              Upload records: 30 days. The session hash and redactor version stay with the trace
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Request data seen by our hosting platform (for example IP address, user agent and
+              path)
+            </td>
+            <td>Operating and securing the infrastructure</td>
+            <td>Legitimate interests</td>
+            <td>Under the hosting provider’s own log retention</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Our application does not itself log request IP addresses or user agents, and it removes URLs
+        and secrets from its logs. Our hosting provider, Railway, collects the application’s logs
+        and may record request metadata in its own platform logs.
+      </p>
+
+      <h3 className="scroll-mt-24" id="generated">
+        4.5 Data we generate
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Why</th>
+            <th>Legal basis</th>
+            <th>Kept</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Reputation score, tier and the reputation events behind it</td>
+            <td>Ranking traces, weighting votes and enabling trusted reporting</td>
+            <td>Legitimate interests</td>
+            <td>
+              Until you delete your account; entries in other users’ histories that relate to you
+              stay without a link to you
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Moderation records: quarantine and removal decisions, ban status and reason, vote
+              voiding
+            </td>
+            <td>Keeping the library safe, enforcing the Terms, legal records</td>
+            <td>Legitimate interests; legal obligation where applicable</td>
+            <td>See the retention table</td>
+          </tr>
+          <tr>
+            <td>
+              If a banned account is deleted: its GitHub numeric id, the ban reason and the ban date
+            </td>
+            <td>
+              Preventing banned users from returning by deleting and recreating their account.
+              Signing up again with that GitHub account creates a banned account
+            </td>
+            <td>Legitimate interests</td>
+            <td>Until an admin lifts the ban</td>
+          </tr>
+          <tr>
+            <td>Admin audit log: which admin did what, to what, and details</td>
+            <td>Accountability for moderation actions</td>
+            <td>Legitimate interests</td>
+            <td>Indefinitely; the admin is unlinked if their account is deleted</td>
+          </tr>
+          <tr>
+            <td>The time and version of the Terms and Disclaimer you accepted</td>
+            <td>Record of acceptance, which publishing requires</td>
+            <td>Contract; legitimate interests</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Account role (user or admin), account creation and update times</td>
+            <td>Running the account</td>
+            <td>Contract</td>
+            <td>Until you delete your account</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        We do not collect payment details (the Service is free), and we do not intentionally collect
+        special-category data such as health or religious information. Such data could still appear
+        in a trace you upload; see <a href="#personal-data-in-traces">section 7</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="cli">
+        5. What the CLI does on your machine
+      </h2>
+      <p>
+        The CLI reads local session files from supported coding agents (Claude Code, Codex, Pi,
+        OpenCode and Gemini CLI). It only reads them, never changes them, and does all of the
+        following locally:
+      </p>
+      <ul>
+        <li>
+          <strong>Raw sessions never leave your machine.</strong> The CLI converts a session to the
+          traces.host format, redacts it, runs a verification pass that blocks the upload if it
+          finds something it should have removed, and only then uploads the redacted result directly
+          to file storage.
+        </li>
+        <li>
+          <strong>Identity hints stay local.</strong> To find your identity in a session, the CLI
+          collects hints such as your OS username, home directory, hostname, full name, git name and
+          email, git remote owners, GitHub username and your own deny-list. These hints are used for
+          redaction only and are never uploaded.
+        </li>
+        <li>
+          <strong>Some content is dropped entirely:</strong> images, vendor system prompts and
+          encrypted reasoning. Sensitive files such as <code>.env</code> files, keys and shell
+          history are replaced wholesale. Branch names are dropped, timestamps keep only the day,
+          and very large tool outputs are truncated. The project folder becomes{" "}
+          <code>/workspace/project</code> unless you choose to keep its name. Uploaded traces have
+          no author, hostname, OS user, working directory or git remote fields.
+        </li>
+        <li>
+          <strong>Local storage.</strong> Your credentials are stored in your operating system’s
+          keychain (or, if that is unavailable, in a file readable only by you). The CLI also keeps
+          its redaction settings, a record of uploads, whether you accepted the first-run
+          disclaimer, your cached GitHub username and downloaded models in configuration, state and
+          cache folders on your machine. We have no access to any of this.
+        </li>
+        <li>
+          <strong>No telemetry.</strong> The CLI has no analytics, crash reporting or update checks.
+          It only talks to the traces.host API, the short-lived file-storage links the API gives it,
+          Clerk (only if you use the OAuth device-grant sign-in) and, if you agree, Hugging Face.
+        </li>
+      </ul>
+      <h3 className="scroll-mt-24" id="hugging-face">
+        Optional model download from Hugging Face
+      </h3>
+      <p>
+        The CLI can use a local named-entity-recognition model to find names, organisations,
+        locations and similar details. The model weights are downloaded from Hugging Face
+        (huggingface.co) <strong>only after you agree at a prompt</strong>. The download is about
+        110 MB or about 950 MB depending on the model, and its checksum is verified. Hugging Face
+        sees an ordinary download request from your machine, including your IP address, under{" "}
+        <ExternalLink href="https://huggingface.co/privacy">its own privacy policy</ExternalLink>.
+        No trace content is sent to Hugging Face: the model runs on your computer.
+      </p>
+      <p>
+        When you sign the CLI in, you approve the request in your browser; we then ask Clerk to
+        create an API key for the CLI. If you use the alternative OAuth device-grant mode, the CLI
+        requests the “profile”, “email” and “offline access” scopes from Clerk; Clerk already holds
+        your email address, and we still do not store it.
+      </p>
+      <p>
+        Redaction is described in detail in <Link href="/docs/redaction">how redaction works</Link>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="public">
+        6. What becomes public when you publish
+      </h2>
+      <p>
+        Publishing is always your choice: you tick a CC0 confirmation on the website, set{" "}
+        <code>acceptCc0</code> in the API, or confirm in the CLI. When a trace is published:
+      </p>
+      <ul>
+        <li>
+          The full redacted trace content and its metadata are shown on a public page, together with
+          your username, avatar and reputation.
+        </li>
+        <li>
+          Your public profile at <code>/u/&lt;username&gt;</code> shows your avatar, display name,
+          username, reputation and tier, join date, published traces, public collections and
+          collections you contribute to.
+        </li>
+        <li>Published trace pages can be indexed by search engines.</li>
+        <li>
+          Anyone can download a published trace, and any signed-in user can export published traces
+          in bulk (up to 10,000 traces per export). Exports do not contain an author field, but each
+          trace id links back to its page, and the manifest names the collection owner.
+        </li>
+        <li>
+          The trace is dedicated to the public domain under{" "}
+          <ExternalLink href="https://creativecommons.org/publicdomain/zero/1.0/legalcode">
+            CC0 1.0
+          </ExternalLink>
+          . Anyone may copy and reuse it for any purpose, including training machine-learning
+          models, without credit. Text in public collections is treated the same way.
+        </li>
+        <li>
+          <strong>Published content cannot be recalled.</strong> Unpublishing or deleting removes a
+          trace from traces.host and invalidates exports that contain it, but copies already
+          downloaded or exported by others stay with them.
+        </li>
+      </ul>
+      <p>
+        Individual votes and likes are not shown publicly. Private collections are visible only to
+        their owner, contributors and admins, and are not indexed. See also the{" "}
+        <Link href="/disclaimer">Disclaimer</Link> and{" "}
+        <Link href="/terms#copyright">the Terms on content and copyright</Link>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="personal-data-in-traces">
+        7. Personal data inside traces
+      </h2>
+      <p>
+        Coding-agent sessions often contain personal data: your name, your colleagues’ names,
+        emails, addresses, customer records in test data, or details about your machine. Local
+        redaction removes much of this but <strong>cannot guarantee</strong> to remove all of it. It
+        can miss unusual, split or encoded secrets, the name-recognition model is imperfect, and
+        context can reveal who someone is even when names are removed.
+      </p>
+      <ul>
+        <li>
+          <strong>Your responsibility.</strong> Review every draft before publishing and use “Redact
+          selection” for anything the tools missed. Do not upload or publish other people’s personal
+          data unless you are allowed to, as set out in the{" "}
+          <Link href="/terms#acceptable-use">acceptable use rules</Link>.
+        </li>
+        <li>
+          <strong>Our role.</strong> We host what you upload and do not re-scan it on the server. We
+          are the controller for personal data stored on traces.host, including personal data about
+          other people that appears in traces. If you are one of those people, this notice applies
+          to you: the source of the data is the user who uploaded the trace. Because we do not know
+          who is mentioned in a trace, we cannot contact you directly; this notice is how we inform
+          you.
+        </li>
+        <li>
+          <strong>Reporting a leak.</strong> Use the <em>Report</em> button on the trace and choose
+          “Personal information leak” or “Secret / credential leak”. A leak report from the trace’s
+          owner, or from a user with a reputation of at least 20, hides (quarantines) the trace
+          immediately while it is reviewed. Other reports go to a review queue. You will never lose
+          reputation for reporting a leak in your own trace.
+        </li>
+        <li>
+          If you cannot use the Report button, or your request is about something other than a
+          single trace, contact us as described under <a href="#contact">Contact</a>.
+        </li>
+      </ul>
+
+      <h2 className="scroll-mt-24" id="how-we-use">
+        8. How we use personal data
+      </h2>
+      <p>We use personal data to:</p>
+      <ul>
+        <li>create and run your account and sign you in;</li>
+        <li>receive, process, store, index and display your traces and collections;</li>
+        <li>publish what you choose to publish, and provide downloads and exports;</li>
+        <li>run voting, reputation, ranking and search;</li>
+        <li>
+          moderate content, handle reports, enforce the <Link href="/terms">Terms</Link>, and
+          prevent spam, abuse and fraud;
+        </li>
+        <li>keep the Service secure, including rate limiting and debugging failed uploads;</li>
+        <li>answer your requests and exercise or defend legal claims; and</li>
+        <li>comply with legal obligations.</li>
+      </ul>
+      <p>
+        <strong>We do not</strong> sell personal data, share it for cross-context behavioural
+        advertising, show ads, build advertising profiles, or send marketing. We do not use your
+        drafts or other private content for anything other than providing the Service to you and
+        moderation, abuse prevention, security, support and legal compliance. In particular, we do
+        not use drafts to train machine-learning models.
+      </p>
+      <h3 className="scroll-mt-24" id="admin-access">
+        Who can see what
+      </h3>
+      <p>
+        Admins can see all traces, including drafts and quarantined or removed traces, and private
+        collections. Admins are {LEGAL_OPERATOR} and anyone {LEGAL_OPERATOR} designates as an admin
+        or moderator. They look at private content only where needed for moderation, abuse
+        prevention, security, support or a legal requirement, and their moderation actions are
+        recorded in the audit log.
+      </p>
+      <h3 className="scroll-mt-24" id="automated">
+        Automated processing
+      </h3>
+      <p>Some decisions are made automatically:</p>
+      <ul>
+        <li>
+          <strong>Reputation and vote weight.</strong> Your reputation comes from votes on your
+          published traces (and falls by 50 if a trace is removed as spam), is recomputed nightly,
+          and makes your votes count for more.
+        </li>
+        <li>
+          <strong>Vote eligibility.</strong> You can vote once your GitHub account is at least 30
+          days old and your traces.host account at least 72 hours old, and not on your own traces.
+        </li>
+        <li>
+          <strong>Automatic quarantine.</strong> A leak report from a trace’s owner or a user with a
+          reputation of at least 20 hides the trace until it is reviewed.
+        </li>
+        <li>
+          <strong>Low-quality hiding.</strong> Traces rated below a quality threshold after at least
+          five weighted votes are hidden from default listings.
+        </li>
+        <li>
+          <strong>Rate limits</strong> temporarily refuse requests above set limits.
+        </li>
+      </ul>
+      <p>
+        These only affect how content is ranked, shown or moderated on traces.host. None of them
+        produces legal effects or similarly significant effects on you. Removals and bans are
+        decided by a person. You can ask us to review any automated outcome through the{" "}
+        <a href="#contact">contact route</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="legal-bases">
+        9. Legal bases (GDPR and UK GDPR)
+      </h2>
+      <p>If you are in the EU, the EEA or the UK, we rely on these legal bases:</p>
+      <ul>
+        <li>
+          <strong>Contract</strong>: to provide the Service you signed up for under the{" "}
+          <Link href="/terms">Terms</Link>, including your account, drafts, publishing, collections,
+          votes, exports and CLI sign-in.
+        </li>
+        <li>
+          <strong>Legitimate interests</strong>, which we have balanced against your rights and
+          freedoms:
+          <ul>
+            <li>
+              keeping the Service secure and available, including rate limiting by IP address and
+              debugging uploads;
+            </li>
+            <li>
+              preventing spam, fake accounts, vote manipulation and ban evasion, including checking
+              your GitHub account’s age and remembering the GitHub accounts of deleted banned
+              accounts;
+            </li>
+            <li>moderating content, handling reports and enforcing the Terms;</li>
+            <li>ranking content fairly through votes and reputation;</li>
+            <li>
+              keeping moderation, report and audit records to establish or defend legal claims,
+              including keeping a removed trace on legal hold when a dispute or the law requires it;
+            </li>
+            <li>
+              running an open, public library of coding-agent traces, which can involve hosting
+              personal data about people other than the uploader. Redaction, the review step, the
+              Report button and quarantine are there to protect those people.
+            </li>
+          </ul>
+        </li>
+        <li>
+          <strong>Consent</strong>: making personal data about you public when you choose to publish
+          a trace. You can withdraw this at any time by unpublishing or deleting the trace. This
+          does not affect copies already taken, or processing before you withdrew. The CLI also only
+          contacts Hugging Face after you agree to download a model.
+        </li>
+        <li>
+          <strong>Legal obligation</strong>: responding to lawful requests from authorities,
+          handling privacy requests and keeping records the law requires.
+        </li>
+      </ul>
+      <p>
+        You can object to processing based on legitimate interests (see{" "}
+        <a href="#your-rights">Your rights</a>). Providing account data is needed to use the
+        signed-in parts of the Service; without it we cannot create an account for you. Browsing
+        published traces does not need an account.
+      </p>
+
+      <h2 className="scroll-mt-24" id="sharing">
+        10. Who we share data with
+      </h2>
+      <h3 className="scroll-mt-24" id="processors">
+        Service providers
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>What they do</th>
+            <th>Data involved</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <ExternalLink href="https://clerk.com/legal/privacy">Clerk</ExternalLink>
+            </td>
+            <td>
+              Sign-in, sessions and all credentials (sessions, OAuth tokens, API keys). We ask Clerk
+              to verify tokens used with the API and CLI
+            </td>
+            <td>
+              Your GitHub profile including email address, sign-in and session data, your IP address
+              and browser details when you sign in
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <ExternalLink href="https://railway.com/legal/privacy">Railway</ExternalLink>
+            </td>
+            <td>Hosting, the Postgres database, file storage for traces and exports, and logs</td>
+            <td>All data the Service stores, and request metadata in platform logs</td>
+          </tr>
+        </tbody>
+      </table>
+      <h3 className="scroll-mt-24" id="third-parties">
+        Other third parties
+      </h3>
+      <ul>
+        <li>
+          <strong>
+            <ExternalLink href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">
+              GitHub
+            </ExternalLink>
+          </strong>{" "}
+          is the identity provider you sign in with. Our server also makes one request to GitHub’s
+          public API with your GitHub numeric id to read your account’s creation date. Your browser
+          loads avatar images from <code>avatars.githubusercontent.com</code> and{" "}
+          <code>img.clerk.com</code>, so those services see your IP address when you view pages with
+          avatars.
+        </li>
+        <li>
+          <strong>Hugging Face</strong> receives a download request from your machine if you agree
+          to download a redaction model in the CLI (see <a href="#hugging-face">section 5</a>).
+        </li>
+        <li>
+          <strong>The public</strong> sees what you publish (see <a href="#public">section 6</a>).
+        </li>
+        <li>
+          <strong>Authorities and others where required by law</strong>, for example in response to
+          a valid court order, or where needed to protect the rights, property or safety of you,
+          other users, us or the public, or to investigate fraud or security issues.
+        </li>
+        <li>
+          <strong>A successor</strong>, if the Service is transferred to another person or
+          organisation. The successor would have to respect this notice for data collected under it,
+          and we would announce the change on the site.
+        </li>
+      </ul>
+      <p>We do not sell personal data and we do not share it with advertisers or data brokers.</p>
+
+      <h2 className="scroll-mt-24" id="transfers">
+        11. International transfers
+      </h2>
+      <p>
+        traces.host is run from the United States. Our servers, database and file storage are hosted
+        by Railway in its US East (Virginia) region, and Clerk is a US-based provider. If you use
+        the Service from outside the US, your personal data is transferred to and processed in the
+        United States, which may not offer the same level of protection as your country.
+      </p>
+      <p>
+        Where the law requires it, we rely on appropriate safeguards for these transfers, such as
+        the providers’ standard contractual clauses. You can ask us for more information through the{" "}
+        <a href="#contact">contact route</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="retention">
+        12. How long we keep data
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Retention</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Account profile and Terms acceptance time</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Drafts, published, unpublished and quarantined traces, with their files</td>
+            <td>Until you delete the trace or your account</td>
+          </tr>
+          <tr>
+            <td>Search index and first-prompt excerpt</td>
+            <td>Same as the trace</td>
+          </tr>
+          <tr>
+            <td>Superseded revisions after a re-upload, edit or manual redaction</td>
+            <td>Old files deleted when the new revision is stored</td>
+          </tr>
+          <tr>
+            <td>Traces removed by a moderator</td>
+            <td>
+              Hidden from everyone including you. The content is kept for 90 days after removal (for
+              appeals and disputes) and then deleted automatically; you can delete it sooner from
+              the trace’s page. A record without the content (date, reason, statistics) stays until
+              you delete your account. A trace on legal hold keeps its content until the hold is
+              lifted
+            </td>
+          </tr>
+          <tr>
+            <td>Failed traces</td>
+            <td>
+              Content deleted when processing fails; the metadata record until account deletion
+            </td>
+          </tr>
+          <tr>
+            <td>Uploaded files from uploads that never completed or failed</td>
+            <td>24 hours</td>
+          </tr>
+          <tr>
+            <td>Placeholder traces for uploads that never completed</td>
+            <td>24 hours</td>
+          </tr>
+          <tr>
+            <td>Upload records (CLI version, size, hash, errors)</td>
+            <td>30 days after creation</td>
+          </tr>
+          <tr>
+            <td>Collections, items, members and likes</td>
+            <td>Until deleted, or until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Votes</td>
+            <td>Until you remove the vote, the trace is deleted, or you delete your account</td>
+          </tr>
+          <tr>
+            <td>Export zip files</td>
+            <td>Deleted 24 hours after they are built</td>
+          </tr>
+          <tr>
+            <td>Export records (requester, filters, manifest of trace ids)</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Single-trace download links</td>
+            <td>Valid for 15 minutes</td>
+          </tr>
+          <tr>
+            <td>Rate-limit records, including IP addresses</td>
+            <td>Deleted after 7 days without activity</td>
+          </tr>
+          <tr>
+            <td>CLI sign-in requests</td>
+            <td>24 hours; sign-in codes are valid for 15 minutes</td>
+          </tr>
+          <tr>
+            <td>Your reputation events</td>
+            <td>Until you delete your account</td>
+          </tr>
+          <tr>
+            <td>Reports, the admin audit log and other users’ reputation entries</td>
+            <td>
+              Indefinitely, for moderation, abuse prevention and legal records. When you delete your
+              account, links to you are removed but report text and log details remain
+            </td>
+          </tr>
+          <tr>
+            <td>Record of a deleted banned account (GitHub numeric id, ban reason and date)</td>
+            <td>Until an admin lifts the ban</td>
+          </tr>
+          <tr>
+            <td>Hosting platform logs</td>
+            <td>Under Railway’s own log retention</td>
+          </tr>
+          <tr>
+            <td>Your sign-in account at Clerk</td>
+            <td>Deleted when you delete your traces.host account, subject to Clerk’s own policy</td>
+          </tr>
+          <tr>
+            <td>Data stored by the CLI on your machine</td>
+            <td>Under your control; we cannot see or delete it</td>
+          </tr>
+        </tbody>
+      </table>
+      <h3 className="scroll-mt-24" id="account-deletion">
+        What happens when you delete your account
+      </h3>
+      <p>
+        Deleting your account in <Link href="/settings/account">Settings → Account</Link> is
+        immediate and permanent; there is no grace period. We delete your profile, all your traces
+        in any state and their files, the votes you cast (affected traces are re-scored), your
+        exports and exports of your collections, your collections with their items, members and
+        likes, your memberships and likes, your upload and CLI sign-in records and your reputation
+        events. Exports that contain your traces stop working. We then delete your Clerk account. If
+        your Clerk account is deleted another way, the same deletion happens on traces.host.
+      </p>
+      <p>What remains, without a link to you:</p>
+      <ul>
+        <li>reports you filed and reports about your traces;</li>
+        <li>admin audit log entries;</li>
+        <li>items you added to other people’s collections (your attribution is removed); and</li>
+        <li>entries in other users’ reputation histories that relate to you.</li>
+      </ul>
+      <p>
+        If your account was banned when you deleted it, we also keep your GitHub numeric id, the ban
+        reason and the ban date, so that signing up again with the same GitHub account creates a
+        banned account. An admin can lift the ban, which deletes this record. Banned users can still
+        delete their account in Settings → Account.
+      </p>
+      <p>
+        Report details and log entries can still contain information that identifies you, for
+        example a username written in a report. Copies of published traces that others downloaded or
+        exported before deletion are outside our control.
+      </p>
+      <h3 className="scroll-mt-24" id="backups">
+        Backups
+      </h3>
+      <p>
+        Our hosting provider may keep backups of the database and storage. Deleted data can remain
+        in those backups until they are overwritten or expire in the normal course.
+      </p>
+
+      <h2 className="scroll-mt-24" id="security">
+        13. Security
+      </h2>
+      <p>We protect personal data with measures appropriate to a small, free service, including:</p>
+      <ul>
+        <li>
+          Clerk issues and stores all credentials: sessions, OAuth tokens and API keys. We never
+          store credential secrets; during CLI sign-in we keep only the Clerk API key id, and only
+          for as long as the sign-in request record exists.
+        </li>
+        <li>CLI sign-in device codes are stored only as hashes and expire quickly.</li>
+        <li>
+          File storage is not publicly accessible. Uploads and downloads use short-lived presigned
+          links.
+        </li>
+        <li>
+          HTTPS everywhere, with HTTP Strict Transport Security, a strict Content Security Policy
+          and other protective browser headers.
+        </li>
+        <li>Rate limits on sign-in and write actions.</li>
+        <li>Application logs that strip URLs and secrets.</li>
+        <li>Redaction on your machine before anything is uploaded.</li>
+      </ul>
+      <p>
+        No system is completely secure, and we cannot guarantee the security of your data. If a
+        personal data breach is likely to affect you, we will notify the relevant authorities and
+        affected people where the law requires it. Because we do not hold email addresses, we would
+        do so by a notice on the site and in the GitHub repository, and through any other means
+        available to us. To report a vulnerability, see <a href="#contact">Contact</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="cookies">
+        14. Cookies and similar technologies
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Set by</th>
+            <th>Purpose</th>
+            <th>Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Authentication and session cookies</td>
+            <td>Clerk, on traces.host and on Clerk’s sign-in domain</td>
+            <td>Keeping you signed in and protecting sign-in. Strictly necessary</td>
+            <td>Set by Clerk; session-related</td>
+          </tr>
+          <tr>
+            <td>
+              <code>theme</code>
+            </td>
+            <td>traces.host</td>
+            <td>
+              Remembers your light or dark theme choice. Removed when you choose “system”. Only set
+              if you change the theme
+            </td>
+            <td>1 year</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        That is all. We use no analytics, advertising or third-party tracking cookies, no tracking
+        pixels and no fingerprinting, and the site does not use your browser’s local storage. Your
+        browser loads avatar images from <code>img.clerk.com</code> and{" "}
+        <code>avatars.githubusercontent.com</code>; we load no external fonts, CDNs or analytics
+        scripts.
+      </p>
+      <p>
+        <strong>Do Not Track and Global Privacy Control.</strong> We do not track you across sites,
+        sell personal data or share it for advertising, so there is nothing to opt out of. You get
+        the same experience whether or not your browser sends these signals.
+      </p>
+
+      <h2 className="scroll-mt-24" id="your-rights">
+        15. Your rights
+      </h2>
+      <h3 className="scroll-mt-24" id="gdpr-rights">
+        If you are in the EU, the EEA or the UK
+      </h3>
+      <p>You have the right to:</p>
+      <ul>
+        <li>
+          <strong>access</strong> your personal data and get a copy;
+        </li>
+        <li>
+          <strong>rectification</strong> of inaccurate data;
+        </li>
+        <li>
+          <strong>erasure</strong> of your data;
+        </li>
+        <li>
+          <strong>restriction</strong> of processing in certain cases;
+        </li>
+        <li>
+          <strong>data portability</strong>: receive data you gave us in a machine-readable format;
+        </li>
+        <li>
+          <strong>object</strong> to processing based on legitimate interests;
+        </li>
+        <li>
+          <strong>withdraw consent</strong> at any time, without affecting earlier processing; and
+        </li>
+        <li>
+          <strong>complain to a supervisory authority</strong>, in particular where you live or
+          work: in the UK the{" "}
+          <ExternalLink href="https://ico.org.uk/">Information Commissioner’s Office</ExternalLink>,
+          in the EU or EEA your{" "}
+          <ExternalLink href="https://www.edpb.europa.eu/about-edpb/about-edpb/members_en">
+            national data protection authority
+          </ExternalLink>
+          . We would appreciate the chance to resolve your concern first.
+        </li>
+      </ul>
+      <h3 className="scroll-mt-24" id="us-rights">
+        If you are in the United States
+      </h3>
+      <p>Depending on your state of residence, you may have the right to:</p>
+      <ul>
+        <li>
+          <strong>know</strong> what personal data we have collected about you, its sources, why we
+          use it and who we disclose it to, and get a copy;
+        </li>
+        <li>
+          <strong>delete</strong> personal data we collected from you;
+        </li>
+        <li>
+          <strong>correct</strong> inaccurate personal data;
+        </li>
+        <li>
+          <strong>opt out</strong> of the sale or sharing of personal data, targeted advertising and
+          profiling. We do none of these, so there is nothing to opt out of;
+        </li>
+        <li>
+          <strong>not be discriminated against</strong> for exercising your rights; and
+        </li>
+        <li>
+          <strong>appeal</strong> our decision on your request.
+        </li>
+      </ul>
+      <p>
+        Some of these laws may not apply to a service of our size. We describe our practices in this
+        format anyway so that you can see them clearly. In the past 12 months we have collected the
+        categories below, from the sources and for the purposes described in{" "}
+        <a href="#what-we-collect">section 4</a>, and disclosed them to the service providers in{" "}
+        <a href="#sharing">section 10</a> for business purposes. We have not sold or shared any of
+        it for cross-context behavioural advertising, and we do not knowingly collect data from
+        anyone under 18.
+      </p>
+      <ul>
+        <li>
+          <strong>Identifiers</strong>: GitHub id, username, display name, Clerk user id, IP
+          address.
+        </li>
+        <li>
+          <strong>Internet or other electronic network activity</strong>: votes, likes, reports,
+          collections, exports, upload metadata, CLI version and user agent.
+        </li>
+        <li>
+          <strong>Content you provide</strong>: traces and collection text, which may contain other
+          categories of personal data if you include them.
+        </li>
+        <li>
+          <strong>Account credentials</strong>, which are handled and stored by Clerk. We do not use
+          any sensitive personal data to infer characteristics about you.
+        </li>
+      </ul>
+      <h3 className="scroll-mt-24" id="exercising-rights">
+        How to exercise your rights
+      </h3>
+      <p>Many requests can be handled immediately, yourself:</p>
+      <ul>
+        <li>
+          <strong>Delete or change traces</strong>: edit, redact, unpublish or delete them from the
+          trace page or your drafts.
+        </li>
+        <li>
+          <strong>Delete your account</strong>: in{" "}
+          <Link href="/settings/account">Settings → Account</Link>.
+        </li>
+        <li>
+          <strong>Revoke CLI and API access</strong>: in{" "}
+          <Link href="/settings/tokens">Settings → Tokens</Link>.
+        </li>
+        <li>
+          <strong>Get a copy of your traces</strong>: download any of your traces, including drafts,
+          from the trace page or the API.
+        </li>
+        <li>
+          <strong>Correct your name, username or avatar</strong>: these come from your GitHub
+          profile. Change them on GitHub and they update here when Clerk next syncs your profile,
+          for example when you sign in again.
+        </li>
+      </ul>
+      <p>
+        For anything else, including access requests, objections or a copy of other account data,
+        use the <a href="#contact">contact route</a>. We verify requests by confirming they come
+        from the GitHub account linked to your traces.host account; if you are not a user, we may
+        ask for information needed to find the data you are asking about. You can use an authorised
+        agent; we may ask for proof of their authority and for you to confirm the request yourself.
+      </p>
+      <p>
+        We respond within one month under the GDPR and UK GDPR, or within 45 days under US state
+        laws. These periods can be extended where the law allows, and we will tell you if they are.
+        If we decline your request we will explain why. To appeal, reply in the same conversation
+        and ask for a review; if you are unhappy with the outcome you can contact your state
+        attorney general or data protection authority.
+      </p>
+      <p>
+        <strong>Limits.</strong> Published traces are dedicated to the public domain under CC0.
+        Deleting a trace removes it from traces.host, but we cannot delete, correct or recall copies
+        that others downloaded or exported before that. We may also keep some data where the law
+        allows, for example moderation records needed to establish or defend legal claims.
+      </p>
+
+      <h2 className="scroll-mt-24" id="children">
+        16. Children
+      </h2>
+      <p>
+        traces.host is only for people aged 18 or over, and we do not knowingly collect personal
+        data from anyone under 18. If we learn that an account belongs to someone under 18, we will
+        delete it. If you believe a child is using the Service, please{" "}
+        <a href="#contact">contact us</a>.
+      </p>
+
+      <h2 className="scroll-mt-24" id="changes">
+        17. Changes to this notice
+      </h2>
+      <p>
+        We may update this notice as the Service or the law changes. The date at the top shows when
+        it last changed. If we make a material change, we will announce it on the site before it
+        takes effect where practical, and the previous versions remain available in the public
+        GitHub repository’s history.
+      </p>
+
+      <h2 className="scroll-mt-24" id="contact">
+        18. Contact
+      </h2>
+      <p>
+        We can be reached only through the{" "}
+        <ExternalLink href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</ExternalLink>.
+        Opening an issue requires a free GitHub account.
+      </p>
+      <ul>
+        <li>
+          <strong>Issues are public.</strong> Do not put personal or sensitive details in them.
+        </li>
+        <li>
+          <strong>For anything private</strong>, such as an access or erasure request, a request
+          about your personal data in a trace, or a security report, open an issue that says only
+          the type of request, for example “Privacy request” or “Security report”. We will follow up
+          privately to continue.
+        </li>
+        <li>
+          <strong>Leaked personal data or secrets in a trace</strong>: use the <em>Report</em>{" "}
+          button on that trace (see <a href="#personal-data-in-traces">section 7</a>).
+        </li>
+        <li>
+          <strong>Your account and access</strong>:{" "}
+          <Link href="/settings/account">Settings → Account</Link> and{" "}
+          <Link href="/settings/tokens">Settings → Tokens</Link>.
+        </li>
+      </ul>
+      <p>
+        See also the <Link href="/terms">Terms of Service</Link> and the{" "}
+        <Link href="/disclaimer">Disclaimer</Link>.
+      </p>
     </LegalPage>
   );
 }

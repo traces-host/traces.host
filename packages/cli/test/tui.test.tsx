@@ -537,3 +537,115 @@ describe("collections in the TUI", () => {
     ui.unmount();
   });
 });
+
+describe("Terms acceptance in the TUI", () => {
+  const links = {
+    terms: "https://traces.test/terms",
+    disclaimer: "https://traces.test/disclaimer",
+    privacy: "https://traces.test/privacy",
+    account: "https://traces.test/settings/account",
+  };
+
+  function termsDeps(termsToAccept: TuiDeps["termsToAccept"]) {
+    const uploaded: string[] = [];
+    const deps: TuiDeps = {
+      now: () => NOW,
+      loadSessions: async () => [mkRef(0)],
+      summarize: async (r) => summary(`title of ${r.sessionId}`),
+      sessionState: () => "new",
+      nerReadiness: async () => "off",
+      initRedaction: vi.fn(async () => {}),
+      prepare: async (r) => prepared(r, `Redacted ${r.sessionId}`),
+      isLoggedIn: async () => true,
+      login: async () => {},
+      disclaimerAccepted: async () => true,
+      acceptDisclaimer: async () => {},
+      initialPublish: true,
+      termsToAccept: vi.fn(termsToAccept),
+      acceptTerms: vi.fn(async () => {}),
+      upload: async (p, publish) => {
+        uploaded.push(`${p.ref.sessionId}:${publish}`);
+        return {
+          traceId: `t_${p.ref.sessionId}`,
+          status: publish ? "published" : "draft",
+          url: `https://traces.test/${publish ? "t" : "drafts"}/t_${p.ref.sessionId}`,
+          isUpdate: false,
+          timedOut: false,
+          blocked: false,
+          lastError: null,
+          riskFlags: [],
+        };
+      },
+    };
+    return { deps, uploaded };
+  }
+
+  async function toOptions(deps: TuiDeps) {
+    const ui = render(wrap(<App deps={deps} />));
+    await tick(200);
+    await type(ui.stdin, " ", KEYS.enter);
+    await tick(50);
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    expect(ui.lastFrame()).toContain("› Publish now");
+    return ui;
+  }
+
+  it("asks before publishing, records acceptance, then uploads", async () => {
+    const { deps, uploaded } = termsDeps(async () => links);
+    const ui = await toOptions(deps);
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    const f = ui.lastFrame()!;
+    expect(f).toContain("Accept the Terms to publish");
+    expect(f).toContain("https://traces.test/terms");
+    expect(f).toContain("https://traces.test/disclaimer");
+    expect(f).toContain("https://traces.test/privacy");
+    expect(uploaded).toEqual([]);
+    await type(ui.stdin, "y");
+    await tick(50);
+    expect(deps.acceptTerms).toHaveBeenCalledTimes(1);
+    expect(uploaded).toEqual(["sess-0000:true"]);
+    expect(ui.lastFrame()).toContain("published: https://traces.test/t/t_sess-0000");
+    ui.unmount();
+  });
+
+  it("uploads nothing when declined, and drafts skip the check", async () => {
+    const { deps, uploaded } = termsDeps(async () => links);
+    const ui = await toOptions(deps);
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    await type(ui.stdin, "n");
+    expect(ui.lastFrame()).toContain("Terms not accepted; nothing was published");
+    expect(ui.lastFrame()).toContain("› Publish now");
+    expect(deps.acceptTerms).not.toHaveBeenCalled();
+    expect(uploaded).toEqual([]);
+    await type(ui.stdin, KEYS.tab, KEYS.enter);
+    await tick(50);
+    expect(deps.termsToAccept).toHaveBeenCalledTimes(1);
+    expect(uploaded).toEqual(["sess-0000:false"]);
+    ui.unmount();
+  });
+
+  it("publishes straight away when nothing needs accepting", async () => {
+    const { deps, uploaded } = termsDeps(async () => null);
+    const ui = await toOptions(deps);
+    await type(ui.stdin, KEYS.enter);
+    await tick(50);
+    expect(deps.acceptTerms).not.toHaveBeenCalled();
+    expect(uploaded).toEqual(["sess-0000:true"]);
+    ui.unmount();
+  });
+
+  it("doesn't publish when the Terms can't be checked", async () => {
+    const { deps, uploaded } = termsDeps(async () => {
+      throw new Error("Could not reach https://traces.test (ECONNREFUSED).");
+    });
+    const ui = await toOptions(deps);
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    expect(ui.lastFrame()).toContain("Could not check whether you accepted the Terms");
+    expect(uploaded).toEqual([]);
+    ui.unmount();
+  });
+});

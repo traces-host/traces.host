@@ -11,11 +11,13 @@ import type { ActionState } from "@/server/actions";
 
 const idle = { status: "idle" } as ActionState;
 
-export function AcceptTosForm() {
+export function AcceptTosForm({ version }: { version: string }) {
   const [state, action, pending] = useActionState(acceptTosAction, idle);
   const [checked, setChecked] = useState(false);
+  const linkClass = "font-medium text-fg underline decoration-border-strong hover:decoration-fg";
   return (
     <form action={action} className="flex flex-col gap-3">
+      <input type="hidden" name="version" value={version} />
       <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed text-fg-muted">
         <Checkbox
           checked={checked}
@@ -23,26 +25,17 @@ export function AcceptTosForm() {
           className="mt-0.5"
         />
         <span>
-          I have read and accept the{" "}
-          <Link
-            href="/terms"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
-          >
-            Terms
-          </Link>
-          ,{" "}
-          <Link
-            href="/privacy"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
-          >
-            Privacy notice
+          I accept the{" "}
+          <Link href="/terms" className={linkClass}>
+            Terms of Service
           </Link>{" "}
           and{" "}
-          <Link
-            href="/disclaimer"
-            className="font-medium text-fg underline decoration-border-strong hover:decoration-fg"
-          >
+          <Link href="/disclaimer" className={linkClass}>
             Disclaimer
+          </Link>{" "}
+          and confirm I have read the{" "}
+          <Link href="/privacy" className={linkClass}>
+            Privacy notice
           </Link>
           , including that everything I publish is dedicated to the public domain under CC0-1.0 and
           that I use traces.host at my own risk.

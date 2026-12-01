@@ -178,3 +178,91 @@ export const stubCollectHints = async (
 });
 
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+export const UPLOAD_API = "https://traces.test";
+
+/** Mock traces.host for `traces upload`: /me, /uploads, the storage PUT and the trace poll (`extra` overrides). */
+export function uploadServer(
+  extra: Parameters<typeof mockFetch>[0] = {},
+  opts: { echoCollection?: boolean; me?: Record<string, unknown> } = {},
+) {
+  let n = 0;
+  return mockFetch({
+    [`GET ${UPLOAD_API}/api/v1/me`]: () =>
+      json(200, {
+        id: "u1",
+        username: "jdoe",
+        displayName: null,
+        avatarUrl: null,
+        reputation: 0,
+        role: "user",
+        canVote: false,
+        tosAcceptedAt: null,
+        ...opts.me,
+      }),
+    [`POST ${UPLOAD_API}/api/v1/uploads/`]: () =>
+      json(200, { traceId: "t_1", status: "processing" }),
+    [`POST ${UPLOAD_API}/api/v1/uploads`]: (req) => {
+      n++;
+      const b = jsonBody<{ sizeBytes: number; collectionId?: string }>(req);
+      return json(200, {
+        ...(opts.echoCollection !== false && b.collectionId
+          ? { collectionId: b.collectionId }
+          : {}),
+        uploadId: `up_${n}`,
+        traceId: "t_1",
+        isUpdate: n > 1,
+        putUrl: `https://bucket.test/up_${n}`,
+        putHeaders: { "content-length": String(b.sizeBytes) },
+        expiresAt: "2026-11-28T01:00:00Z",
+      });
+    },
+    "PUT https://bucket.test/": () => new Response(null, { status: 200 }),
+    [`GET ${UPLOAD_API}/api/v1/traces/t_1`]: () =>
+      json(200, {
+        id: "t_1",
+        title: "t",
+        status: "draft",
+        author: { id: "u1", username: "jdoe", displayName: null, avatarUrl: null, reputation: 0 },
+        agent: "claude-code",
+        primaryModel: null,
+        models: [],
+        languages: [],
+        tags: [],
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+        messageCount: 1,
+        toolCallCount: 0,
+        turnCount: 1,
+        upvotes: 0,
+        downvotes: 0,
+        quality: 0.5,
+        myVote: null,
+        publishedAt: null,
+        createdAt: "2026-11-28",
+        snippet: null,
+        description: null,
+        agentVersion: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        costUsd: null,
+        estimatedCostUsd: null,
+        costUnpricedModels: [],
+        durationMs: null,
+        toolKinds: {},
+        sizeBytes: 1,
+        redactionCounts: {},
+        riskFlags: [],
+        redactorVersions: [],
+        blocked: false,
+        lastError: null,
+        downloadCount: 0,
+        revision: 1,
+        isOwner: true,
+      }),
+    // Last, so tests can replace the default routes.
+    ...extra,
+  });
+}

@@ -23,6 +23,8 @@ export interface Limits {
   maxSearchChunks: number;
   /** Max characters of the first prompt indexed in the header vector (weight B). */
   headerPromptChars: number;
+  /** Days a moderator-removed trace keeps its content before cleanup purges it (unless on legal hold). */
+  removedContentRetentionDays: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -39,4 +41,5 @@ export const DEFAULT_LIMITS: Limits = {
   searchChunkChars: 8_000,
   maxSearchChunks: 2_000,
   headerPromptChars: 4_000,
+  removedContentRetentionDays: 90,
 };

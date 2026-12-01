@@ -2,6 +2,7 @@ import { Box, Text, useInput } from "ink";
 import type { DevicePrompt } from "../api/oauth.js";
 import type { CollectionChoice } from "../core/collections.js";
 import { DISCLAIMER_LINES } from "../core/disclaimer.js";
+import { type TermsLinks, termsNoticeLines } from "../core/terms.js";
 import { KeyHint, useTheme } from "./theme.js";
 
 export interface LoginState {
@@ -9,6 +10,17 @@ export interface LoginState {
   prompt: DevicePrompt | null;
   error: string | null;
 }
+
+export interface TermsState {
+  /** Set while the user is asked to accept the current Terms before publishing. */
+  links: TermsLinks | null;
+  /** Checking or recording acceptance. */
+  busy: boolean;
+  /** Shown on the Terms step or the upload options (an error, or why nothing was published). */
+  message: string | null;
+}
+
+export const IDLE_TERMS: TermsState = { links: null, busy: false, message: null };
 
 export interface ConfirmProps {
   count: number;
@@ -27,11 +39,22 @@ export interface ConfirmProps {
   /** Collections to cycle through with `c` (null while loading; undefined: not offered). */
   collections?: CollectionChoice[] | null;
   onCycleCollection?(): void;
+  /** Terms acceptance before publishing (see TermsState). */
+  terms?: TermsState;
+  onAcceptTerms?(): void;
+  onDeclineTerms?(): void;
 }
 
 export function Confirm(props: ConfirmProps) {
   const { c } = useTheme();
-  const step = props.needsDisclaimer ? "disclaimer" : !props.loggedIn ? "login" : "options";
+  const terms = props.terms ?? IDLE_TERMS;
+  const step = props.needsDisclaimer
+    ? "disclaimer"
+    : !props.loggedIn
+      ? "login"
+      : terms.links
+        ? "terms"
+        : "options";
 
   useInput((input, key) => {
     if (step === "disclaimer") {
@@ -47,6 +70,14 @@ export function Confirm(props: ConfirmProps) {
       else if (key.escape) props.onBack();
       return;
     }
+    if (step === "terms") {
+      if (terms.busy) return;
+      if (input === "y") props.onAcceptTerms?.();
+      else if (input === "n" || key.escape) props.onDeclineTerms?.();
+      else if (input === "q") props.onQuit();
+      return;
+    }
+    if (terms.busy) return;
     if (input === "c" && props.onCycleCollection) props.onCycleCollection();
     else if (key.tab || input === "p" || key.leftArrow || key.rightArrow) props.onTogglePublish();
     else if (key.return) props.onStart();
@@ -111,6 +142,30 @@ export function Confirm(props: ConfirmProps) {
     );
   }
 
+  if (step === "terms" && terms.links) {
+    return (
+      <Box flexDirection="column">
+        <Text bold>Accept the Terms to publish</Text>
+        <Box flexDirection="column" marginY={1} borderStyle="round" paddingX={1}>
+          {termsNoticeLines(terms.links).map((l, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static lines
+            <Text key={i}>{l || " "}</Text>
+          ))}
+        </Box>
+        {terms.message ? <Text color={c("red")}>{terms.message}</Text> : null}
+        {terms.busy ? (
+          <Text dimColor>Saving…</Text>
+        ) : (
+          <Text>
+            <KeyHint k="y" label="accept and publish" />
+            <KeyHint k="n" label="don't accept" />
+            <KeyHint k="q" label="quit" />
+          </Text>
+        )}
+      </Box>
+    );
+  }
+
   return (
     <Box flexDirection="column">
       <Text bold>
@@ -157,6 +212,8 @@ export function Confirm(props: ConfirmProps) {
           ) : null}
         </Box>
       ) : null}
+      {terms.busy ? <Text dimColor>Checking the Terms…</Text> : null}
+      {terms.message ? <Text color={c("yellow")}>{terms.message}</Text> : null}
       <Text>
         <KeyHint k="tab" label="toggle draft/publish" />
         {props.onCycleCollection && (props.collections?.length || props.collection) ? (

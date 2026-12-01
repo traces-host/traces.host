@@ -87,13 +87,16 @@ function addableBy(userId: string): SQL {
 }
 
 /** Items a viewer can see inside a collection: published ones plus their own drafts. */
+/** Items a viewer sees in a collection (needs `users` joined as the trace author). */
 function visibleItemCondition(viewerId: string | null): SQL {
+  // Banned authors' traces are hidden (the viewer's own drafts are never a banned author's).
+  const published = and(eq(traces.status, "published"), isNull(users.bannedAt))!;
   return viewerId
     ? or(
-        eq(traces.status, "published"),
+        published,
         and(eq(traces.userId, viewerId), inArray(traces.status, ["draft", "processing"])),
       )!
-    : eq(traces.status, "published");
+    : published;
 }
 
 function isUniqueViolation(err: unknown): boolean {

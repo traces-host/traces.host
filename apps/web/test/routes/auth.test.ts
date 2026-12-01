@@ -6,6 +6,7 @@ vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
 import { GET as cliConfig } from "@/app/api/v1/cli/config/route";
 import { POST as createCollection } from "@/app/api/v1/collections/route";
 import { GET as me } from "@/app/api/v1/me/route";
+import { POST as acceptTerms } from "@/app/api/v1/me/terms/route";
 import { call, createUser, setup, teardown, userAndSignIn } from "../helpers";
 import { clerkUsers, resetClerk, signInAs, signInWithOrgKey } from "../mocks/clerk-server";
 
@@ -29,10 +30,15 @@ describe("authentication", () => {
   it.each(["session_token", "oauth_token", "api_key"] as const)(
     "accepts a %s",
     async (tokenType) => {
-      await userAndSignIn(t, "octocat", tokenType);
+      await userAndSignIn(t, "octocat", tokenType, { acceptedTerms: false });
       const r = await call(me, "/api/v1/me");
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ username: "octocat", role: "user", tosAcceptedAt: null });
+      expect(r.body).toMatchObject({
+        username: "octocat",
+        role: "user",
+        tosAcceptedAt: null,
+        termsAccepted: false,
+      });
       expect(typeof r.body.canVote).toBe("boolean");
     },
   );
@@ -128,6 +134,38 @@ describe("client version gate", () => {
     expect(current.status).toBe(200);
     const browser = await call(me, "/api/v1/me");
     expect(browser.status).toBe(200);
+  });
+});
+
+describe("POST /me/terms", () => {
+  it("records acceptance of the current version and refuses stale ones", async () => {
+    await userAndSignIn(t, "octocat", "api_key", { acceptedTerms: false });
+    const before = await call(me, "/api/v1/me");
+    expect(before.body.termsAccepted).toBe(false);
+    const version = before.body.termsVersion as string;
+
+    const stale = await call(acceptTerms, "/api/v1/me/terms", {
+      method: "POST",
+      body: { version: "1999-01-01" },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.details).toMatchObject({ reason: "terms_outdated" });
+
+    const ok = await call(acceptTerms, "/api/v1/me/terms", { method: "POST", body: { version } });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ termsAccepted: true, tosVersion: version });
+    expect(typeof ok.body.tosAcceptedAt).toBe("string");
+  });
+
+  it("rejects banned users", async () => {
+    const u = await userAndSignIn(t, "octocat", "api_key", { acceptedTerms: false });
+    const admin = await createUser(t, "root", { admin: true });
+    await t.services.moderation.ban(u.id, { userId: admin.id, role: "admin" }, "abuse");
+    const r = await call(acceptTerms, "/api/v1/me/terms", {
+      method: "POST",
+      body: { version: "x" },
+    });
+    expect(r.status).toBe(403);
   });
 });
 

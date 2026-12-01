@@ -3,7 +3,9 @@ import { AGENT_LABELS } from "@traces-host/format";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { AdminForm } from "@/components/admin/admin-form";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
+import { RemovedTraceNotice } from "@/components/trace/removed-trace-notice";
 import { AddToCollection, DownloadMenu, TraceMoreMenu } from "@/components/trace/trace-actions";
 import { AgentBadge, AuthorLink, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { TraceViewer } from "@/components/trace/trace-viewer";
@@ -11,7 +13,7 @@ import { VoteButtons } from "@/components/trace/vote-buttons";
 import { Callout } from "@/components/ui/callout";
 import { formatDate, formatTokens, pluralize } from "@/lib/format";
 import { getServices } from "@/server/context";
-import { loadTrace, metaDescription } from "@/server/loaders";
+import { loadRemovedForOwner, loadTrace, metaDescription } from "@/server/loaders";
 import { orNotFound } from "@/server/pages";
 
 /** Canonical traces up to this JSON size are embedded in the page; larger ones stream from /content. */
@@ -52,6 +54,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function TracePage({ params }: Props) {
   const { id } = await params;
+  // Owners can't see a trace a moderator removed, only a notice about it.
+  const removed = await loadRemovedForOwner(id);
+  if (removed) {
+    return (
+      <RemovedTraceNotice
+        id={removed.id}
+        title={removed.title}
+        reason={removed.reason}
+        removedAt={removed.removedAt.toISOString()}
+        purgeAfter={removed.purgeAfter.toISOString()}
+        legalHold={removed.legalHold}
+        contentPurgedAt={removed.contentPurgedAt?.toISOString() ?? null}
+      />
+    );
+  }
   const { view, detail, viewer } = await orNotFound(loadTrace(id), `/t/${id}`);
   const isAdmin = viewer?.role === "admin";
   // Owners review unpublished (and quarantined) traces in the draft editor, where they can redact.
@@ -88,7 +105,22 @@ export default async function TracePage({ params }: Props) {
       ) : null}
       {detail.status === "removed" ? (
         <Callout tone="danger" title="Removed by moderation">
-          <p>Visible to admins only.</p>
+          <p>
+            Visible to admins only.{" "}
+            {view.trace.contentPurgedAt
+              ? `Content purged on ${formatDate(view.trace.contentPurgedAt.toISOString())}.`
+              : view.trace.legalHoldAt
+                ? `On legal hold since ${formatDate(view.trace.legalHoldAt.toISOString())}: the content is kept and the owner can't delete it.`
+                : "The content is purged automatically after the retention period unless it is placed on legal hold."}
+          </p>
+          {isAdmin && !view.trace.contentPurgedAt ? (
+            <AdminForm
+              op="legalHold"
+              hidden={{ traceId: detail.id, hold: view.trace.legalHoldAt ? "off" : "on" }}
+              submitLabel={view.trace.legalHoldAt ? "Lift legal hold" : "Place legal hold"}
+              className="mt-3"
+            />
+          ) : null}
         </Callout>
       ) : null}
 
