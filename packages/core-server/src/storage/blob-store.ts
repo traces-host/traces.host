@@ -75,6 +75,18 @@ export class BlobNotFoundError extends Error {
   }
 }
 
+/**
+ * The configured bucket itself does not exist (deleted, or BUCKET/ENDPOINT point at the wrong
+ * place). Never a BlobNotFoundError: that one is permanent for an upload and would fail every
+ * upload during a storage outage instead of retrying.
+ */
+export class BucketNotFoundError extends Error {
+  constructor(readonly bucket: string) {
+    super(`Bucket not found: ${bucket} (check the BUCKET and ENDPOINT variables)`);
+    this.name = "BucketNotFoundError";
+  }
+}
+
 /** Builds an RFC 6266 attachment disposition with an ASCII fallback. */
 export function attachmentDisposition(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
@@ -98,9 +110,10 @@ export type ConvertedVariant = (typeof CONVERTED_VARIANTS)[number];
 export const blobKeys = {
   incoming: (uploadId: string) => `incoming/${uploadId}.json.gz`,
   /**
-   * Canonical blob of a revision. `tag` gives background writers (pricing) a key no concurrent
-   * upload or edit of the same revision number can collide with; the stored key is always read
-   * back from the row, never recomputed.
+   * Canonical blob of a revision. Every writer passes a unique `tag` (uploads and edits a random
+   * one, pricing `pricing-…`), so writers racing for the same revision number never share a key.
+   * The stored key is always read back from the row, never recomputed. Untagged keys are rows
+   * written before tags were added.
    */
   traceRevision: (traceId: string, revision: number, tag?: string) =>
     tag

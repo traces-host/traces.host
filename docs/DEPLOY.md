@@ -10,7 +10,7 @@ CLI creates or updates an environment to match that file.
 | `worker`   | this repo, `main` branch       | pg-boss job consumers and schedules                           |
 | `gateway`  | this repo, `main` branch       | agent-only inference gateway for Traces Code (`/tc/1/*`)      |
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
-| `Bucket`   | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                       |
+| `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
@@ -61,7 +61,7 @@ reverted on the next apply). Always run `plan` before `apply`.
 | Variable                                                             | Services             | Value                                      |
 | -------------------------------------------------------------------- | -------------------- | ------------------------------------------ |
 | `DATABASE_URL`                                                       | web, worker, gateway | `${{Postgres.DATABASE_URL}}`               |
-| `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | web, worker          | `${{Bucket.*}}`                            |
+| `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | web, worker          | `${{traces-blobs.*}}`                      |
 | `APP_URL`                                                            | web, worker          | `https://${{web.RAILWAY_PUBLIC_DOMAIN}}`   |
 | `GATEWAY_URL`                                                        | web                  | `https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}` |
 | `LOG_LEVEL`                                                          | web, worker, gateway | `info`                                     |
@@ -125,7 +125,7 @@ repo root:
    railway config apply --environment staging
    ```
 
-   Expect `5 to add` (Postgres, Bucket, `web`, `worker`, `gateway`) and nothing to destroy.
+   Expect `5 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`) and nothing to destroy.
    The services start building as soon as they exist.
 
 3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
@@ -253,9 +253,23 @@ The same steps with `--environment production`, plus:
   `upstream rejected key` (the key was marked invalid; re-activate it in the admin panel once
   fixed), `upstream rate limited` (add keys or providers) or `cannot open provider key`
   (`SECRETS_ENCRYPTION_KEY` differs from the one the keys were sealed with).
-- **`railway config plan` wants to create `Bucket` in an environment that already has the
-  `${{Bucket.*}}` variables:** the bucket exists in the project but is not deployed to that
-  environment. Apply the plan to add it.
+- **`railway config plan` wants to create the bucket in an environment whose `web` already
+  reads a bucket:** the bucket was deleted. Do not apply. A deleted bucket keeps serving its
+  objects until Railway purges it (production's did for about two days), so nothing looks
+  wrong yet, but applying does not bring it back: the apply records the dead bucket again and
+  creates nothing. When the purge comes, every bucket variable resolves empty, traces fail with
+  `Bucket not found` and new deploys fail their healthcheck with `Invalid environment
+  configuration`. Instead:
+  1. Copy what you need out of the old bucket while it still answers. Its objects are gone
+     after the purge.
+  2. Create a bucket under a new name, `railway bucket create <name> --region iad --environment
+     <env>`, and pass that name to `bucket(...)` in the file. The old name keeps resolving to
+     the deleted bucket.
+  3. `railway config plan` should now show only the bucket variables changing and nothing to
+     add. Apply it, and check that `railway variables --service web` shows a non-empty
+     `BUCKET`.
+- **Traces fail with `Bucket not found` (`BucketNotFoundError`):** `BUCKET`/`ENDPOINT` point at
+  a bucket that does not exist. See the previous item.
 
 ## Clerk
 

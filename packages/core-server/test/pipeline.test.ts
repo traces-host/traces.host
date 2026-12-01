@@ -9,6 +9,7 @@ import {
   createUser,
   gzipTrace,
   makeTrace,
+  revisionBlobKey,
   sourceKey,
   type TestContext,
   uploadTrace,
@@ -104,7 +105,7 @@ describe("upload pipeline", () => {
       { code: "ner_persons", severity: "warn", message: "NER found 1 person name" },
     ]);
     expect(view.trace.quality).toBeCloseTo(0.5);
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(res.traceId, 1)]); // incoming deleted
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, res.traceId, 1)]); // incoming deleted
 
     const content = await t.services.traces.getContent(res.traceId, viewer);
     expect(content.id).toBe(res.traceId);
@@ -195,7 +196,7 @@ describe("upload pipeline", () => {
       key: "sess",
       publish: true,
     });
-    const oldKey = blobKeys.traceRevision(first.traceId, 1);
+    const oldKey = await revisionBlobKey(t, first.traceId, 1);
     expect(t.blobs.keys()).toContain(oldKey);
     // Without publish: true this would become a pending revision (see revisions.test.ts).
     const second = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "second version" }), {
@@ -213,9 +214,52 @@ describe("upload pipeline", () => {
       .where(eq(schema.traceRevisions.traceId, first.traceId));
     expect(revs).toHaveLength(2);
     expect(revs.find((r) => r.revision === 1)?.supersededAt).not.toBeNull();
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(first.traceId, 2)]);
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, first.traceId, 2)]);
     const content = await t.services.traces.getContent(first.traceId, null);
     expect(JSON.stringify(content)).toContain("second version");
+  });
+
+  it("a redelivered processing job that loses the race leaves the live blob alone", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const { body, sha256 } = gzipTrace(makeTrace({ reply: "only version" }));
+    const up = await t.services.uploads.createUpload(jmarlow.id, {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("twice"),
+      sizeBytes: body.length,
+      sha256,
+      publish: true,
+    });
+    await t.blobs.put(blobKeys.incoming(up.uploadId), body);
+    await t.db
+      .update(schema.uploads)
+      .set({ status: "processing" })
+      .where(eq(schema.uploads.id, up.uploadId));
+
+    // Hold both runs after their revision blob write, so both have seen the upload in
+    // `processing` and picked revision 1 before either commits. Then one commits and the other
+    // finds the upload already processed and drops what it wrote.
+    const put = t.blobs.put.bind(t.blobs);
+    let written = 0;
+    let release = () => {};
+    const bothWritten = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.blobs.put = async (key, body, opts) => {
+      await put(key, body, opts);
+      if (!key.startsWith("traces/")) return;
+      if (++written === 2) release();
+      await bothWritten;
+    };
+    const outcomes = await Promise.all([
+      t.services.processing.processTrace(up.uploadId),
+      t.services.processing.processTrace(up.uploadId),
+    ]);
+    expect(outcomes.map((o) => o.result).sort()).toEqual(["processed", "skipped"]);
+
+    const live = await revisionBlobKey(t, up.traceId, 1);
+    expect(t.blobs.keys()).toEqual([live]);
+    const content = await t.services.traces.getContent(up.traceId, null);
+    expect(JSON.stringify(content)).toContain("only version");
   });
 
   it("rejects decompression bombs", async () => {
@@ -294,7 +338,7 @@ describe("upload pipeline", () => {
     expect(v.trace.redactionCounts.manual).toBe(1);
     const content = await t.services.traces.getContent(r.traceId, viewer);
     expect(JSON.stringify(content)).not.toContain("Jane Doe");
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(r.traceId, 2)]);
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, r.traceId, 2)]);
     const chunks = await t.db
       .select()
       .from(schema.traceSearchChunks)
@@ -340,7 +384,7 @@ describe("upload pipeline", () => {
     const r = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
     const raw = { replacements: "placeholders" as const };
     const c = await t.services.traces.download(r.traceId, null, "canonical", raw);
-    expect(c.url).toContain(blobKeys.traceRevision(r.traceId, 1));
+    expect(c.url).toContain(await revisionBlobKey(t, r.traceId, 1));
     expect(c.filename).toBe(`${r.traceId}.json.gz`);
     const o = await t.services.traces.download(r.traceId, null, "openai-chat", raw);
     expect(o.filename).toBe(`${r.traceId}.openai-chat.json.gz`);
@@ -372,7 +416,7 @@ describe("upload pipeline", () => {
       JSON.parse(gunzipSync(await t.blobs.getBytes(key)).toString("utf8"));
 
     // The stored canonical trace keeps placeholders (and the validated shapes).
-    const stored = await read(blobKeys.traceRevision(r.traceId, 1));
+    const stored = await read(await revisionBlobKey(t, r.traceId, 1));
     expect(JSON.stringify(stored.messages)).toContain("[REDACTED_EMAIL_1]");
     expect(stored.redaction.shapes).toEqual(shapes);
 

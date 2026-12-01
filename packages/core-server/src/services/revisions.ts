@@ -2,6 +2,7 @@
  * Revision plumbing shared by processing (uploads), owner edits and pending-revision review:
  * revision numbering, revision blobs, making a revision live, and purging superseded blobs.
  */
+import { randomUUID } from "node:crypto";
 import type { Trace } from "@traces-host/format";
 import type { CostEstimateResult } from "@traces-host/pricing";
 import { and, eq, isNull, lt, ne, sql } from "drizzle-orm";
@@ -30,7 +31,7 @@ export async function nextRevisionNumber(
   return Math.max(t.revision, t.pendingRevision ?? 0, Number(r?.max ?? 0)) + 1;
 }
 
-/** A canonical trace written to `traces/<id>/r<revision>.json.gz`. */
+/** A canonical trace written to `traces/<id>/r<revision>-<tag>.json.gz`. */
 export interface StoredRevision {
   revision: number;
   blobKey: string;
@@ -47,7 +48,10 @@ export async function writeRevisionBlob(
   canonical: Trace,
 ): Promise<StoredRevision> {
   const { gz, json, jsonBytes } = gzipJson(canonical);
-  const blobKey = blobKeys.traceRevision(traceId, revision);
+  // A unique key per write. Two writers that pick the same revision number (a redelivered
+  // processing job, two uploads of one trace, an upload racing an edit) must not share a key:
+  // the loser's put would overwrite the winner's live blob, and its cleanup would delete it.
+  const blobKey = blobKeys.traceRevision(traceId, revision, randomUUID().slice(0, 8));
   await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });
   return {
     revision,

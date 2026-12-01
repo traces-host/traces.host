@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -12,6 +13,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AppError,
+  BlobNotFoundError,
+  BucketNotFoundError,
   decideStatus,
   loadConfig,
   MemoryJobQueue,
@@ -27,6 +30,7 @@ import {
   createUser,
   gzipTrace,
   makeTrace,
+  revisionBlobKey,
   sourceKey,
   type TestContext,
   uploadTrace,
@@ -92,7 +96,7 @@ describe("cleanup", () => {
       orphanIncomingBlobs: 1,
       abandonedTraces: 1,
     });
-    expect(t.blobs.keys()).toEqual([blobKeys.traceRevision(tr.traceId, 1)]);
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, tr.traceId, 1)]);
     const [ex] = await t.db
       .select()
       .from(schema.exportsTable)
@@ -205,6 +209,36 @@ describe("storage", () => {
       Bucket: "b",
       Key: "k",
     });
+  });
+
+  it("S3 store reports a deleted bucket as BucketNotFoundError, never as a missing blob", async () => {
+    const client = new S3Client({
+      region: "auto",
+      credentials: { accessKeyId: "a", secretAccessKey: "b" },
+    });
+    const mock = mockClient(client);
+    const noBucket = new S3ServiceException({
+      name: "NoSuchBucket",
+      $fault: "client",
+      $metadata: { httpStatusCode: 404 },
+    });
+    mock.on(GetObjectCommand).rejects(noBucket);
+    mock.on(DeleteObjectCommand).rejects(noBucket);
+    mock.on(PutObjectCommand).rejects(noBucket);
+    const store = new S3BlobStore({
+      bucket: "gone",
+      accessKeyId: "a",
+      secretAccessKey: "b",
+      region: "auto",
+      client,
+    });
+    await expect(store.getStream("traces/t_1/r1.json.gz")).rejects.toBeInstanceOf(
+      BucketNotFoundError,
+    );
+    await expect(store.getBytes("k")).rejects.not.toBeInstanceOf(BlobNotFoundError);
+    // A delete used to swallow every 404, so it "succeeded" against a missing bucket.
+    await expect(store.delete("k")).rejects.toBeInstanceOf(BucketNotFoundError);
+    await expect(store.put("k", "v")).rejects.toThrow("Bucket not found: gone");
   });
 
   it("gunzip guard stops at the limit", async () => {
