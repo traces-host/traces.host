@@ -1,7 +1,7 @@
 "use server";
 
 import { clerkClient } from "@clerk/nextjs/server";
-import { badRequest, notFound } from "@traces-host/core-server";
+import { badRequest, conflict, notFound } from "@traces-host/core-server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { type ActionState, limitByUser, runAction } from "@/server/actions";
@@ -33,13 +33,23 @@ export async function createApiKeyAction(
     await limitByUser(user.id, "apiKeyCreate");
     const days = EXPIRY_DAYS[parsed.data.expires];
     const client = await clerkClient();
-    const key = await client.apiKeys.create({
-      name: parsed.data.name,
-      subject: clerkUserId,
-      description: "Created on traces.host (settings)",
-      createdBy: clerkUserId,
-      secondsUntilExpiration: days === null ? null : days * 86_400,
-    });
+    const key = await client.apiKeys
+      .create({
+        name: parsed.data.name,
+        subject: clerkUserId,
+        description: "Created on traces.host (settings)",
+        createdBy: clerkUserId,
+        secondsUntilExpiration: days === null ? null : days * 86_400,
+      })
+      .catch((err: unknown) => {
+        // Clerk allows one active key per name and subject (409 token_creation_conflict).
+        if ((err as { status?: unknown } | null)?.status === 409) {
+          throw conflict(
+            `You already have a token named “${parsed.data.name}”. Pick another name.`,
+          );
+        }
+        throw err;
+      });
     if (!key.secret) throw new Error("Clerk did not return the API key secret");
     revalidatePath("/settings/tokens");
     return { data: { secret: key.secret, name: key.name } };

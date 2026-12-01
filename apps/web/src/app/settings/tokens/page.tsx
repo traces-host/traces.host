@@ -54,7 +54,8 @@ export default async function TokensPage() {
           </p>
           <p>
             Machines that signed in through the traces.host device page use an API key named “
-            {DEVICE_FLOW.apiKeyName}” instead. Revoke it below to sign that machine out.
+            {DEVICE_FLOW.apiKeyName} (CODE)” instead, where CODE is the code you approved. Revoke it
+            below to sign that machine out.
           </p>
         </div>
       </SettingsSection>
