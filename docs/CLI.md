@@ -71,7 +71,7 @@ Running `traces` (or `traces upload` with no sessions) opens an interactive pick
 The picker moves through a few screens:
 
 1. **Pick sessions.** Every session found, newest first. Each row shows its state: `new` (never uploaded), `uploaded`, `changed` (modified since you uploaded it), or `active` (written to in the last two minutes, so probably still running).
-2. **Download the name detector** (only the first time). The CLI offers to download a local model that finds names in text. See [NER models](#ner-models).
+2. **Download the name detector** (only the first time). The CLI offers to download the local models that find names in text: one model at low strength, two at high strength. See [Redaction strength](#redaction-strength).
 3. **Review.** Each session is redacted, and you see how many values were replaced and any risk flags. Press `v` to read the redacted trace. Press `x` to leave a session out. A session where a likely secret survived redaction is marked `BLOCKED` with what was found, and it is never uploaded.
 4. **Upload options.** The first time, you accept the disclaimer. If you aren't signed in, you can sign in here. Then choose **Private draft** or **Publish**, and optionally a collection to upload into.
 5. **Upload.** Up to three sessions upload at once. Each finished upload prints a link to its draft or published page.
@@ -134,7 +134,7 @@ Each argument can be:
 | `--json` | Print one JSON result per session instead of text. |
 | `--agent <agent>` | Only match sessions from this agent when resolving ids. |
 | `--no-ner` | Skip the local name detector for this run. |
-| `--ner-model <small\|large>` | Use this name-detection model for this run. |
+| `--strength <low\|high>` | Use this redaction strength for this run. |
 
 ### Unchanged sessions
 
@@ -181,7 +181,7 @@ traces preview 3f9c2a1e
 | --- | --- |
 | `-o`, `--out <file>` | Write the JSON to a file instead (readable only by you). |
 | `--surrogates` | Show the training-ready form: placeholders replaced by realistic synthetic values, as in downloads. See [Synthetic replacements](REDACTION.md#synthetic-replacements). |
-| `--agent`, `--no-ner`, `--ner-model` | As for `upload`. |
+| `--agent`, `--no-ner`, `--strength` | As for `upload`. |
 
 ## Listing sessions
 
@@ -242,7 +242,7 @@ Redaction settings live in `~/.config/traces/redact.toml`:
 deny = ["Acme Corp", "project-falcon", "internal.acme.dev"]   # always redacted
 allow = ["my-public-oss-name"]                                # never redacted
 ner = true                  # run the local name detector
-ner_model = "small"         # "small" or "large", see below
+strength = "low"            # "low" or "high", see below
 keep_project_name = false   # true keeps your project folder name instead of /workspace/project
 ```
 
@@ -251,7 +251,7 @@ keep_project_name = false   # true keeps your project folder name instead of /wo
 | `deny` | empty | Words and phrases that are always redacted, wherever they appear. Put your employer, clients, product code names and internal domains here. |
 | `allow` | empty | Exact values that are never redacted, such as your open-source project's name. |
 | `ner` | `true` | Whether to run the local name detector. |
-| `ner_model` | `"small"` | Which name-detection model to use. |
+| `strength` | `"low"` | How thoroughly the name detector looks: `"low"` or `"high"`. |
 | `keep_project_name` | `false` | Keep your project folder's name in paths: they become `/workspace/<folder-name>/…` instead of `/workspace/project/…`. |
 
 Each list holds up to 1000 entries of 1 to 200 characters. The file is strict: an unknown key is an error, which `traces doctor` reports.
@@ -263,7 +263,7 @@ traces config                          # show the file path and current settings
 traces config get deny
 traces config add deny "Acme Corp" "project-falcon"
 traces config remove deny "project-falcon"
-traces config set ner_model large
+traces config set strength high
 traces config set ner false
 traces config edit                     # open the file in $VISUAL or $EDITOR
 traces config path
@@ -273,22 +273,26 @@ traces config path
 
 [Redaction](REDACTION.md) explains what the redactor detects with and without these settings.
 
-### NER models
+### Redaction strength
 
-The name detector is a small machine-learning model (named-entity recognition, NER) that finds names of people and other personal data in ordinary text, where fixed rules can't. It runs entirely on your computer. There are two to choose from:
+The name detector uses machine-learning models (named-entity recognition, NER) to find names of people and other personal data in ordinary text, where fixed rules can't. It runs entirely on your computer. You choose how thoroughly it looks with `strength`:
 
-| `ner_model` | Model | Download | Finds |
+| `strength` | Models | Download | Finds |
 | --- | --- | --- | --- |
-| `small` (default) | bert-base-NER | about 110 MB | Names of people, organizations and places |
-| `large` | openai/privacy-filter | about 950 MB | Names of people, emails, phone numbers, street addresses, account numbers, private URLs, dates and secrets |
+| `low` (default) | bert-base-NER | about 110 MB | Names of people, organizations and places |
+| `high` | bert-base-NER and openai/privacy-filter | about 1.06 GB | Everything `low` finds, plus emails, phone numbers, street addresses, account numbers, private URLs, dates and secrets |
 
-The two models find different things. The large model is better at personal data but **does not look for organization or place names**, so if those matter to you, keep the small model and put the names you care about in `deny`. The large model is also slower and can use about 4 GB of memory while redacting.
+High strength runs both models over the same text and redacts everything either one finds. The large model (openai/privacy-filter) is slower and can use about 4 GB of memory while redacting.
 
-Each model is downloaded once, after asking, into `~/.cache/traces/models`, and checked against a pinned checksum. Downloads resume if interrupted.
+**High strength needs both models.** If one of them isn't downloaded, or can't run on your computer, the run goes without NER and warns you. It doesn't fall back to the small model alone. Use `--strength low` for a run that only needs the small model.
 
-If you decline a download, the CLI stops asking for that model. To be asked again, run `traces config set ner true`, choose the model again with `traces config set ner_model …`, or pass `--ner-model` on the command line.
+Models are downloaded once, after asking, into `~/.cache/traces/models`, and checked against a pinned checksum. You're asked once for everything the strength still needs. A model you already have isn't downloaded again. Downloads resume if interrupted.
 
-Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model. They use it only if it's already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+If you decline a download, the CLI stops asking for that strength. To be asked again, run `traces config set ner true`, set the strength again with `traces config set strength …`, or pass `--strength` on the command line.
+
+Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model. They run NER only if every model the strength needs is already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+
+Older versions of the CLI had a `ner_model` setting instead. `ner_model = "small"` is read as `strength = "low"` and `ner_model = "large"` as `strength = "high"`. The next time the CLI saves the file, it writes `strength`.
 
 ## Checking your setup
 
@@ -302,7 +306,7 @@ traces doctor
 - **Agents:** which ones were found, how many sessions each has, and where.
 - **Claude Code retention:** a warning if transcripts are deleted after 30 days or less.
 - **Paths:** where the config, state, cache and credentials live.
-- **Redaction:** whether `redact.toml` is valid, your deny and allow lists, and which NER models are downloaded and selected.
+- **Redaction:** whether `redact.toml` is valid, your deny and allow lists, your strength, and which NER models are downloaded and used at that strength.
 - **Server:** whether your CLI is new enough for the server, which login flow it uses, and whether you're signed in.
 
 It exits with code 1 if your config is invalid or your CLI is too old, so it can gate a CI job.

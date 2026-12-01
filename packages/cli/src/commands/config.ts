@@ -8,9 +8,9 @@ import {
   formatConfigValue,
   isConfigKey,
   loadRedactConfig,
-  type NerModelChoice,
   parseRedactConfig,
   type RedactConfig,
+  type Strength,
   saveRedactConfig,
   serializeRedactConfig,
   setConfigValue,
@@ -48,7 +48,7 @@ export async function runConfigGet(ctx: CliContext, key?: string): Promise<void>
   process.stdout.write(v ? `${v}\n` : "");
 }
 
-/** Turning NER on (again) offers every declined model download again. */
+/** Turning NER on (again) offers every declined download again. */
 async function afterNerChange(ctx: CliContext, enabled: boolean): Promise<void> {
   if (!enabled) return;
   await ctx.state.update((s) => {
@@ -56,12 +56,12 @@ async function afterNerChange(ctx: CliContext, enabled: boolean): Promise<void> 
   });
 }
 
-/** Choosing a model explicitly offers its download again even if it was declined before. */
-async function afterNerModelChange(ctx: CliContext, model: NerModelChoice): Promise<void> {
+/** Choosing a strength explicitly offers its downloads again even if declined before. */
+async function afterStrengthChange(ctx: CliContext, strength: Strength): Promise<void> {
   const state = await ctx.state.read();
-  if (!state.nerDeclined.includes(model)) return;
+  if (!state.nerDeclined.includes(strength)) return;
   await ctx.state.update((s) => {
-    s.nerDeclined = s.nerDeclined.filter((m) => m !== model);
+    s.nerDeclined = s.nerDeclined.filter((v) => v !== strength);
   });
 }
 
@@ -76,7 +76,7 @@ export async function runConfigSet(ctx: CliContext, key: string, values: string[
   }
   await saveRedactConfig(ctx.paths.redactConfig, next);
   if (key === "ner") await afterNerChange(ctx, next.ner);
-  if (key === "ner_model") await afterNerModelChange(ctx, next.ner_model);
+  if (key === "strength") await afterStrengthChange(ctx, next.strength);
   process.stdout.write(`Set ${key} = ${JSON.stringify(next[key as keyof typeof next])}\n`);
 }
 

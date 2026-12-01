@@ -2,7 +2,7 @@ import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
 import type { DevicePrompt } from "../api/oauth.js";
 import type { CollectionChoice } from "../core/collections.js";
-import type { NerModelInfo, PreparedTrace } from "../core/redaction.js";
+import type { PreparedTrace, StrengthInfo } from "../core/redaction.js";
 import type { DisplaySummary, SessionState } from "../core/sessions.js";
 import type { TermsLinks } from "../core/terms.js";
 import type { UploadProgress, UploadResult } from "../core/upload.js";
@@ -14,7 +14,7 @@ export interface TuiDeps {
   loadSessions(): Promise<SessionRef[]>;
   summarize(ref: SessionRef): Promise<DisplaySummary>;
   sessionState(ref: SessionRef): SessionState;
-  /** Whether the NER model must be downloaded before redacting (asks the user once). */
+  /** Whether NER models must be downloaded before redacting (asks the user once). */
   nerReadiness(): Promise<NerReadiness>;
   /** Loads redaction inputs; `allowDownload` answers the NER download prompt. */
   initRedaction(
@@ -45,8 +45,8 @@ export interface TuiDeps {
   initialCollection?: CollectionChoice | null;
   /** Shown in the picker header when relevant (Claude Code transcript retention). */
   notice?: string | null;
-  /** The NER model offered on the download screen (default: the small model). */
-  nerModel?: NerModelInfo;
+  /** The strength whose NER models the download screen offers (default: low). */
+  nerStrength?: StrengthInfo;
   initialAgent?: AgentId | null;
   initialPublish?: boolean;
   /** Override the clock (tests). */

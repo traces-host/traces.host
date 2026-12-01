@@ -46,11 +46,11 @@ afterEach(() => {
 });
 
 describe("redaction and agent flags on subcommands", () => {
-  it("upload <session> honours --no-ner, --ner-model and --agent after the subcommand", async () => {
-    await run("upload", "abcd1234", "--no-ner", "--ner-model", "large", "--agent", "pi", "--yes");
+  it("upload <session> honours --no-ner, --strength and --agent after the subcommand", async () => {
+    await run("upload", "abcd1234", "--no-ner", "--strength", "high", "--agent", "pi", "--yes");
     expect(calls.upload[0]).toMatchObject({
       ner: false,
-      nerModel: "large",
+      strength: "high",
       agent: "pi",
       yes: true,
     });
@@ -58,17 +58,17 @@ describe("redaction and agent flags on subcommands", () => {
 
   it("upload keeps NER on and the model unset by default", async () => {
     await run("upload", "abcd1234");
-    expect(calls.upload[0]).toMatchObject({ ner: true, nerModel: undefined, agent: undefined });
+    expect(calls.upload[0]).toMatchObject({ ner: true, strength: undefined, agent: undefined });
   });
 
   it("upload with no sessions passes the flags to the picker", async () => {
-    await run("upload", "--ner-model", "large", "--no-ner", "--publish");
-    expect(calls.tui[0]).toMatchObject({ ner: false, nerModel: "large", publish: true });
+    await run("upload", "--strength", "high", "--no-ner", "--publish");
+    expect(calls.tui[0]).toMatchObject({ ner: false, strength: "high", publish: true });
   });
 
   it("preview honours the flags", async () => {
-    await run("preview", "abcd1234", "--ner-model", "large", "--agent", "codex");
-    expect(calls.preview[0]).toMatchObject({ ner: true, nerModel: "large", agent: "codex" });
+    await run("preview", "abcd1234", "--strength", "high", "--agent", "codex");
+    expect(calls.preview[0]).toMatchObject({ ner: true, strength: "high", agent: "codex" });
   });
 
   it("list --agent filters by agent", async () => {
@@ -77,12 +77,12 @@ describe("redaction and agent flags on subcommands", () => {
   });
 
   it("flags written before the subcommand still count", async () => {
-    await run("--no-ner", "--ner-model", "large", "upload", "abcd1234");
-    expect(calls.upload[0]).toMatchObject({ ner: false, nerModel: "large" });
+    await run("--no-ner", "--strength", "high", "upload", "abcd1234");
+    expect(calls.upload[0]).toMatchObject({ ner: false, strength: "high" });
   });
 
   it("bare traces still opens the picker with the root flags", async () => {
-    await run("--agent", "codex", "--ner-model", "large");
-    expect(calls.tui[0]).toMatchObject({ agent: "codex", ner: true, nerModel: "large" });
+    await run("--agent", "codex", "--strength", "high");
+    expect(calls.tui[0]).toMatchObject({ agent: "codex", ner: true, strength: "high" });
   });
 });

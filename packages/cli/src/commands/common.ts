@@ -1,15 +1,17 @@
 import type { Me } from "@traces-host/api-contract";
 import type { RedactionReport } from "@traces-host/redact";
 import { fetchMe } from "../core/auth.js";
-import type { NerModelChoice } from "../core/config.js";
+import type { Strength } from "../core/config.js";
 import type { CliContext } from "../core/context.js";
 import {
+  approxMb,
   formatCounts,
   loadNer,
   type NerModelInfo,
-  nerModelInfo,
   type PreparedTrace,
   RedactionContext,
+  type StrengthInfo,
+  strengthInfo,
 } from "../core/redaction.js";
 import { formatBytes } from "../util/format.js";
 import { confirm, isInteractive, StatusLine } from "../util/prompt.js";
@@ -22,9 +24,9 @@ export function warn(message: string): void {
 export interface RedactionSetupOptions {
   /** --no-ner sets this to false. */
   ner: boolean;
-  /** --ner-model; overrides `ner_model` from redact.toml. */
-  nerModel?: NerModelChoice;
-  /** Ask before downloading the NER model (interactive runs without --yes). */
+  /** --strength; overrides `strength` from redact.toml. */
+  strength?: Strength;
+  /** Ask before downloading NER models (interactive runs without --yes). */
   allowDownloadPrompt: boolean;
   /** Fetch the GitHub username from /me (network). Otherwise use the cached one. */
   fetchGithub: boolean;
@@ -49,45 +51,58 @@ export async function setupRedaction(
       });
     }
   }
-  const model = opts.nerModel ?? config.ner_model;
-  const info = nerModelInfo(model);
-  // Naming the model on the command line is an explicit ask, so it is offered even if declined before.
-  const declined = state.nerDeclined.includes(model) && opts.nerModel === undefined;
+  const strength = opts.strength ?? config.strength;
+  const info = strengthInfo(strength);
+  // Naming the strength on the command line is an explicit ask, so it is offered even if declined before.
+  const declined = state.nerDeclined.includes(strength) && opts.strength === undefined;
   const canPrompt = opts.allowDownloadPrompt && isInteractive() && !declined;
   const status = new StatusLine();
   const { backend } = await loadNer({
     enabled: config.ner && opts.ner,
-    model,
+    strength,
     modelsDir: ctx.paths.modelsDir,
     warn: declined && opts.allowDownloadPrompt ? () => {} : warn,
     confirmDownload: canPrompt
-      ? async (total) => {
-          const ok = await confirm(downloadQuestion(info, total, ctx.paths.modelsDir), true);
+      ? async (missing, total) => {
+          const ok = await confirm(
+            downloadQuestion(info, missing, total, ctx.paths.modelsDir),
+            true,
+          );
           await ctx.state.update((s) => {
             s.nerDeclined = ok
-              ? s.nerDeclined.filter((m) => m !== model)
-              : [...new Set([...s.nerDeclined, model])];
+              ? s.nerDeclined.filter((v) => v !== strength)
+              : [...new Set([...s.nerDeclined, strength])];
           });
           return ok;
         }
       : undefined,
     onProgress: (done, total) =>
       status.update(
-        `Downloading NER model ${formatBytes(done)}${total ? ` / ${formatBytes(total)}` : ""}`,
+        `Downloading NER ${info.models.length === 1 ? "model" : "models"} ${formatBytes(done)}${total ? ` / ${formatBytes(total)}` : ""}`,
       ),
   });
   status.stop();
   return new RedactionContext(config, githubUsername, backend);
 }
 
-/** The y/n question asked before downloading a NER model. */
-export function downloadQuestion(info: NerModelInfo, total: number | null, dir: string): string {
-  const size = total ? formatBytes(total) : `~${info.approxMb} MB`;
-  const note = info.resourceNote ? ` ${info.resourceNote}` : "";
-  return (
-    `Download the ${info.choice} local NER model ${info.name} (${size}, once, to ${dir})? ` +
-    `It finds ${info.detects}.${note}`
-  );
+/** The y/n question asked once before downloading a strength's missing NER models. */
+export function downloadQuestion(
+  info: StrengthInfo,
+  missing: NerModelInfo[],
+  total: number | null,
+  dir: string,
+): string {
+  const size = total ? formatBytes(total) : `~${approxMb(missing)} MB`;
+  const names = missing.map((m) => m.name).join(" and ");
+  const plural = missing.length === 1 ? "" : "s";
+  const ask =
+    missing.length === info.models.length
+      ? `Download the ${info.strength}-strength local NER model${plural} ${names} (${size}, once, to ${dir})?`
+      : `${info.strength[0]!.toUpperCase()}${info.strength.slice(1)} strength also needs the local NER model${plural} ${names}. ` +
+        `Download ${missing.length === 1 ? "it" : "them"} (${size}, once, to ${dir})?`;
+  const finds = info.models.length === 1 ? "It finds" : "Together they find";
+  const notes = missing.flatMap((m) => (m.resourceNote ? [` ${m.resourceNote}`] : []));
+  return `${ask} ${finds} ${info.detects}.${notes.join("")}`;
 }
 
 export function reportLines(report: RedactionReport): string[] {

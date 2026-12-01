@@ -2,7 +2,7 @@ import type { SessionRef } from "@traces-host/parsers";
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CollectionChoice } from "../core/collections.js";
-import { NER_MODELS, type PreparedTrace } from "../core/redaction.js";
+import { approxMb, type PreparedTrace, STRENGTH_INFO } from "../core/redaction.js";
 import { type DisplaySummary, sessionKey } from "../core/sessions.js";
 import { UPLOAD_CONCURRENCY } from "../core/upload.js";
 import { formatBytes } from "../util/format.js";
@@ -157,7 +157,7 @@ export function App({ deps }: { deps: TuiDeps }) {
     redactionReady.current = deps
       .initRedaction(allow, (done, total) =>
         setStatus(
-          `Downloading NER model ${formatBytes(done)}${total ? ` / ${formatBytes(total)}` : ""}`,
+          `Downloading NER ${(deps.nerStrength?.models.length ?? 1) === 1 ? "model" : "models"} ${formatBytes(done)}${total ? ` / ${formatBytes(total)}` : ""}`,
         ),
       )
       .finally(() => setStatus(null));
@@ -447,20 +447,26 @@ export function App({ deps }: { deps: TuiDeps }) {
         />
       );
     case "ner": {
-      const model = deps.nerModel ?? NER_MODELS.small;
+      const info = deps.nerStrength ?? STRENGTH_INFO.low;
+      const one = info.models.length === 1;
+      const names = info.models.map((m) => `${m.name} (about ${m.approxMb} MB)`).join(" and ");
+      const title = `Download the local NER ${one ? "model" : "models"} for ${info.strength} redaction strength?`;
+      const body =
+        `traces can detect ${info.detects} on this machine. ${one ? "This uses" : "This needs both"} ${names}, ` +
+        "downloaded once to ~/.cache/traces/models and checksum-verified" +
+        (one
+          ? "."
+          : `. That is about ${approxMb(info.models)} MB in all; a model already downloaded is reused.`);
       return (
         <Box flexDirection="column">
-          <Text bold>Download the {model.choice} local NER model?</Text>
+          <Text bold>{title}</Text>
           <Box marginY={1} flexDirection="column">
-            <Text>
-              traces can detect {model.detects} on this machine with a NER model ({model.name},
-              about {model.approxMb} MB, downloaded once to ~/.cache/traces/models and
-              checksum-verified).
-            </Text>
-            {model.resourceNote ? <Text>{model.resourceNote}</Text> : null}
+            <Text>{body}</Text>
+            {info.models.flatMap((m) =>
+              m.resourceNote ? [<Text key={m.key}>{m.resourceNote}</Text>] : [],
+            )}
             <Text dimColor>
-              Redaction happens only on your machine. Without the model, names are caught only by
-              identity hints and your deny list.
+              {`Redaction happens only on your machine. Without ${one ? "the model" : "both models"}, names are caught only by identity hints and your deny list.`}
             </Text>
           </Box>
           <Text>

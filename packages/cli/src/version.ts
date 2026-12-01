@@ -1,7 +1,7 @@
 import { REDACTOR_VERSION } from "@traces-host/redact";
 
 /** Keep in sync with package.json (checked by test/version.test.ts). */
-export const CLI_VERSION = "0.2.2";
+export const CLI_VERSION = "0.2.3";
 
 /** "redact@0.1.0" -> "0.1.0" */
 export function bareVersion(tagged: string): string {
