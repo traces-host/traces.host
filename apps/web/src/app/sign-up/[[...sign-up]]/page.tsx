@@ -12,13 +12,17 @@ export default function SignUpPage() {
         <LogoMark className="h-9 w-9" />
         <h1 className="text-2xl font-semibold tracking-tight">Join traces.host</h1>
         <p className="text-sm text-fg-muted">
-          Sign up with GitHub. By continuing you accept the{" "}
+          Sign up with GitHub. You must be 18 or older. By continuing you accept the{" "}
           <Link className="underline" href="/terms">
-            terms
+            Terms of Service
           </Link>{" "}
           and{" "}
           <Link className="underline" href="/disclaimer">
-            disclaimer
+            Disclaimer
+          </Link>{" "}
+          and confirm you have read the{" "}
+          <Link className="underline" href="/privacy">
+            Privacy notice
           </Link>
           .
         </p>

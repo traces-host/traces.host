@@ -86,7 +86,9 @@ uploaded), cache `~/.cache/traces` (session summaries, NER model). `XDG_*_HOME` 
 ## Use at your own risk
 
 Automated redaction can miss things. **You are responsible for what you upload and
-publish.** Uploads start as private drafts; review them on the website before publishing.
+publish.** Uploads start as private drafts unless you use `--publish`; review them on the
+website before publishing. Publishing requires accepting the current traces.host Terms of
+Service and Disclaimer (the CLI asks first; `--yes` accepts them).
 Published traces are released under **CC0-1.0** (public domain) and may be copied, used and
 redistributed by anyone, including for AI training. Copies that others have already
 downloaded cannot be recalled.

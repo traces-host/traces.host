@@ -26,7 +26,7 @@ Files are only read. Claude Code deletes transcripts after `cleanupPeriodDays` (
 | Command                    | What it does                                                                                                                                                                                                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `traces` / `traces upload` | Opens the session picker. Select sessions, review redactions and risk flags, confirm, upload.                                                                                                                                                                           |
-| `traces upload <session…>` | Non-interactive upload of session ids, unique id prefixes or file paths. `--publish` publishes immediately (CC0), `--yes` accepts the confirmations, `--title` sets a title (single session), `--force` re-uploads unchanged sessions, `--collection owner/name` adds the uploads to a collection you own or contribute to (unchanged sessions are added without re-uploading), `--json` prints results as JSON. |
+| `traces upload <session…>` | Non-interactive upload of session ids, unique id prefixes or file paths. `--publish` publishes immediately (CC0; needs the current Terms accepted, see [Disclaimer and Terms](#disclaimer-and-terms)), `--yes` accepts the disclaimer, the confirmations and, with `--publish`, the Terms, `--title` sets a title (single session), `--force` re-uploads unchanged sessions, `--collection owner/name` adds the uploads to a collection you own or contribute to (unchanged sessions are added without re-uploading), `--json` prints results as JSON. |
 | `traces login`             | Signs in through the browser with a one-time code. `--no-browser` prints the URL instead.                                                                                                                                                                               |
 | `traces logout`            | Revokes and deletes the stored login.                                                                                                                                                                                                                                   |
 | `traces whoami`            | Shows the signed-in account.                                                                                                                                                                                                                                            |
@@ -42,7 +42,19 @@ Global options: `--api <url>` (or `TRACES_API_URL`) to point at another server, 
 
 `↑`/`↓` move, `space` toggles, `a` selects everything visible, `/` filters, `tab` cycles the agent filter, `p` previews, `enter` continues, `q` quits. The state column shows `new`, `uploaded`, `changed since upload` or `active now`.
 
-On the upload options screen, `tab` switches between draft and publish and `c` cycles the collection to upload into: none, then each collection you own or contribute to. `traces upload --collection owner/name` opens the picker with that collection already chosen (it needs a login, and fails before redaction starts if you can't upload into it). Uploads into a collection stay drafts unless you publish them.
+On the upload options screen, `tab` switches between draft and publish and `c` cycles the collection to upload into: none, then each collection you own or contribute to. Choosing publish asks you to accept the Terms first if you haven't accepted the current version (see below). `traces upload --collection owner/name` opens the picker with that collection already chosen (it needs a login, and fails before redaction starts if you can't upload into it). Uploads into a collection stay drafts unless you publish them.
+
+## Disclaimer and Terms
+
+Before your first upload the CLI shows a short disclaimer: redaction runs only on your machine and can miss things, you are responsible for what you upload and publish, and uploads start as private drafts unless you use `--publish` (or choose publish in the picker). Published traces are released under CC0-1.0. Accept it with `y`, or pass `--yes` in scripts.
+
+Publishing also requires accepting the current traces.host [Terms of Service](/terms) and [Disclaimer](/disclaimer) and having read the [Privacy notice](/privacy). Before it publishes anything (`traces upload --publish`, or publish on the picker's upload options screen), the CLI checks whether you accepted the current version:
+
+- In a terminal, it links the three documents and asks `Accept the Terms and continue?`. If you answer no, nothing is uploaded; run without `--publish` to upload private drafts.
+- With `--yes`, it accepts them for you and says so; `--yes` counts as answering the prompt.
+- Without a terminal and without `--yes`, it stops before uploading. Run it in a terminal, pass `--yes`, or accept the Terms at [Settings → Account](/settings/account).
+
+When the Terms change you are asked again the next time you publish. Draft uploads don't need the Terms check. Servers that don't version their Terms skip it.
 
 ## Signing in
 

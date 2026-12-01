@@ -9,7 +9,15 @@ import { applyCostEstimates } from "@traces-host/pricing";
 import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
-import { type TraceRow, traceRevisions, traces, traceVotes, uploads, users } from "../db/schema.js";
+import {
+  type TraceRow,
+  traceRevisions,
+  traces,
+  traceVotes,
+  type UserRow,
+  uploads,
+  users,
+} from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { isPassthrough, materializeTrace } from "../exports/materialize.js";
 import { type TraceCardView, type TraceView, toTraceDetail } from "../mappers.js";
@@ -19,6 +27,7 @@ import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gzipJson } from "../util/gzip.js";
 import { type MergeResult, mergeManualRedactions } from "./manual-redactions.js";
+import { purgeRemovedTraceContent } from "./removed-content.js";
 import {
   applyLiveRevision,
   insertRevisionRow,
@@ -34,6 +43,7 @@ import {
   isAdmin,
   loadActiveUser,
   readCanonical as readCanonicalBlob,
+  requireAcceptedTerms,
   requireViewer,
   type Viewer,
 } from "./shared.js";
@@ -48,11 +58,34 @@ const PRIVATE_STATUSES: TraceStatus[] = [
   "failed",
 ];
 
-export function canViewTrace(t: Pick<TraceRow, "status" | "userId">, viewer: Viewer): boolean {
+/**
+ * Visibility of a trace. A banned author's traces are hidden from everyone but admins (pass the
+ * author whenever it is at hand; the owner of a trace is never a banned viewer, because banned
+ * users browse as anonymous).
+ */
+export function canViewTrace(
+  t: Pick<TraceRow, "status" | "userId">,
+  viewer: Viewer,
+  author?: Pick<UserRow, "bannedAt"> | null,
+): boolean {
   if (isAdmin(viewer)) return true;
   if (t.status === "removed") return false;
+  if (author?.bannedAt) return false;
   if (t.status === "published") return true;
   return viewer?.userId === t.userId && PRIVATE_STATUSES.includes(t.status);
+}
+
+/** The owner's view of a trace a moderator removed. */
+export interface RemovedTraceInfo {
+  id: string;
+  /** Empty once the content is purged. */
+  title: string;
+  reason: string | null;
+  removedAt: Date;
+  legalHold: boolean;
+  contentPurgedAt: Date | null;
+  /** When cleanup purges the content (unless it is on legal hold). */
+  purgeAfter: Date;
 }
 
 export interface DownloadLink {
@@ -106,7 +139,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       )
       .where(eq(traces.id, id));
     const row = rows[0];
-    if (!row || !canViewTrace(row.trace, viewer)) throw notFound("Trace");
+    if (!row || !canViewTrace(row.trace, viewer, row.author)) throw notFound("Trace");
     return {
       trace: row.trace,
       author: row.author,
@@ -118,11 +151,12 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
   async function loadOwned(
     id: string,
     viewer: Viewer,
-    opts: { allowAdmin?: boolean } = {},
+    opts: { allowAdmin?: boolean; allowRemoved?: boolean } = {},
   ): Promise<TraceRow> {
     const v = requireViewer(viewer);
     const [t] = await db.select().from(traces).where(eq(traces.id, id));
-    if (!t || !canViewTrace(t, viewer)) throw notFound("Trace");
+    const ownRemoved = opts.allowRemoved && t?.status === "removed" && t.userId === v.userId;
+    if (!t || (!ownRemoved && !canViewTrace(t, viewer))) throw notFound("Trace");
     if (t.userId !== v.userId && !(opts.allowAdmin && isAdmin(viewer)))
       throw forbidden("Only the owner can do this");
     return t;
@@ -421,8 +455,10 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
    */
   async function publishPendingRevision(id: string, viewer: Viewer): Promise<TraceView> {
     const t = await loadOwned(id, viewer);
-    await loadActiveUser(db, t.userId);
+    const owner = await loadActiveUser(db, t.userId);
     if (t.pendingRevision === null) throw conflict("There is no pending update to publish");
+    // On a published trace this makes new content public, which needs the current Terms.
+    if (t.status === "published") requireAcceptedTerms(owner);
     if (t.status === "quarantined")
       throw forbidden("This trace is quarantined pending review", { reason: "quarantined" });
     if (t.status !== "published" && t.status !== "draft")
@@ -499,7 +535,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     if (req.acceptCc0 !== true)
       throw badRequest("You must accept the CC0-1.0 dedication to publish");
     const t = await loadOwned(id, viewer);
-    await loadActiveUser(db, t.userId);
+    requireAcceptedTerms(await loadActiveUser(db, t.userId));
     if (t.status === "published") return loadView(id, viewer);
     if (t.status === "quarantined")
       throw forbidden("This trace is quarantined pending review", { reason: "quarantined" });
@@ -538,10 +574,52 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     return loadView(id, viewer);
   }
 
-  /** Hard delete: rows, every blob, and cached exports containing the trace. */
+  /**
+   * Hard delete: rows, every blob, and cached exports containing the trace. When the owner deletes
+   * a trace a moderator removed, only its content is purged: the row stays as the moderation
+   * record (and keeps blocking re-uploads). Traces on legal hold cannot be purged.
+   */
   async function remove(id: string, viewer: Viewer): Promise<void> {
-    await loadOwned(id, viewer, { allowAdmin: true });
+    const t = await loadOwned(id, viewer, { allowAdmin: true, allowRemoved: true });
+    if (t.status === "removed" && !isAdmin(viewer)) {
+      if (t.contentPurgedAt) return;
+      if (t.legalHoldAt) {
+        throw forbidden(
+          "This trace is on legal hold and cannot be deleted yet. Contact us to ask about it.",
+          { reason: "legal_hold" },
+        );
+      }
+      await purgeRemovedTraceContent(ctx, id, clock.now());
+      return;
+    }
     await deleteTraceInternal(id);
+  }
+
+  /**
+   * What the owner may know about their own trace that a moderator removed (the trace itself is
+   * hidden from them). Null when it isn't their removed trace.
+   */
+  async function getRemovedForOwner(id: string, viewer: Viewer): Promise<RemovedTraceInfo | null> {
+    if (!viewer) return null;
+    const [t] = await db
+      .select()
+      .from(traces)
+      .where(
+        and(eq(traces.id, id), eq(traces.userId, viewer.userId), eq(traces.status, "removed")),
+      );
+    if (!t) return null;
+    const removedAt = t.removedAt ?? t.updatedAt;
+    return {
+      id: t.id,
+      title: t.title,
+      reason: t.removedReason,
+      removedAt,
+      legalHold: t.legalHoldAt !== null,
+      contentPurgedAt: t.contentPurgedAt,
+      purgeAfter: new Date(
+        removedAt.getTime() + config.limits.removedContentRetentionDays * 86_400_000,
+      ),
+    };
   }
 
   async function deleteTraceInternal(id: string): Promise<void> {
@@ -613,6 +691,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     publishPendingRevision,
     discardPendingRevision,
     delete: remove,
+    getRemovedForOwner,
     incrementDownload,
     listByOwner,
     // internal (used by moderation/user deletion)

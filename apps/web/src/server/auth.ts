@@ -118,17 +118,26 @@ export async function getViewerOrNull(): Promise<Viewer> {
  * Required auth for API routes and server actions: 401 when signed out, 403 when banned.
  * Pass the request to enable the same-origin check for cookie sessions.
  */
-export async function requireUser(req?: Request): Promise<AuthedUser> {
+export async function requireUser(
+  req?: Request,
+  opts: { allowBanned?: boolean } = {},
+): Promise<AuthedUser> {
   const a = await authenticate();
   if (!a) throw unauthorized();
-  if (a.user.bannedAt) throw forbidden("Your account is banned", { reason: "banned" });
+  if (a.user.bannedAt && !opts.allowBanned)
+    throw forbidden("Your account is banned", { reason: "banned" });
   if (req && a.via === "session_token") assertSameOrigin(req);
   return a;
 }
 
-/** Signed-in browser session only (settings pages that manage Clerk credentials). */
-export async function requireSessionUser(): Promise<AuthedUser> {
-  const a = await requireUser();
+/**
+ * Signed-in browser session only (settings pages that manage Clerk credentials). `allowBanned`
+ * is only for the account page and account deletion, which banned users must still reach.
+ */
+export async function requireSessionUser(
+  opts: { allowBanned?: boolean } = {},
+): Promise<AuthedUser> {
+  const a = await requireUser(undefined, opts);
   if (a.via !== "session_token") throw forbidden("This action requires a browser session");
   return a;
 }

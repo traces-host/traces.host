@@ -1,5 +1,5 @@
 {
-  "id": "888b358b-7d45-432e-8f82-f3fa6d6a43de",
+  "id": "4910c1b1-eab4-4e31-88c2-4683efe40ba9",
   "prevId": "6118eacf-9b58-4372-9964-67bf9a7668cc",
   "version": "7",
   "dialect": "postgresql",
@@ -106,6 +106,44 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.banned_github_accounts": {
+      "name": "banned_github_accounts",
+      "schema": "",
+      "columns": {
+        "github_id": {
+          "name": "github_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "banned_at": {
+          "name": "banned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -1293,945 +1331,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.inference_model_routes": {
-      "name": "inference_model_routes",
-      "schema": "",
-      "columns": {
-        "model_id": {
-          "name": "model_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "upstream_model": {
-          "name": "upstream_model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "priority": {
-          "name": "priority",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "weight": {
-          "name": "weight",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "inference_model_routes_model_id_inference_models_id_fk": {
-          "name": "inference_model_routes_model_id_inference_models_id_fk",
-          "tableFrom": "inference_model_routes",
-          "tableTo": "inference_models",
-          "columnsFrom": [
-            "model_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "cascade"
-        },
-        "inference_model_routes_provider_id_inference_providers_id_fk": {
-          "name": "inference_model_routes_provider_id_inference_providers_id_fk",
-          "tableFrom": "inference_model_routes",
-          "tableTo": "inference_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "inference_model_routes_model_id_provider_id_pk": {
-          "name": "inference_model_routes_model_id_provider_id_pk",
-          "columns": [
-            "model_id",
-            "provider_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_model_routes_weight_ck": {
-          "name": "inference_model_routes_weight_ck",
-          "value": "\"inference_model_routes\".\"weight\" between 1 and 1000"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_models": {
-      "name": "inference_models",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "is_default": {
-          "name": "is_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "sort_order": {
-          "name": "sort_order",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "context_window": {
-          "name": "context_window",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 200000
-        },
-        "max_output_tokens": {
-          "name": "max_output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 32000
-        },
-        "reasoning": {
-          "name": "reasoning",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "vision": {
-          "name": "vision",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "price_input": {
-          "name": "price_input",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "price_output": {
-          "name": "price_output",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "price_cache_read": {
-          "name": "price_cache_read",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "price_cache_write": {
-          "name": "price_cache_write",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "inference_models_default_uq": {
-          "name": "inference_models_default_uq",
-          "columns": [
-            {
-              "expression": "is_default",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"inference_models\".\"is_default\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_models_id_ck": {
-          "name": "inference_models_id_ck",
-          "value": "\"inference_models\".\"id\" ~ '^[a-z0-9][a-z0-9._-]{0,63}$'"
-        },
-        "inference_models_prices_ck": {
-          "name": "inference_models_prices_ck",
-          "value": "\"inference_models\".\"price_input\" >= 0 and \"inference_models\".\"price_output\" >= 0 and \"inference_models\".\"price_cache_read\" >= 0 and \"inference_models\".\"price_cache_write\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_provider_keys": {
-      "name": "inference_provider_keys",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "secret": {
-          "name": "secret",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last4": {
-          "name": "last4",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
-        },
-        "last_error": {
-          "name": "last_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "inference_provider_keys_provider_idx": {
-          "name": "inference_provider_keys_provider_idx",
-          "columns": [
-            {
-              "expression": "provider_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "inference_provider_keys_provider_id_inference_providers_id_fk": {
-          "name": "inference_provider_keys_provider_id_inference_providers_id_fk",
-          "tableFrom": "inference_provider_keys",
-          "tableTo": "inference_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_provider_keys_status_ck": {
-          "name": "inference_provider_keys_status_ck",
-          "value": "\"inference_provider_keys\".\"status\" in ('active', 'invalid')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_providers": {
-      "name": "inference_providers",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "format": {
-          "name": "format",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "base_url": {
-          "name": "base_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "headers": {
-          "name": "headers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "rr_cursor": {
-          "name": "rr_cursor",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_providers_format_ck": {
-          "name": "inference_providers_format_ck",
-          "value": "\"inference_providers\".\"format\" in ('anthropic', 'openai')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_session_affinity": {
-      "name": "inference_session_affinity",
-      "schema": "",
-      "columns": {
-        "session_key": {
-          "name": "session_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model_id": {
-          "name": "model_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "inference_session_affinity_updated_idx": {
-          "name": "inference_session_affinity_updated_idx",
-          "columns": [
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "inference_session_affinity_user_id_users_id_fk": {
-          "name": "inference_session_affinity_user_id_users_id_fk",
-          "tableFrom": "inference_session_affinity",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "inference_session_affinity_provider_id_inference_providers_id_fk": {
-          "name": "inference_session_affinity_provider_id_inference_providers_id_fk",
-          "tableFrom": "inference_session_affinity",
-          "tableTo": "inference_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "inference_session_affinity_key_id_inference_provider_keys_id_fk": {
-          "name": "inference_session_affinity_key_id_inference_provider_keys_id_fk",
-          "tableFrom": "inference_session_affinity",
-          "tableTo": "inference_provider_keys",
-          "columnsFrom": [
-            "key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "inference_session_affinity_session_key_model_id_pk": {
-          "name": "inference_session_affinity_session_key_model_id_pk",
-          "columns": [
-            "session_key",
-            "model_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.inference_settings": {
-      "name": "inference_settings",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "default_limit_5h_micros": {
-          "name": "default_limit_5h_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "default_limit_week_micros": {
-          "name": "default_limit_week_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "max_concurrent_requests": {
-          "name": "max_concurrent_requests",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 4
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "inference_settings_updated_by_users_id_fk": {
-          "name": "inference_settings_updated_by_users_id_fk",
-          "tableFrom": "inference_settings",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_settings_singleton_ck": {
-          "name": "inference_settings_singleton_ck",
-          "value": "\"inference_settings\".\"id\" = 1"
-        },
-        "inference_settings_concurrency_ck": {
-          "name": "inference_settings_concurrency_ck",
-          "value": "\"inference_settings\".\"max_concurrent_requests\" between 1 and 64"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_usage": {
-      "name": "inference_usage",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model_id": {
-          "name": "model_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "key_id": {
-          "name": "key_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "session_key": {
-          "name": "session_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "cache_write_tokens": {
-          "name": "cache_write_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "cost_micros": {
-          "name": "cost_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "http_status": {
-          "name": "http_status",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "duration_ms": {
-          "name": "duration_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "inference_usage_created_idx": {
-          "name": "inference_usage_created_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "inference_usage_user_created_idx": {
-          "name": "inference_usage_user_created_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "inference_usage_user_id_users_id_fk": {
-          "name": "inference_usage_user_id_users_id_fk",
-          "tableFrom": "inference_usage",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_usage_status_ck": {
-          "name": "inference_usage_status_ck",
-          "value": "\"inference_usage\".\"status\" in ('ok', 'error', 'aborted')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_usage_windows": {
-      "name": "inference_usage_windows",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "spent_micros": {
-          "name": "spent_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "inference_usage_windows_user_id_users_id_fk": {
-          "name": "inference_usage_windows_user_id_users_id_fk",
-          "tableFrom": "inference_usage_windows",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "inference_usage_windows_user_id_kind_pk": {
-          "name": "inference_usage_windows_user_id_kind_pk",
-          "columns": [
-            "user_id",
-            "kind"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "inference_usage_windows_kind_ck": {
-          "name": "inference_usage_windows_kind_ck",
-          "value": "\"inference_usage_windows\".\"kind\" in ('5h', 'week')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.inference_user_limits": {
-      "name": "inference_user_limits",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "limit_5h_micros": {
-          "name": "limit_5h_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "limit_week_micros": {
-          "name": "limit_week_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "blocked": {
-          "name": "blocked",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "note": {
-          "name": "note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "inference_user_limits_user_id_users_id_fk": {
-          "name": "inference_user_limits_user_id_users_id_fk",
-          "tableFrom": "inference_user_limits",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "inference_user_limits_updated_by_users_id_fk": {
-          "name": "inference_user_limits_updated_by_users_id_fk",
-          "tableFrom": "inference_user_limits",
-          "tableTo": "users",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.rate_limits": {
       "name": "rate_limits",
       "schema": "",
@@ -2498,52 +1597,6 @@
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.trace_manual_redactions": {
-      "name": "trace_manual_redactions",
-      "schema": "",
-      "columns": {
-        "trace_id": {
-          "name": "trace_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "secret": {
-          "name": "secret",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "trace_manual_redactions_trace_id_traces_id_fk": {
-          "name": "trace_manual_redactions_trace_id_traces_id_fk",
-          "tableFrom": "trace_manual_redactions",
-          "tableTo": "traces",
-          "columnsFrom": [
-            "trace_id"
           ],
           "columnsTo": [
             "id"
@@ -2894,25 +1947,12 @@
           "notNull": true,
           "default": 0
         },
-        "pending_revision": {
-          "name": "pending_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "title": {
           "name": "title",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "''"
-        },
-        "title_source": {
-          "name": "title_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'derived'"
         },
         "description": {
           "name": "description",
@@ -3186,6 +2226,24 @@
         "removed_reason": {
           "name": "removed_reason",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "removed_at": {
+          "name": "removed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_hold_at": {
+          "name": "legal_hold_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "content_purged_at": {
+          "name": "content_purged_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -3606,10 +2664,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "traces_title_source_ck": {
-          "name": "traces_title_source_ck",
-          "value": "\"traces\".\"title_source\" in ('derived', 'user')"
-        },
         "traces_status_ck": {
           "name": "traces_status_ck",
           "value": "\"traces\".\"status\" in ('uploading', 'processing', 'draft', 'published', 'quarantined', 'removed', 'failed')"
@@ -3924,6 +2978,12 @@
         "tos_accepted_at": {
           "name": "tos_accepted_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tos_version": {
+          "name": "tos_version",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

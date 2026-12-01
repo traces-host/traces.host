@@ -7,7 +7,7 @@ import { type DisplaySummary, sessionKey } from "../core/sessions.js";
 import { UPLOAD_CONCURRENCY } from "../core/upload.js";
 import { formatBytes } from "../util/format.js";
 import { mapPool, TaskQueue } from "../util/pool.js";
-import { Confirm, type LoginState } from "./Confirm.js";
+import { Confirm, IDLE_TERMS, type LoginState, type TermsState } from "./Confirm.js";
 import { Pager } from "./Pager.js";
 import { Picker } from "./Picker.js";
 import { Review, type ReviewItem, uploadable } from "./Review.js";
@@ -60,6 +60,7 @@ export function App({ deps }: { deps: TuiDeps }) {
   const [loggedIn, setLoggedIn] = useState(false);
   const [login, setLogin] = useState<LoginState>({ running: false, prompt: null, error: null });
   const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [terms, setTerms] = useState<TermsState>(IDLE_TERMS);
 
   const queue = useRef(new TaskQueue(4));
   const requested = useRef(new Set<string>());
@@ -335,6 +336,54 @@ export function App({ deps }: { deps: TuiDeps }) {
     });
   };
 
+  // Publishing needs the current Terms accepted: check (fresh GET /me) before any upload starts.
+  const requestStart = () => {
+    if (!publish || !deps.termsToAccept) {
+      startUpload();
+      return;
+    }
+    setTerms({ links: null, busy: true, message: null });
+    deps.termsToAccept().then(
+      (links) => {
+        if (!mounted.current) return;
+        if (links) {
+          setTerms({ links, busy: false, message: null });
+        } else {
+          setTerms(IDLE_TERMS);
+          startUpload();
+        }
+      },
+      (e) =>
+        mounted.current &&
+        setTerms({
+          links: null,
+          busy: false,
+          message: `Could not check whether you accepted the Terms: ${errMessage(e)}`,
+        }),
+    );
+  };
+
+  const acceptTermsAndStart = () => {
+    if (!deps.acceptTerms) return;
+    setTerms((s) => ({ ...s, busy: true, message: null }));
+    deps.acceptTerms().then(
+      () => {
+        if (!mounted.current) return;
+        setTerms(IDLE_TERMS);
+        startUpload();
+      },
+      (e) => mounted.current && setTerms((s) => ({ ...s, busy: false, message: errMessage(e) })),
+    );
+  };
+
+  const declineTerms = () =>
+    setTerms({
+      links: null,
+      busy: false,
+      message:
+        "Terms not accepted; nothing was published. Switch to Private draft (tab) to upload drafts.",
+    });
+
   // ---- NER prompt screen input ----
   useInput(
     (input, key) => {
@@ -467,12 +516,21 @@ export function App({ deps }: { deps: TuiDeps }) {
             void deps.acceptDisclaimer().then(() => setNeedsDisclaimer(false));
           }}
           onLogin={doLogin}
-          onTogglePublish={() => setPublish((p) => !p)}
+          onTogglePublish={() => {
+            setPublish((p) => !p);
+            setTerms(IDLE_TERMS);
+          }}
           collection={collection}
           collections={collections}
           onCycleCollection={deps.listCollections ? cycleCollection : undefined}
-          onStart={startUpload}
-          onBack={() => setScreen("review")}
+          onStart={requestStart}
+          terms={terms}
+          onAcceptTerms={acceptTermsAndStart}
+          onDeclineTerms={declineTerms}
+          onBack={() => {
+            setTerms(IDLE_TERMS);
+            setScreen("review");
+          }}
           onQuit={exit}
         />
       );

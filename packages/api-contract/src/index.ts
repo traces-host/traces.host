@@ -48,8 +48,18 @@ export const Me = PublicUser.extend({
   role: z.enum(["user", "admin"]),
   canVote: z.boolean(),
   tosAcceptedAt: z.string().nullable(),
+  /** Terms version the user last accepted (null: never, or only an unversioned acceptance). */
+  tosVersion: z.string().nullable().optional(),
+  /** Current Terms version; publishing requires `tosVersion === termsVersion`. */
+  termsVersion: z.string().optional(),
+  /** Whether the user accepted the current Terms (absent on servers that predate versioning). */
+  termsAccepted: z.boolean().optional(),
 });
 export type Me = z.infer<typeof Me>;
+
+/** POST /me/terms: accept the Terms of Service, Disclaimer and Privacy notice at `version`. */
+export const AcceptTermsRequest = z.object({ version: z.string().min(1).max(40) });
+export type AcceptTermsRequest = z.infer<typeof AcceptTermsRequest>;
 
 // ---------- CLI bootstrap ----------
 export const CliConfig = z.object({
@@ -572,6 +582,7 @@ export type DownloadResponse = z.infer<typeof DownloadResponse>;
 /** Route table (used for docs and typed clients). */
 export const ROUTES = {
   me: "/me",
+  acceptTerms: "/me/terms",
   cliConfig: "/cli/config",
   deviceStart: "/cli/device/start",
   devicePoll: "/cli/device/poll",

@@ -1,4 +1,4 @@
-import { toTraceCard } from "@traces-host/core-server";
+import { hasAcceptedTerms, toTraceCard } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCommand } from "@/components/copy-command";
@@ -46,10 +46,10 @@ export default async function DraftsPage() {
           </>
         }
       />
-      {!user.tosAcceptedAt ? (
+      {!hasAcceptedTerms(user) ? (
         <Callout tone="warn">
           <p>
-            Before publishing, review and accept the{" "}
+            Before publishing, review and accept the current{" "}
             <Link href="/settings/account" className="font-medium underline">
               Terms and Disclaimer
             </Link>

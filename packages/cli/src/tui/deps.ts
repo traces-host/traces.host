@@ -15,6 +15,7 @@ import type { CliContext } from "../core/context.js";
 import { loadNer, nerModelInfo, prepareTrace, RedactionContext } from "../core/redaction.js";
 import { discover, SummaryCache, sessionState } from "../core/sessions.js";
 import type { LocalState } from "../core/state.js";
+import { acceptTerms, needsTermsAcceptance, termsLinks } from "../core/terms.js";
 import { uploadPrepared } from "../core/upload.js";
 import type { NerReadiness, TuiDeps } from "./types.js";
 
@@ -76,6 +77,7 @@ export async function createTuiDeps(
   const nerModel = nerModelInfo(model);
   // Naming the model on the command line is an explicit ask, so it is offered even if declined before.
   const declined = () => state.nerDeclined.includes(model) && opts.nerModel === undefined;
+  let termsVersion: string | undefined;
 
   return {
     warnings,
@@ -147,6 +149,16 @@ export async function createTuiDeps(
       state = await ctx.state.update((s) => {
         s.disclaimerAcceptedAt = new Date().toISOString();
       });
+    },
+    async termsToAccept() {
+      // A fresh GET /me (not the best-effort background one): errors surface instead of skipping.
+      const me = await fetchMe(ctx.client);
+      if (!needsTermsAcceptance(me)) return null;
+      termsVersion = me.termsVersion;
+      return termsLinks(ctx.client.origin);
+    },
+    async acceptTerms() {
+      await acceptTerms(ctx.client, termsVersion);
     },
     upload: (p, publish, onProgress, collection) =>
       uploadPrepared(p, {

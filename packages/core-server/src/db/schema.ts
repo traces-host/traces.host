@@ -70,6 +70,8 @@ export const users = pgTable(
     bannedAt: ts("banned_at"),
     banReason: text("ban_reason"),
     tosAcceptedAt: ts("tos_accepted_at"),
+    /** TERMS_VERSION accepted at `tos_accepted_at` (null: never, or an unversioned acceptance). */
+    tosVersion: text("tos_version"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
@@ -80,6 +82,18 @@ export const users = pgTable(
     check("users_role_ck", sql`${t.role} in ('user', 'admin')`),
   ],
 );
+
+/**
+ * GitHub accounts whose traces.host account was banned and then deleted. Signing up again with
+ * the same GitHub account recreates the user already banned; unbanning removes the row.
+ */
+export const bannedGithubAccounts = pgTable("banned_github_accounts", {
+  /** Numeric GitHub id as text. */
+  githubId: text("github_id").primaryKey(),
+  banReason: text("ban_reason"),
+  bannedAt: ts("banned_at").notNull(),
+  createdAt: createdAt(),
+});
 
 // ---------------------------------------------------------------- traces
 export const traces = pgTable(
@@ -156,6 +170,12 @@ export const traces = pgTable(
     statusBeforeQuarantine: text("status_before_quarantine").$type<TraceStatusValue>(),
     quarantinedAt: ts("quarantined_at"),
     removedReason: text("removed_reason"),
+    /** When a moderator removed the trace (starts the content-retention clock). */
+    removedAt: ts("removed_at"),
+    /** Set by an admin to keep a removed trace's content past the retention period. */
+    legalHoldAt: ts("legal_hold_at"),
+    /** Content (blobs, search index, text columns) of a removed trace was purged; the row stays. */
+    contentPurgedAt: ts("content_purged_at"),
     lastError: text("last_error"),
     // ranking (weighted sums U/D, raw counts, derived scores)
     upW: doublePrecision("up_w").notNull().default(0),

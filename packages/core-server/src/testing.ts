@@ -19,6 +19,7 @@ import type { Database } from "./db/client.js";
 import { MIGRATIONS_FOLDER } from "./db/migrations.js";
 import * as schema from "./db/schema.js";
 import { createJobRunner } from "./jobs.js";
+import { TERMS_VERSION } from "./legal.js";
 import type { Limits } from "./limits.js";
 import { silentLogger } from "./logger.js";
 import { MemoryJobQueue } from "./queue/memory.js";
@@ -229,11 +230,14 @@ export function gzipTrace(trace: unknown): { body: Buffer; sha256: string } {
 
 export const sourceKey = (s: string) => createHash("sha256").update(s).digest("hex");
 
-/** Creates a user through the Clerk webhook path. `eligible` backdates ages so they can vote. */
+/**
+ * Creates a user through the Clerk webhook path. `eligible` backdates ages so they can vote;
+ * `acceptedTerms` (default true) records acceptance of the current Terms, which publishing needs.
+ */
 export async function createUser(
   t: TestContext,
   username: string,
-  opts: { admin?: boolean; eligible?: boolean; reputation?: number } = {},
+  opts: { admin?: boolean; eligible?: boolean; reputation?: number; acceptedTerms?: boolean } = {},
 ): Promise<schema.UserRow> {
   const r = await t.services.users.upsertFromClerk({
     type: "user.created",
@@ -262,6 +266,10 @@ export async function createUser(
   if (opts.reputation !== undefined) {
     patch.reputation = opts.reputation;
     patch.repScore = opts.reputation;
+  }
+  if (opts.acceptedTerms !== false) {
+    patch.tosAcceptedAt = t.clock.now();
+    patch.tosVersion = TERMS_VERSION;
   }
   if (Object.keys(patch).length === 0) return r.user;
   const [u] = await t.db

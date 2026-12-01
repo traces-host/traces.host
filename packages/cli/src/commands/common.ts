@@ -1,3 +1,4 @@
+import type { Me } from "@traces-host/api-contract";
 import type { RedactionReport } from "@traces-host/redact";
 import { fetchMe } from "../core/auth.js";
 import type { NerModelChoice } from "../core/config.js";
@@ -27,6 +28,8 @@ export interface RedactionSetupOptions {
   allowDownloadPrompt: boolean;
   /** Fetch the GitHub username from /me (network). Otherwise use the cached one. */
   fetchGithub: boolean;
+  /** A /me response the caller already fetched (used instead of fetching it again). */
+  me?: Me;
 }
 
 /** Loads redact.toml, the GitHub username hint and (optionally) the local NER backend. */
@@ -38,7 +41,7 @@ export async function setupRedaction(
   const state = await ctx.state.read();
   let githubUsername = state.githubUsername;
   if (opts.fetchGithub) {
-    const me = await fetchMe(ctx.client);
+    const me = opts.me ?? (await fetchMe(ctx.client));
     githubUsername = me.username;
     if (state.githubUsername !== me.username) {
       await ctx.state.update((s) => {

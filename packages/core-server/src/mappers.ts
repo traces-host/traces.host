@@ -16,6 +16,7 @@ import type {
 } from "@traces-host/api-contract";
 import type { AgentId, RedactionCategory } from "@traces-host/format";
 import type { CollectionRow, ExportRow, TraceRow, UserRow } from "./db/schema.js";
+import { hasAcceptedTerms, TERMS_VERSION } from "./legal.js";
 
 export type AuthorFields = Pick<
   UserRow,
@@ -38,6 +39,9 @@ export function toMe(u: UserRow, canVote: boolean): Me {
     role: u.role,
     canVote,
     tosAcceptedAt: u.tosAcceptedAt?.toISOString() ?? null,
+    tosVersion: u.tosVersion,
+    termsVersion: TERMS_VERSION,
+    termsAccepted: hasAcceptedTerms(u),
   };
 }
 

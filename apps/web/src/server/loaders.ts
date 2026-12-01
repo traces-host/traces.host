@@ -15,6 +15,14 @@ export const loadTrace = cache(async (id: string) => {
   return { view, detail: toTraceDetail(view), viewer };
 });
 
+/** The owner's notice data for their own removed trace (null for anyone else, and for admins). */
+export const loadRemovedForOwner = cache(async (id: string) => {
+  const viewer = await getViewerOrNull();
+  if (!viewer || viewer.role === "admin") return null;
+  const services = await getServices();
+  return services.traces.getRemovedForOwner(id, viewer);
+});
+
 export const loadUserByUsername = cache(async (username: string) => {
   const services = await getServices();
   return services.users.getByUsername(username);

@@ -28,6 +28,12 @@ const AdminForm = z.discriminatedUnion("op", [
     note: z.string().max(500).optional(),
   }),
   z.object({
+    op: z.literal("legalHold"),
+    traceId: z.string().min(1),
+    hold: z.enum(["on", "off"]),
+    note: z.string().max(500).optional(),
+  }),
+  z.object({
     op: z.literal("quarantine"),
     traceId: z.string().min(1),
     note: z.string().min(1).max(500),
@@ -100,6 +106,11 @@ export async function adminAction(_prev: ActionState, form: FormData): Promise<A
       case "remove":
         await m.remove(input.traceId, viewer, input.reason, input.note);
         message = "Trace removed.";
+        break;
+      case "legalHold":
+        await m.setLegalHold(input.traceId, viewer, input.hold === "on", input.note);
+        message = input.hold === "on" ? "Legal hold placed." : "Legal hold lifted.";
+        revalidatePath(`/t/${input.traceId}`);
         break;
       case "quarantine":
         await m.quarantine(input.traceId, viewer, input.note);

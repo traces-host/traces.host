@@ -2,6 +2,7 @@ import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceContext } from "../context.js";
 import {
+  bannedGithubAccounts,
   collections,
   exportsTable,
   traces,
@@ -11,13 +12,15 @@ import {
   uploads,
   users,
 } from "../db/schema.js";
+import { conflict } from "../errors.js";
 import { newId } from "../ids.js";
+import { TERMS_VERSION } from "../legal.js";
 import { toMe, toPublicUser } from "../mappers.js";
 import { JOB_NAMES } from "../queue/jobs.js";
 import { canUserVote } from "../ranking/eligibility.js";
 import type { RankingService } from "../ranking/service.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { deleteBlobsQuietly, invalidateExportsForTraces } from "./shared.js";
+import { deleteBlobsQuietly, invalidateExportsForTraces, writeAudit } from "./shared.js";
 
 // ---- Clerk webhook payloads (only the fields we use; everything else passes through) ----
 
@@ -135,23 +138,51 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
         updatedAt: now,
         ...(role ? { role } : {}),
       };
+      const githubChanged = !existing || values.githubId !== existing.githubId;
+      // A GitHub account whose banned traces.host account was deleted comes back banned.
+      const priorBan =
+        githubChanged && values.githubId && !existing?.bannedAt
+          ? await tx.query.bannedGithubAccounts.findFirst({
+              where: eq(bannedGithubAccounts.githubId, values.githubId),
+            })
+          : undefined;
+      const banValues = priorBan
+        ? {
+            bannedAt: now,
+            banReason: `Previously banned GitHub account${priorBan.banReason ? `: ${priorBan.banReason}` : ""}`,
+          }
+        : {};
+      let row: UserRow;
       if (existing) {
-        const githubChanged = values.githubId !== existing.githubId;
-        const [row] = await tx
+        [row] = (await tx
           .update(users)
           .set({
             ...values,
+            ...banValues,
             ...(githubChanged ? { githubCreatedAt: null, githubCheckedAt: null } : {}),
           })
           .where(eq(users.id, id))
-          .returning();
-        return row!;
+          .returning()) as [UserRow];
+      } else {
+        [row] = (await tx
+          .insert(users)
+          .values({ id, clerkUserId: data.id, createdAt: now, ...values, ...banValues })
+          .returning()) as [UserRow];
       }
-      const [row] = await tx
-        .insert(users)
-        .values({ id, clerkUserId: data.id, createdAt: now, ...values })
-        .returning();
-      return row!;
+      if (priorBan) {
+        await writeAudit(
+          tx,
+          {
+            actorId: null,
+            action: "user.ban",
+            targetType: "user",
+            targetId: id,
+            details: { reason: banValues.banReason, automatic: true, githubId: values.githubId },
+          },
+          now,
+        );
+      }
+      return row;
     });
 
     if (user.githubId && !user.githubCreatedAt) {
@@ -166,6 +197,7 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
    */
   async function deleteUser(userId: string): Promise<void> {
     const now = clock.now();
+    const target = await getById(userId);
     const ownTraces = await db
       .select({ id: traces.id })
       .from(traces)
@@ -206,6 +238,21 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
                 where trace_id in (select id from traces where user_id = ${userId}) group by collection_id) x
           where c.id = x.collection_id and c.owner_id <> ${userId}`);
       }
+      // Deleting a banned account must not lift the ban: remember the GitHub account.
+      if (target?.bannedAt && target.githubId) {
+        await tx
+          .insert(bannedGithubAccounts)
+          .values({
+            githubId: target.githubId,
+            banReason: target.banReason,
+            bannedAt: target.bannedAt,
+            createdAt: now,
+          })
+          .onConflictDoUpdate({
+            target: bannedGithubAccounts.githubId,
+            set: { banReason: target.banReason, bannedAt: target.bannedAt },
+          });
+      }
       await tx.delete(users).where(eq(users.id, userId));
     });
 
@@ -221,11 +268,21 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
     await deleteBlobsQuietly(ctx, blobKeysToDelete);
   }
 
-  async function acceptTos(userId: string): Promise<UserRow> {
+  /**
+   * Records acceptance of the Terms, Disclaimer and Privacy notice. `version` is what the client
+   * showed the user; accepting anything but the current version is refused.
+   */
+  async function acceptTos(userId: string, version: string = TERMS_VERSION): Promise<UserRow> {
+    if (version !== TERMS_VERSION) {
+      throw conflict("The Terms have changed. Review the current version and accept again.", {
+        reason: "terms_outdated",
+        termsVersion: TERMS_VERSION,
+      });
+    }
     const now = clock.now();
     const [row] = await db
       .update(users)
-      .set({ tosAcceptedAt: now, updatedAt: now })
+      .set({ tosAcceptedAt: now, tosVersion: TERMS_VERSION, updatedAt: now })
       .where(eq(users.id, userId))
       .returning();
     if (!row) throw new Error(`user ${userId} not found`);
