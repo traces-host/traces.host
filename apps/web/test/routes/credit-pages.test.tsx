@@ -31,16 +31,23 @@ async function seedCreditHistory() {
   const root = await createUser(t, "root", { admin: true });
   admin.userId = root.id;
   const ada = await createUser(t, "ada");
-  await t.services.inferenceAdmin.updateSettings(admin, { creditUsdPerMtok: 1000 });
-  const usage = (sessionKey: string | null, tokens: number, costMicros: number) =>
+  await t.services.inferenceAdmin.updateSettings(admin, {
+    creditInputUsdPerMtok: 1000,
+    creditOutputUsdPerMtok: 1000,
+  });
+  const usage = (
+    sessionKey: string | null,
+    tokens: { input: number; output: number },
+    costMicros: number,
+  ) =>
     t.services.inference.recordUsage({
       userId: ada.id,
       modelId: "m",
       providerId: null,
       keyId: null,
       sessionKey,
-      inputTokens: tokens,
-      outputTokens: 0,
+      inputTokens: tokens.input,
+      outputTokens: tokens.output,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       costMicros,
@@ -49,14 +56,14 @@ async function seedCreditHistory() {
       durationMs: 10,
       startedAt: t.clock.now(),
     });
-  await usage(sourceKey("tc"), 1200, 0);
+  await usage(sourceKey("tc"), { input: 1000, output: 200 }, 0);
   const { traceId } = await uploadTrace(
     t,
     ada.id,
     makeTrace({ agent: "traces-code", tokens: { input: 1000, output: 200 } }),
     { publish: true, agent: "traces-code", key: "tc" },
   );
-  await usage(null, 1, 1_000_000);
+  await usage(null, { input: 1, output: 0 }, 1_000_000);
   await t.services.traces.delete(traceId, { userId: ada.id, role: "user" });
   await t.services.creditAdmin.grant(admin, ada.id, { usd: 3, note: "thanks" });
   return { ada, traceId };
@@ -69,8 +76,10 @@ describe("credit pages", () => {
     const html = renderToStaticMarkup(
       await AdminInferencePage({ searchParams: Promise.resolve({ creditUser: "@ada" }) }),
     );
-    expect(html).toContain('name="creditUsdPerMtok"');
-    expect(html).toContain('value="1000"');
+    expect(html).toContain('name="creditInputUsdPerMtok"');
+    expect(html).toContain('name="creditOutputUsdPerMtok"');
+    expect(html.match(/value="1000"/g)).toHaveLength(2);
+    expect(html).toContain("1k input + 200 output tokens counted");
     // Per-user panel: balance $3.00, debt $0.40, lots, history and the user's flags.
     expect(html).toContain("@ada");
     expect(html).toContain("$3.00");

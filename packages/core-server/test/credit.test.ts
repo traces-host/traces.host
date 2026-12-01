@@ -1,11 +1,21 @@
 /**
  * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
  *
- * The credit rate is 10 USD per 1M counted tokens throughout, i.e. 10 micro-USD per token, so a
- * session the gateway served 1000 input + 200 output tokens earns 12 000 micro-USD.
+ * Both credit rates (input and output) are 10 USD per 1M counted tokens unless a test says
+ * otherwise, i.e. 10 micro-USD per token, so a session the gateway served 1000 input + 200 output
+ * tokens earns 12 000 micro-USD.
  */
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { and, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MIGRATIONS_FOLDER } from "../src/db/migrations.js";
 import { schema } from "../src/index.js";
 import {
   bpsOf,
@@ -13,6 +23,7 @@ import {
   CREDIT_RULES,
   clawbackAmount,
   countedTokens,
+  creditEarningOn,
   earnForTrace,
   effectiveDebt,
   grossCredit,
@@ -50,7 +61,11 @@ afterEach(() => t.close());
 // ------------------------------------------------------------------ helpers
 
 async function enableCredit(patch: SettingsPatch = {}) {
-  await t.services.inferenceAdmin.updateSettings(admin, { creditUsdPerMtok: RATE_USD, ...patch });
+  await t.services.inferenceAdmin.updateSettings(admin, {
+    creditInputUsdPerMtok: RATE_USD,
+    creditOutputUsdPerMtok: RATE_USD,
+    ...patch,
+  });
 }
 
 /** The gateway recording one request for a session (`key` is the raw session key). */
@@ -156,25 +171,72 @@ async function makeDebt(v: V, key: string) {
 // ------------------------------------------------------------------ pure helpers
 
 describe("pure helpers", () => {
-  it("counts min(claimed, verified), and nothing without verified totals", () => {
+  it("counts min(claimed, verified) per token type, and nothing without verified totals", () => {
     const v = { inputTokens: 500, outputTokens: 100 };
-    expect(countedTokens({ inputTokens: 1000, outputTokens: 200 }, v)).toBe(600);
-    expect(countedTokens({ inputTokens: 100, outputTokens: 20 }, v)).toBe(120);
-    expect(countedTokens({ inputTokens: null, outputTokens: 30 }, v)).toBe(30);
-    expect(countedTokens({ inputTokens: 1000, outputTokens: 200 }, null)).toBe(0);
-    expect(countedTokens({ inputTokens: -5, outputTokens: Number.NaN }, v)).toBe(0);
+    expect(countedTokens({ inputTokens: 1000, outputTokens: 200 }, v)).toEqual({
+      input: 500,
+      output: 100,
+    });
+    expect(countedTokens({ inputTokens: 100, outputTokens: 20 }, v)).toEqual({
+      input: 100,
+      output: 20,
+    });
+    expect(countedTokens({ inputTokens: null, outputTokens: 30 }, v)).toEqual({
+      input: 0,
+      output: 30,
+    });
+    // Each type is bounded on its own: claimed output beyond verified output doesn't borrow the
+    // unclaimed verified input (a combined min would have counted 600 here).
+    expect(countedTokens({ inputTokens: 100, outputTokens: 500 }, v)).toEqual({
+      input: 100,
+      output: 100,
+    });
+    expect(countedTokens({ inputTokens: 1000, outputTokens: 200 }, null)).toEqual({
+      input: 0,
+      output: 0,
+    });
+    expect(countedTokens({ inputTokens: -5, outputTokens: Number.NaN }, v)).toEqual({
+      input: 0,
+      output: 0,
+    });
   });
 
-  it("floors the gross grant exactly, even for huge numbers", () => {
-    expect(grossCredit(10_000_000, 1200)).toBe(12_000);
-    expect(grossCredit(3_000_000, 333)).toBe(999); // 999.000 exactly
-    expect(grossCredit(3_333_333, 1)).toBe(3); // 3.333333 → 3
-    expect(grossCredit(999_999, 1)).toBe(0);
-    expect(grossCredit(null, 1000)).toBe(0);
-    expect(grossCredit(0, 1000)).toBe(0);
-    expect(grossCredit(15_000_000, 0)).toBe(0);
+  it("is on when either rate is positive", () => {
+    expect(creditEarningOn({ inputMicrosPerMtok: null, outputMicrosPerMtok: null })).toBe(false);
+    expect(creditEarningOn({ inputMicrosPerMtok: 0, outputMicrosPerMtok: 0 })).toBe(false);
+    expect(creditEarningOn({ inputMicrosPerMtok: 1, outputMicrosPerMtok: null })).toBe(true);
+    expect(creditEarningOn({ inputMicrosPerMtok: null, outputMicrosPerMtok: 1 })).toBe(true);
+  });
+
+  it("adds the input and output amounts, then floors once, exactly even for huge numbers", () => {
+    const same = (r: number | null) => ({ inputMicrosPerMtok: r, outputMicrosPerMtok: r });
+    const tok = (input: number, output: number) => ({ input, output });
+    expect(grossCredit(same(10_000_000), tok(1000, 200))).toBe(12_000);
+    expect(grossCredit(same(3_000_000), tok(300, 33))).toBe(999); // 999.000 exactly
+    expect(grossCredit(same(3_333_333), tok(1, 0))).toBe(3); // 3.333333 → 3
+    expect(grossCredit(same(999_999), tok(1, 0))).toBe(0);
+    expect(grossCredit(same(null), tok(1000, 0))).toBe(0);
+    expect(grossCredit(same(0), tok(1000, 0))).toBe(0);
+    expect(grossCredit(same(15_000_000), tok(0, 0))).toBe(0);
+    // Different rates: 1000 × $3 + 200 × $15 per 1M = 3000 + 3000 micro-USD.
+    const split = { inputMicrosPerMtok: 3_000_000, outputMicrosPerMtok: 15_000_000 };
+    expect(grossCredit(split, tok(1000, 200))).toBe(6000);
+    // Only one rate set: the other type earns nothing.
+    expect(
+      grossCredit({ inputMicrosPerMtok: null, outputMicrosPerMtok: 15_000_000 }, tok(1000, 200)),
+    ).toBe(3000);
+    expect(
+      grossCredit({ inputMicrosPerMtok: 3_000_000, outputMicrosPerMtok: 0 }, tok(1000, 200)),
+    ).toBe(3000);
+    // One floor of the sum, not one per type: 0.5 + 0.5 micro-USD = 1, not 0 + 0.
+    expect(
+      grossCredit({ inputMicrosPerMtok: 500_000, outputMicrosPerMtok: 500_000 }, tok(1, 1)),
+    ).toBe(1);
     // 15 USD/Mtok × 10^12 tokens = 15 000 000 000 000 micro-USD, beyond 2^53 / 1e6 precision.
-    expect(grossCredit(15_000_000, 1_000_000_000_000)).toBe(15_000_000_000_000);
+    expect(grossCredit(same(15_000_000), tok(1_000_000_000_000, 0))).toBe(15_000_000_000_000);
+    expect(grossCredit(same(15_000_000), tok(500_000_000_000, 500_000_000_000))).toBe(
+      15_000_000_000_000,
+    );
   });
 
   it("rounds clawback shares half up", () => {
@@ -321,6 +383,8 @@ describe("earning", () => {
       kind: "earn",
       traceId: id,
       tokens: 1200,
+      inputTokens: 1000,
+      outputTokens: 200,
       amountMicros: 12_000,
       lotId: lot!.id,
       actorId: null,
@@ -345,6 +409,50 @@ describe("earning", () => {
       [a, 600, 6000],
       [b, 120, 1200],
     ]);
+  });
+
+  it("bounds input and output by their own verified totals", async () => {
+    // Verified 500 input + 100 output; the trace claims 100 input + 500 output. A combined min
+    // would count 600; per type it is min(100, 500) + min(500, 100) = 200.
+    await serve(alice.userId, "traces-code:s", 500, 100);
+    await upload(alice.userId, "traces-code:s", { input: 100, output: 500 }, { publish: true });
+    expect((await events(alice.userId))[0]).toMatchObject({
+      tokens: 200,
+      inputTokens: 100,
+      outputTokens: 100,
+      amountMicros: 2000,
+    });
+  });
+
+  it("earns the input and output amounts at their own rates, added together", async () => {
+    // $3 per 1M input, $15 per 1M output: 1000 × 3 + 200 × 15 = 6000 micro-USD.
+    await enableCredit({ creditInputUsdPerMtok: 3, creditOutputUsdPerMtok: 15 });
+    const id = await earnSession(alice, "traces-code:s");
+    expect((await events(alice.userId))[0]).toMatchObject({
+      traceId: id,
+      tokens: 1200,
+      inputTokens: 1000,
+      outputTokens: 200,
+      amountMicros: 6000,
+    });
+    // An update earns only the new amount: verified now 1500 + 300 → 4500 + 4500 = 9000 total.
+    await serve(alice.userId, "traces-code:s", 500, 100);
+    await upload(alice.userId, "traces-code:s", { input: 1500, output: 300 }, { publish: true });
+    expect((await events(alice.userId)).map((e) => e.amountMicros)).toEqual([6000, 3000]);
+  });
+
+  it("earns from one token type when only that rate is set", async () => {
+    await enableCredit({ creditInputUsdPerMtok: null, creditOutputUsdPerMtok: 15 });
+    await earnSession(alice, "traces-code:out"); // 200 × 15
+    await enableCredit({ creditInputUsdPerMtok: 3, creditOutputUsdPerMtok: 0 });
+    await earnSession(alice, "traces-code:in"); // 1000 × 3
+    expect((await events(alice.userId)).map((e) => [e.tokens, e.amountMicros])).toEqual([
+      [1200, 3000],
+      [1200, 3000],
+    ]);
+    // Input-only rate, output-only session: nothing to earn, no event.
+    await earnSession(alice, "traces-code:none", { input: 0, output: 500 });
+    expect(await events(alice.userId)).toHaveLength(2);
   });
 
   it("counts uncached input and output only; error rows and session-less requests verify nothing", async () => {
@@ -398,7 +506,10 @@ describe("earning", () => {
     expect(await events(bob.userId)).toEqual([]);
 
     // Earning switched off.
-    await t.services.inferenceAdmin.updateSettings(admin, { creditUsdPerMtok: null });
+    await t.services.inferenceAdmin.updateSettings(admin, {
+      creditInputUsdPerMtok: null,
+      creditOutputUsdPerMtok: 0,
+    });
     await serve(alice.userId, "traces-code:off", 1000, 200);
     await upload(alice.userId, "traces-code:off", { input: 1000, output: 200 }, { publish: true });
     expect(await events(alice.userId)).toEqual([]);
@@ -1233,22 +1344,37 @@ describe("admin credit tools", () => {
 
   it("saves credit settings (audited and validated)", async () => {
     const s = await t.services.inferenceAdmin.updateSettings(admin, {
-      creditUsdPerMtok: 2.5,
+      creditInputUsdPerMtok: 2.5,
+      creditOutputUsdPerMtok: 12.5,
       creditMaxPerTraceUsd: 1,
       creditMaxPerWeekUsd: 5,
       creditMaxBalanceUsd: 20,
     });
     expect(s).toMatchObject({
-      creditMicrosPerMtok: 2_500_000,
+      creditInputMicrosPerMtok: 2_500_000,
+      creditOutputMicrosPerMtok: 12_500_000,
       creditMaxPerTraceMicros: 1_000_000,
       creditMaxPerWeekMicros: 5_000_000,
       creditMaxBalanceMicros: 20_000_000,
     });
     const [a] = (await audits("inference.settings.update")).slice(-1);
-    expect(a!.details).toMatchObject({ creditUsdPerMtok: 2.5, creditMaxBalanceUsd: 20 });
+    expect(a!.details).toMatchObject({
+      creditInputUsdPerMtok: 2.5,
+      creditOutputUsdPerMtok: 12.5,
+      creditMaxBalanceUsd: 20,
+    });
     await expect(
-      t.services.inferenceAdmin.updateSettings(admin, { creditUsdPerMtok: -1 }),
-    ).rejects.toThrow(/Credit rate/);
+      t.services.inferenceAdmin.updateSettings(admin, { creditInputUsdPerMtok: -1 }),
+    ).rejects.toThrow(/Input credit rate/);
+    await expect(
+      t.services.inferenceAdmin.updateSettings(admin, { creditOutputUsdPerMtok: -1 }),
+    ).rejects.toThrow(/Output credit rate/);
+    // Changing one rate leaves the other alone.
+    await t.services.inferenceAdmin.updateSettings(admin, { creditOutputUsdPerMtok: null });
+    expect(await t.services.inference.loadSettings()).toMatchObject({
+      creditInputMicrosPerMtok: 2_500_000,
+      creditOutputMicrosPerMtok: null,
+    });
     await t.services.inferenceAdmin.updateSettings(admin, { creditMaxBalanceUsd: null });
     expect((await t.services.inference.loadSettings()).creditMaxBalanceMicros).toBeNull();
   });
@@ -1531,5 +1657,54 @@ describe("cleanup", () => {
       .from(schema.inferenceCreditFlags)
       .where(and(eq(schema.inferenceCreditFlags.id, f!.id)));
     expect(after).toMatchObject({ status: "reviewed", reviewedBy: null });
+  });
+});
+
+// ------------------------------------------------------------------ migration
+
+describe("0009_credit_split_rates migration", () => {
+  /** Migrates a fresh database up to (and including) `lastTag`, using a trimmed copy of the journal. */
+  async function migrateUpTo(pg: PGlite, lastTag: string) {
+    const dir = await mkdtemp(join(tmpdir(), "credit-migration-"));
+    try {
+      await cp(MIGRATIONS_FOLDER, dir, { recursive: true });
+      const journalPath = join(dir, "meta", "_journal.json");
+      const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+        entries: { tag: string }[];
+      };
+      const end = journal.entries.findIndex((e) => e.tag === lastTag);
+      expect(end).toBeGreaterThanOrEqual(0);
+      journal.entries = journal.entries.slice(0, end + 1);
+      await writeFile(journalPath, JSON.stringify(journal));
+      await migrate(drizzle(pg), { migrationsFolder: dir });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("copies the single earn rate into both the input and the output rate", async () => {
+    const pg = await PGlite.create({ extensions: { pg_trgm, unaccent } });
+    try {
+      await migrateUpTo(pg, "0008_credit");
+      // The singleton row is seeded by an earlier migration.
+      await pg.query(
+        "update inference_settings set credit_micros_per_mtok = 7500000, credit_max_per_trace_micros = 42 where id = 1",
+      );
+      await migrate(drizzle(pg), { migrationsFolder: MIGRATIONS_FOLDER });
+      const { rows } = await pg.query<Record<string, unknown>>(
+        "select * from inference_settings where id = 1",
+      );
+      expect(rows[0]).toMatchObject({
+        credit_input_micros_per_mtok: 7_500_000,
+        credit_output_micros_per_mtok: 7_500_000,
+        credit_max_per_trace_micros: 42,
+      });
+      expect(rows[0]).not.toHaveProperty("credit_micros_per_mtok");
+      await expect(
+        pg.query("update inference_settings set credit_output_micros_per_mtok = -1"),
+      ).rejects.toThrow(/inference_settings_credit_ck/);
+    } finally {
+      await pg.close();
+    }
   });
 });

@@ -447,7 +447,8 @@ export default async function AdminInferencePage({ searchParams }: Props) {
       >
         <CreditSettingsForm
           settings={{
-            creditMicrosPerMtok: settings.creditMicrosPerMtok,
+            creditInputMicrosPerMtok: settings.creditInputMicrosPerMtok,
+            creditOutputMicrosPerMtok: settings.creditOutputMicrosPerMtok,
             creditMaxPerTraceMicros: settings.creditMaxPerTraceMicros,
             creditMaxPerWeekMicros: settings.creditMaxPerWeekMicros,
             creditMaxBalanceMicros: settings.creditMaxBalanceMicros,

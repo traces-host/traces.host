@@ -219,7 +219,8 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
   defaultLimit5hMicros: null,
   defaultLimitWeekMicros: null,
   maxConcurrentRequests: 4,
-  creditMicrosPerMtok: null,
+  creditInputMicrosPerMtok: null,
+  creditOutputMicrosPerMtok: null,
   creditMaxPerTraceMicros: null,
   creditMaxPerWeekMicros: null,
   creditMaxBalanceMicros: null,
@@ -647,8 +648,12 @@ export interface SettingsPatch {
   defaultLimit5hUsd?: number | null;
   defaultLimitWeekUsd?: number | null;
   maxConcurrentRequests?: number;
-  /** Credit earned per 1M counted tokens, USD (null = earning off). */
-  creditUsdPerMtok?: number | null;
+  /**
+   * Credit earned per 1M counted input / output tokens, USD. The two amounts add up; null counts
+   * as 0, and earning is off when both are null or 0.
+   */
+  creditInputUsdPerMtok?: number | null;
+  creditOutputUsdPerMtok?: number | null;
   /** Caps in USD (null = no cap). */
   creditMaxPerTraceUsd?: number | null;
   creditMaxPerWeekUsd?: number | null;
@@ -734,8 +739,16 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
         1,
         64,
       );
-    if (patch.creditUsdPerMtok !== undefined)
-      set.creditMicrosPerMtok = usdToMicrosChecked("Credit rate", patch.creditUsdPerMtok);
+    if (patch.creditInputUsdPerMtok !== undefined)
+      set.creditInputMicrosPerMtok = usdToMicrosChecked(
+        "Input credit rate",
+        patch.creditInputUsdPerMtok,
+      );
+    if (patch.creditOutputUsdPerMtok !== undefined)
+      set.creditOutputMicrosPerMtok = usdToMicrosChecked(
+        "Output credit rate",
+        patch.creditOutputUsdPerMtok,
+      );
     if (patch.creditMaxPerTraceUsd !== undefined)
       set.creditMaxPerTraceMicros = usdToMicrosChecked(
         "Credit cap per trace",

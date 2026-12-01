@@ -94,9 +94,12 @@ async function tracesCodeTrace(userId: string, opts: { publish: boolean; key?: s
   return r.traceId;
 }
 
-/** $1000 per 1M counted tokens: the 1,200-token fixture earns $1.20. */
+/** $1000 per 1M counted input and output tokens: the 1,000 + 200-token fixture earns $1.20. */
 async function enableEarning() {
-  await t.services.inferenceAdmin.updateSettings(admin, { creditUsdPerMtok: 1000 });
+  await t.services.inferenceAdmin.updateSettings(admin, {
+    creditInputUsdPerMtok: 1000,
+    creditOutputUsdPerMtok: 1000,
+  });
 }
 
 const auditActions = async (userId: string) =>
@@ -109,7 +112,7 @@ describe("admin → Inference credit ops", () => {
     const ada = await createUser(t, "ada");
     await userAndSignIn(t, "mallory");
     const ops: Record<string, string>[] = [
-      { op: "creditSettings", creditUsdPerMtok: "1" },
+      { op: "creditSettings", creditInputUsdPerMtok: "1", creditOutputUsdPerMtok: "5" },
       { op: "creditGrant", userId: ada.id, usd: "5" },
       { op: "creditRevoke", userId: ada.id },
       { op: "creditClearDebt", userId: ada.id },
@@ -123,7 +126,7 @@ describe("admin → Inference credit ops", () => {
     }
   });
 
-  it("saves credit settings: USD rate and caps, blank = off / no cap", async () => {
+  it("saves credit settings: input and output USD rates and caps, blank = off / no cap", async () => {
     await signInAdmin();
     // The credit form leaves the other settings alone.
     await t.services.inferenceAdmin.updateSettings(admin, {
@@ -134,7 +137,8 @@ describe("admin → Inference credit ops", () => {
       IDLE,
       form({
         op: "creditSettings",
-        creditUsdPerMtok: "0.5",
+        creditInputUsdPerMtok: "0.5",
+        creditOutputUsdPerMtok: "$2.25",
         creditMaxPerTraceUsd: "$2",
         creditMaxPerWeekUsd: "10",
         creditMaxBalanceUsd: "",
@@ -143,7 +147,8 @@ describe("admin → Inference credit ops", () => {
     expect(r).toEqual({ status: "ok", message: "Credit settings saved." });
     expect(revalidatePath).toHaveBeenCalledWith("/admin/inference");
     expect(await t.services.inferenceAdmin.getSettings(admin)).toMatchObject({
-      creditMicrosPerMtok: 500_000,
+      creditInputMicrosPerMtok: 500_000,
+      creditOutputMicrosPerMtok: 2_250_000,
       creditMaxPerTraceMicros: 2_000_000,
       creditMaxPerWeekMicros: 10_000_000,
       creditMaxBalanceMicros: null,
@@ -151,15 +156,18 @@ describe("admin → Inference credit ops", () => {
     // Blank everything: earning off, no caps.
     await inferenceAction(IDLE, form({ op: "creditSettings" }));
     expect(await t.services.inferenceAdmin.getSettings(admin)).toMatchObject({
-      creditMicrosPerMtok: null,
+      creditInputMicrosPerMtok: null,
+      creditOutputMicrosPerMtok: null,
       creditMaxPerTraceMicros: null,
     });
     expect(await t.services.inferenceAdmin.getSettings(admin)).toMatchObject({
       enabled: true,
       maxConcurrentRequests: 7,
     });
-    const bad = await inferenceAction(IDLE, form({ op: "creditSettings", creditUsdPerMtok: "-1" }));
-    expect(bad.status).toBe("error");
+    for (const field of ["creditInputUsdPerMtok", "creditOutputUsdPerMtok"]) {
+      const bad = await inferenceAction(IDLE, form({ op: "creditSettings", [field]: "-1" }));
+      expect(bad.status).toBe("error");
+    }
     expect((await t.services.moderation.auditTrail(admin)).map((a) => a.action)).toContain(
       "inference.settings.update",
     );

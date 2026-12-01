@@ -80,7 +80,8 @@ export interface UserLimitView {
 }
 
 export interface CreditSettingsView {
-  creditMicrosPerMtok: number | null;
+  creditInputMicrosPerMtok: number | null;
+  creditOutputMicrosPerMtok: number | null;
   creditMaxPerTraceMicros: number | null;
   creditMaxPerWeekMicros: number | null;
   creditMaxBalanceMicros: number | null;
@@ -791,10 +792,18 @@ export function CreditSettingsForm({ settings }: { settings: CreditSettingsView 
       <div className="flex basis-full flex-col gap-4 pb-2">
         <div className="grid w-full gap-4 sm:grid-cols-2">
           <TextField
-            name="creditUsdPerMtok"
-            label="Earn rate (USD per 1M tokens)"
-            hint="Counted tokens: uncached input + output, bounded by what the gateway served. Blank = earning off."
-            defaultValue={usdInput(settings.creditMicrosPerMtok)}
+            name="creditInputUsdPerMtok"
+            label="Input earn rate (USD per 1M tokens)"
+            hint="Uncached input tokens, bounded by the input the gateway served. Blank = input earns nothing."
+            defaultValue={usdInput(settings.creditInputMicrosPerMtok)}
+            inputMode="decimal"
+            placeholder="Off"
+          />
+          <TextField
+            name="creditOutputUsdPerMtok"
+            label="Output earn rate (USD per 1M tokens)"
+            hint="Output tokens (reasoning included), bounded by the output the gateway served. The two amounts add up; both blank = earning off."
+            defaultValue={usdInput(settings.creditOutputMicrosPerMtok)}
             inputMode="decimal"
             placeholder="Off"
           />

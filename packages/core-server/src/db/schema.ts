@@ -683,8 +683,12 @@ export const inferenceSettings = pgTable(
     defaultLimit5hMicros: bigint("default_limit_5h_micros", { mode: "number" }),
     defaultLimitWeekMicros: bigint("default_limit_week_micros", { mode: "number" }),
     maxConcurrentRequests: integer("max_concurrent_requests").notNull().default(4),
-    /** Credit earned per 1M counted tokens of a published Traces Code trace (null = earning off). */
-    creditMicrosPerMtok: bigint("credit_micros_per_mtok", { mode: "number" }),
+    /**
+     * Credit earned per 1M counted input / output tokens of a published Traces Code trace. The two
+     * amounts add up; null counts as 0, and earning is off when both are null or 0.
+     */
+    creditInputMicrosPerMtok: bigint("credit_input_micros_per_mtok", { mode: "number" }),
+    creditOutputMicrosPerMtok: bigint("credit_output_micros_per_mtok", { mode: "number" }),
     /** Most a session can earn in total (null = no cap). */
     creditMaxPerTraceMicros: bigint("credit_max_per_trace_micros", { mode: "number" }),
     /** Most a user can earn in a rolling 7 days (null = no cap). */
@@ -699,7 +703,7 @@ export const inferenceSettings = pgTable(
     check("inference_settings_concurrency_ck", sql`${t.maxConcurrentRequests} between 1 and 64`),
     check(
       "inference_settings_credit_ck",
-      sql`coalesce(${t.creditMicrosPerMtok}, 0) >= 0 and coalesce(${t.creditMaxPerTraceMicros}, 0) >= 0 and coalesce(${t.creditMaxPerWeekMicros}, 0) >= 0 and coalesce(${t.creditMaxBalanceMicros}, 0) >= 0`,
+      sql`coalesce(${t.creditInputMicrosPerMtok}, 0) >= 0 and coalesce(${t.creditOutputMicrosPerMtok}, 0) >= 0 and coalesce(${t.creditMaxPerTraceMicros}, 0) >= 0 and coalesce(${t.creditMaxPerWeekMicros}, 0) >= 0 and coalesce(${t.creditMaxBalanceMicros}, 0) >= 0`,
     ),
   ],
 );
@@ -983,8 +987,11 @@ export const inferenceCreditEvents = pgTable(
     sourceKeyHash: text("source_key_hash"),
     /** The lot an `expire` or `admin_revoke` (or the lot an `earn` / `admin_grant` created). */
     lotId: text("lot_id"),
-    /** Counted tokens (`earn` only). */
+    /** Counted tokens, input + output (`earn` only). */
     tokens: bigint("tokens", { mode: "number" }),
+    /** The counted input / output split of `tokens` (`earn` only; null on events before the split). */
+    inputTokens: bigint("input_tokens", { mode: "number" }),
+    outputTokens: bigint("output_tokens", { mode: "number" }),
     /** The event's total. */
     amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
     /** The part taken from spendable credit. */
