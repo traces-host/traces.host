@@ -1567,6 +1567,41 @@ describe("owner views", () => {
   });
 });
 
+describe("public earn terms", () => {
+  it("returns the rates and caps, null until an admin sets them", async () => {
+    expect(await t.services.credit.earnTerms()).toEqual({
+      inputMicrosPerMtok: null,
+      outputMicrosPerMtok: null,
+      maxPerTraceMicros: null,
+      maxPerWeekMicros: null,
+      maxBalanceMicros: null,
+    });
+    await enableCredit({
+      creditInputUsdPerMtok: 3,
+      creditOutputUsdPerMtok: 15,
+      creditMaxPerTraceUsd: 5,
+      creditMaxPerWeekUsd: 20,
+      creditMaxBalanceUsd: 50,
+    });
+    expect(await t.services.credit.earnTerms()).toEqual({
+      inputMicrosPerMtok: 3_000_000,
+      outputMicrosPerMtok: 15_000_000,
+      maxPerTraceMicros: 5_000_000,
+      maxPerWeekMicros: 20_000_000,
+      maxBalanceMicros: 50_000_000,
+    });
+    await t.services.inferenceAdmin.updateSettings(admin, {
+      creditInputUsdPerMtok: null,
+      creditMaxPerWeekUsd: null,
+    });
+    expect(await t.services.credit.earnTerms()).toMatchObject({
+      inputMicrosPerMtok: null,
+      outputMicrosPerMtok: 15_000_000,
+      maxPerWeekMicros: null,
+    });
+  });
+});
+
 // ------------------------------------------------------------------ cleanup and deletion
 
 describe("cleanup", () => {
