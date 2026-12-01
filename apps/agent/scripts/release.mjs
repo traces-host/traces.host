@@ -54,6 +54,7 @@ import {
   mainManifest,
   platformManifest,
   platformPackageName,
+  reportsVersion,
   TARGETS,
   tarballName,
 } from "./npm-packages.mjs";
@@ -522,7 +523,7 @@ async function main() {
     step("Smoke test");
     const hostBinary = path.join(CLI_DIR, buildOutput(host));
     const smoke = capture(hostBinary, ["--version"]);
-    if (smoke.status !== 0 || !smoke.stdout.split(/\s+/).includes(next)) {
+    if (smoke.status !== 0 || !reportsVersion(smoke.stdout, next)) {
       throw new ReleaseError(
         `${rel(hostBinary)} --version printed "${smoke.stdout}" (exit ${smoke.status}), expected ${next}\n${smoke.stderr}`,
       );
