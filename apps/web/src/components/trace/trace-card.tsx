@@ -19,6 +19,7 @@ const AGENT_COLORS: Record<string, string> = {
   pi: "#8b5cf6",
   opencode: "#3b82f6",
   "gemini-cli": "#06b6d4",
+  "traces-code": "#d4a017",
 };
 
 function agentLabel(agent: string): string {

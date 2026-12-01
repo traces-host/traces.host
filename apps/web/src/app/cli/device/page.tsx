@@ -1,4 +1,4 @@
-import { normalizeUserCode } from "@traces-host/core-server";
+import { deviceClientApp, normalizeUserCode } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import { DeviceDecision } from "@/components/device-decision";
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,7 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
           <p>
             This request was already{" "}
             {request.status === "consumed" ? "approved and used" : request.status}. If that
-            wasn&apos;t you, revoke the “traces CLI” key in{" "}
+            wasn&apos;t you, revoke the “{deviceClientApp(request.clientInfo).name}” key in{" "}
             <a href="/settings/tokens" className="font-medium text-fg underline">
               settings
             </a>
@@ -110,9 +110,9 @@ export default async function DeviceLoginPage({ searchParams }: Props) {
           </dl>
           <Callout tone="warn">
             <p>
-              Only approve if you just ran <code className="font-mono">traces login</code> and the
-              code matches your terminal. Approving creates an API key named “traces CLI” that can
-              upload and publish as you.
+              Only approve if you just {deviceClientApp(request.clientInfo).action} and the code
+              matches your terminal. Approving creates an API key named “
+              {deviceClientApp(request.clientInfo).name}” that can upload and publish as you.
             </p>
           </Callout>
           <DeviceDecision userCode={request.userCode} />

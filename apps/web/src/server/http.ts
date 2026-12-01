@@ -38,31 +38,50 @@ export function errorResponse(err: unknown): Response {
   return Response.json(body, { status, headers });
 }
 
-/** Rejects CLI builds older than MIN_CLI_VERSION / MIN_REDACTOR_VERSION with 426. */
+/**
+ * Rejects clients older than the configured minimums with 426: traces CLI builds below
+ * MIN_CLI_VERSION, Traces Code builds below MIN_AGENT_VERSION, and either one's redactor below
+ * MIN_REDACTOR_VERSION.
+ */
 export function checkClientVersion(req: Request): void {
   const header = req.headers.get(CLIENT_HEADER);
   if (!header) return; // browsers and third-party clients
   const env = webEnv();
   const info = parseClientHeader(header);
-  const cli = info.clientVersion?.replace(/^cli\//, "");
+  const client = info.clientVersion ?? "";
+  const agent = client.startsWith("traces-code/") ? client.slice("traces-code/".length) : null;
+  const cli = client.startsWith("cli/") ? client.slice("cli/".length) : null;
   const redact = info.redactorVersion?.replace(/^redact@/, "");
   const outdated: string[] = [];
   if (cli && compareVersions(cli, env.MIN_CLI_VERSION) < 0)
     outdated.push(`CLI ${cli} < ${env.MIN_CLI_VERSION}`);
+  if (agent && compareVersions(agent, env.MIN_AGENT_VERSION) < 0)
+    outdated.push(`Traces Code ${agent} < ${env.MIN_AGENT_VERSION}`);
   if (redact && compareVersions(redact, env.MIN_REDACTOR_VERSION) < 0)
     outdated.push(`redactor ${redact} < ${env.MIN_REDACTOR_VERSION}`);
-  if (outdated.length > 0) {
+  if (outdated.length === 0) return;
+  if (agent) {
     throw new AppError(
       "upgrade_required",
-      `Please upgrade the traces CLI (npm i -g @traces-host/cli@latest): ${outdated.join(", ")}`,
+      `Please update Traces Code to the latest version: ${outdated.join(", ")}`,
       {
         details: {
-          minCliVersion: env.MIN_CLI_VERSION,
+          minAgentVersion: env.MIN_AGENT_VERSION,
           minRedactorVersion: env.MIN_REDACTOR_VERSION,
         },
       },
     );
   }
+  throw new AppError(
+    "upgrade_required",
+    `Please upgrade the traces CLI (npm i -g @traces-host/cli@latest): ${outdated.join(", ")}`,
+    {
+      details: {
+        minCliVersion: env.MIN_CLI_VERSION,
+        minRedactorVersion: env.MIN_REDACTOR_VERSION,
+      },
+    },
+  );
 }
 
 type RouteContext<P> = { params: Promise<P> };
@@ -145,6 +164,8 @@ export function clientIp(req: Request): string {
 /** Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits. */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
+  /** Traces Code uploads (agent "traces-code"): three times the CLI's per-IP upload limit. */
+  uploadAgent: { capacity: 540, refillPerSec: 540 / 3600 },
   vote: { capacity: 600, refillPerSec: 600 / 86_400 },
   report: { capacity: 60, refillPerSec: 60 / 86_400 },
   export: { capacity: 30, refillPerSec: 30 / 3600 },

@@ -36,17 +36,18 @@ Every error has the same shape and an HTTP status that matches the code:
 | `not_found` | 404 | Doesn't exist, or you can't see it (private things never reveal they exist). |
 | `conflict` | 409 | Wrong state (e.g. editing while processing), or a concurrent change. |
 | `payload_too_large` | 413 | Upload larger than `maxUploadBytes`. |
-| `upgrade_required` | 426 | Your CLI or redactor is older than the server accepts. |
+| `upgrade_required` | 426 | Your CLI, Traces Code or redactor is older than the server accepts. |
 | `rate_limited` | 429 | Too many requests; see `Retry-After`. |
 | `internal` | 500 | Our fault. |
+| `service_unavailable` | 503 | A feature this server hasn't configured. |
 
 ### Client versions
 
-Clients may send `X-Traces-Client: cli/<version> redact/<version>`. Below `minCliVersion` or `minRedactorVersion` (see `GET /cli/config`) every endpoint except `/cli/config` answers `426 upgrade_required`. Requests without the header are not version-checked.
+Clients may send `X-Traces-Client: cli/<version> redact/<version>` (the CLI) or `traces-code/<version> redact/<version>` (the Traces Code agent). Below `minCliVersion` or `minRedactorVersion` (see `GET /cli/config`), or below the server's minimum Traces Code version, every endpoint except `/cli/config` answers `426 upgrade_required`; `details` names the minimum versions. Requests without the header are not version-checked.
 
 ## Rate limits
 
-Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 200 votes/day, 20 reports/day, 10 exports/hour, 30 new collections/hour, 200 collection likes/day. Per IP the limits are roughly three times higher; CLI device logins are limited to 10 starts per hour per IP. Exceeding a limit returns `429` with `Retry-After` in seconds.
+Token buckets per user and per IP address. Defaults per user: 60 uploads/hour (Traces Code uploads have their own bucket of 240/hour), 200 votes/day, 20 reports/day, 10 exports/hour, 30 new collections/hour, 200 collection likes/day. Per IP the limits are roughly three times higher; CLI device logins are limited to 10 starts per hour per IP. Exceeding a limit returns `429` with `Retry-After` in seconds.
 
 ## Endpoints
 
@@ -59,10 +60,12 @@ Token buckets per user and per IP address. Defaults per user: 60 uploads/hour, 2
 | POST | `/uploads` | required | Start an upload (`CreateUploadRequest`): returns a presigned `putUrl` and headers for the gzipped canonical JSON. Re-uploading the same session (`sourceKeyHash`) updates the same trace. Optional `collectionId` (a collection you own or contribute to; otherwise `404`, `409` if full) adds the trace to it once processed; the response echoes `collectionId`, so clients can tell when an older server ignored it. |
 | POST | `/uploads/:id/complete` | required | Mark the PUT complete; the server validates and indexes it (it does not redact: the body must already be redacted by the CLI and carry a `redaction` summary, or processing fails). Returns `{ traceId, status }`. |
 | GET | `/traces` | optional | Search (see below). Returns `{ items: TraceCard[], nextCursor, total }`. |
-| GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. `costUsd` is the cost the agent reported; `estimatedCostUsd` is the traces.host list-price estimate, which is partial when `costUnpricedModels` is non-empty. |
-| PATCH | `/traces/:id` | owner | `{ title?, description?, tags?, redactStrings? }`. `redactStrings` replaces every exact occurrence with `[REDACTED_MANUAL_n]` and saves a new revision. |
+| GET | `/traces/:id` | optional | `TraceDetail`. Drafts are visible only to their owner. `pendingRevision` is the number of a re-upload waiting for review (see [Re-uploads](#re-uploads)); it is `null` for everyone but the owner. `costUsd` is the cost the agent reported; `estimatedCostUsd` is the traces.host list-price estimate, which is partial when `costUnpricedModels` is non-empty. |
+| PATCH | `/traces/:id` | owner | `{ title?, description?, tags?, redactStrings? }`. `redactStrings` replaces every exact occurrence with `[REDACTED_MANUAL_n]` and saves a new revision (of the pending revision too, if there is one). Changing `title` pins it, so later uploads keep your title. |
 | DELETE | `/traces/:id` | owner | Delete the trace, all revisions and cached exports containing it. `204`. |
-| GET | `/traces/:id/content` | optional | The full canonical trace (decompressed JSON). Supports `ETag` / `If-None-Match`. |
+| GET | `/traces/:id/content` | optional | The full canonical trace (decompressed JSON). Supports `ETag` / `If-None-Match`. `?revision=pending` (owner only) returns the pending revision instead; `404` if there is none. |
+| POST | `/traces/:id/pending/publish` | owner | Make the pending revision the live one (the trace keeps its status) → `TraceDetail`. `409` if nothing is pending or an upload is still processing. |
+| DELETE | `/traces/:id/pending` | owner | Discard the pending revision → `TraceDetail`. Succeeds when nothing is pending. `409` while an upload is processing. |
 | GET | `/traces/:id/download` | optional | `?format=canonical\|openai-chat&includeReasoning=true\|false&replacements=surrogates\|placeholders`. `replacements` defaults to `surrogates` (placeholders replaced by synthetic values, see [Redaction](REDACTION.md#synthetic-replacements)); `placeholders` returns the trace as reviewed. Redirects (`302`) to a short-lived download URL; with `Accept: application/json` returns `{ url, filename, expiresAt }`. |
 | POST | `/traces/:id/publish` | owner | Body `{ "acceptCc0": true }` (required). Publishes a draft under CC0-1.0. |
 | POST | `/traces/:id/unpublish` | owner | Back to a private draft. |
@@ -116,3 +119,13 @@ The JSON Schema of the trace format is served at [`/schema/v1.json`](/schema/v1.
 4. `POST /uploads/:id/complete`, then poll `GET /traces/:id` until `status` leaves `processing`.
 
 The trace lands as a private draft (or published, when `publish: true` was requested and the server found nothing new and high-severity). Review it at `/drafts/:id`.
+
+### Re-uploads
+
+Uploading the same session again (same `sourceKeyHash`) updates the same trace:
+
+- **Draft:** the new version replaces the old one, as before.
+- **Published, with `publish: true`:** the new version goes live immediately.
+- **Published, without `publish: true`:** the new version is stored as a pending revision and the published one stays unchanged. `GET /traces/:id` shows its number in `pendingRevision`. Review it at `/drafts/:id/pending` or with `GET /traces/:id/content?revision=pending`, then publish or discard it. A later pending upload replaces an earlier one.
+- **Titles:** until you edit the title, each upload refreshes it from the session. Once you've edited it, uploads keep your title.
+- **Manual redactions:** strings you redact with `redactStrings` are stored encrypted on the server and redacted again from every later upload of the trace, including pending ones. If the server has no encryption key configured, they apply only to the revisions that exist now.

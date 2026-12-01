@@ -1,4 +1,4 @@
-import { AGENT_IDS, type AgentId } from "@traces-host/format";
+import { type AgentId, LOCAL_AGENT_IDS } from "@traces-host/format";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { CliError } from "./api/errors.js";
 import { runLogin, runLogout, runWhoami } from "./commands/auth.js";
@@ -32,7 +32,7 @@ function parseLimit(v: string): number {
 }
 
 const agentOption = () =>
-  new Option("--agent <agent>", "only sessions from this agent").choices(AGENT_IDS);
+  new Option("--agent <agent>", "only sessions from this agent").choices(LOCAL_AGENT_IDS);
 const nerModelOption = () =>
   new Option(
     "--ner-model <model>",

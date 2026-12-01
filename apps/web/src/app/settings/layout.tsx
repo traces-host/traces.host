@@ -12,6 +12,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
       <NavTabs
         items={[
           { href: "/settings/tokens", label: "CLI & API tokens" },
+          { href: "/settings/usage", label: "Usage" },
           { href: "/settings/account", label: "Account" },
         ]}
       />

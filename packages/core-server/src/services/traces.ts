@@ -6,8 +6,9 @@ import type {
 } from "@traces-host/api-contract";
 import { type ExportFormat, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates } from "@traces-host/pricing";
-import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
+import type { Executor } from "../db/client.js";
 import { type TraceRow, traceRevisions, traces, traceVotes, uploads, users } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { isPassthrough, materializeTrace } from "../exports/materialize.js";
@@ -16,7 +17,17 @@ import type { RankingService } from "../ranking/service.js";
 import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
-import { gzipJson, sha256Hex } from "../util/gzip.js";
+import { gzipJson } from "../util/gzip.js";
+import { type MergeResult, mergeManualRedactions } from "./manual-redactions.js";
+import {
+  applyLiveRevision,
+  insertRevisionRow,
+  loadRevisionRow,
+  nextRevisionNumber,
+  purgeSupersededBlobs,
+  supersedeRevision,
+  writeRevisionBlob,
+} from "./revisions.js";
 import {
   deleteBlobsQuietly,
   invalidateExportsForTraces,
@@ -53,6 +64,8 @@ export interface DownloadLink {
 export interface ListOwnerOptions {
   /** Only these statuses (owner/admin only; others always see published). */
   status?: TraceStatus[];
+  /** Only traces with a pending revision waiting for review (owner/admin only). */
+  pendingOnly?: boolean;
   cursor?: string;
   limit?: number;
 }
@@ -185,9 +198,43 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     return { url, filename, expiresAt: new Date(clock.now().getTime() + ttl * 1000).toISOString() };
   }
 
+  /** Applies an owner edit (title and/or manual redactions) to one canonical revision. */
+  function rewriteCanonical(
+    source: Trace,
+    traceId: string,
+    title: string | undefined,
+    redactStrings: string[],
+  ) {
+    let canonical = title !== undefined ? { ...source, title } : source;
+    let manualCount = 0;
+    if (redactStrings.length > 0) {
+      const r = ctx.redact.applyManualRedactions(canonical, redactStrings);
+      canonical = r.trace;
+      manualCount = r.count;
+    }
+    // applyManualRedactions already adds its count to `redaction.counts.manual`; only a trace
+    // that had no redaction summary at all needs one created here.
+    // Re-estimated so a new revision always carries current prices.
+    const priced = applyCostEstimates(
+      refreshDerived({
+        ...canonical,
+        id: traceId,
+        redaction:
+          canonical.redaction ??
+          (manualCount > 0
+            ? { redactor_version: "manual", counts: { manual: manualCount }, passes: ["manual"] }
+            : null),
+      }),
+    );
+    return { canonical: priced.trace, priced };
+  }
+
   /**
    * Owner edits. Title changes and manual redactions rewrite the canonical blob as a new revision
    * (and reindex); description/tag-only edits just update columns and the header vector.
+   * A pending revision gets the same title and redactions (as a new pending revision), a title
+   * change pins the title against later uploads, and redacted strings are remembered (sealed)
+   * so processing re-applies them to later uploads.
    */
   async function update(id: string, viewer: Viewer, req: UpdateTraceRequest): Promise<TraceView> {
     const t = await loadOwned(id, viewer);
@@ -196,7 +243,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     }
     const now = clock.now();
     const tags = req.tags ? [...new Set(req.tags.map((x) => x.toLowerCase()))] : t.tags;
-    const redactStrings = (req.redactStrings ?? []).filter((s) => s.length > 0);
+    const redactStrings = [...new Set((req.redactStrings ?? []).filter((s) => s.length > 0))];
     let description = req.description === undefined ? t.description : req.description;
     if (description && redactStrings.length > 0) {
       for (const s of redactStrings) description = description.split(s).join(MANUAL_PLACEHOLDER);
@@ -217,75 +264,73 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       return loadView(id, viewer);
     }
 
-    // New revision: title change and/or manual redaction.
-    let canonical = await readCanonical(t);
-    if (req.title !== undefined) canonical = { ...canonical, title: req.title };
-    let manualCount = 0;
-    if (redactStrings.length > 0) {
-      const r = ctx.redact.applyManualRedactions(canonical, redactStrings);
-      canonical = r.trace;
-      manualCount = r.count;
-    }
-    // applyManualRedactions already adds its count to `redaction.counts.manual`; only a trace
-    // that had no redaction summary at all needs one created here.
-    // Re-estimated so a new revision always carries current prices.
-    const priced = applyCostEstimates(
-      refreshDerived({
-        ...canonical,
-        id: t.id,
-        redaction:
-          canonical.redaction ??
-          (manualCount > 0
-            ? { redactor_version: "manual", counts: { manual: manualCount }, passes: ["manual"] }
-            : null),
-      }),
-    );
-    canonical = priced.trace;
+    // New revision: title change and/or manual redaction (plus a new pending revision).
+    const live = rewriteCanonical(await readCanonical(t), id, req.title, redactStrings);
+    const pendingRow =
+      t.pendingRevision !== null ? await loadRevisionRow(db, id, t.pendingRevision) : null;
+    const pending = pendingRow
+      ? rewriteCanonical(
+          await readCanonical(pendingRow),
+          id,
+          titleChanged ? req.title : undefined,
+          redactStrings,
+        )
+      : null;
+    const canonical = live.canonical;
     const counts: Record<string, number> = { ...(canonical.redaction?.counts ?? {}) };
-    const revision = t.revision + 1;
-    const { gz, json, jsonBytes } = gzipJson(canonical);
-    const blobKey = blobKeys.traceRevision(t.id, revision);
-    await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });
-
+    const revision = await nextRevisionNumber(db, t);
+    const written: string[] = [];
+    // Assigned inside the transaction callback (TS cannot see that).
+    let mergeResult = "stored" as MergeResult;
     let invalidated: string[] = [];
+    let keep: number[] = [revision];
     try {
+      const stored = await writeRevisionBlob(ctx, id, revision, canonical);
+      written.push(stored.blobKey);
+      const storedPending = pending
+        ? await writeRevisionBlob(ctx, id, revision + 1, pending.canonical)
+        : null;
+      if (storedPending) {
+        written.push(storedPending.blobKey);
+        keep = [revision, storedPending.revision];
+      }
       await db.transaction(async (tx) => {
         const [locked] = await tx
-          .select({ revision: traces.revision })
+          .select({ revision: traces.revision, pendingRevision: traces.pendingRevision })
           .from(traces)
           .where(eq(traces.id, id))
           .for("update");
-        if (!locked || locked.revision !== t.revision)
+        if (
+          !locked ||
+          locked.revision !== t.revision ||
+          locked.pendingRevision !== t.pendingRevision
+        )
           throw conflict("The trace changed while editing; reload and retry");
         await tx
           .update(traces)
           .set({
-            ...extractTraceColumns(canonical, priced),
+            ...extractTraceColumns(canonical, live.priced),
             title: canonical.title,
             description,
             tags,
             revision,
-            blobKey,
-            contentSha256: sha256Hex(json),
-            sizeBytes: jsonBytes,
-            compressedBytes: gz.length,
+            blobKey: stored.blobKey,
+            contentSha256: stored.contentSha256,
+            sizeBytes: stored.sizeBytes,
+            compressedBytes: stored.compressedBytes,
             redactionCounts: counts,
             updatedAt: now,
+            ...(titleChanged ? { titleSource: "user" as const } : {}),
+            ...(storedPending ? { pendingRevision: storedPending.revision } : {}),
           })
           .where(eq(traces.id, id));
         await tx
           .update(traceRevisions)
           .set({ supersededAt: now })
           .where(and(eq(traceRevisions.traceId, id), isNull(traceRevisions.supersededAt)));
-        await tx.insert(traceRevisions).values({
-          traceId: id,
-          revision,
-          blobKey,
-          contentSha256: sha256Hex(json),
-          sizeBytes: jsonBytes,
-          source: redactStrings.length > 0 ? "manual_redaction" : "edit",
-          createdAt: now,
-        });
+        const source = redactStrings.length > 0 ? "manual_redaction" : "edit";
+        await insertRevisionRow(tx, id, stored, source, now);
+        if (storedPending) await insertRevisionRow(tx, id, storedPending, source, now);
         await reindexTrace(
           tx,
           id,
@@ -294,17 +339,33 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
           config.limits,
         );
         invalidated = await invalidateExportsForTraces(tx, [id], now);
+        if (redactStrings.length > 0)
+          mergeResult = await mergeManualRedactions(tx, config.secretBox, id, redactStrings, now);
       });
     } catch (err) {
-      await deleteBlobsQuietly(ctx, [blobKey]);
+      await deleteBlobsQuietly(ctx, written);
       throw err;
+    }
+    if (mergeResult === "no_secret_box") {
+      ctx.logger?.warn(
+        { traceId: id },
+        "SECRETS_ENCRYPTION_KEY is not configured: manual redactions were applied but not remembered, so later uploads of this trace won't re-apply them",
+      );
+    } else if (mergeResult === "unreadable") {
+      ctx.logger?.error(
+        { traceId: id },
+        "stored manual redactions could not be decrypted; the new strings were applied but not remembered",
+      );
     }
     // Superseded blobs go immediately: manual redactions exist to remove leaked content.
     await deleteBlobsQuietly(
       ctx,
-      [t.blobKey ?? "", ...blobKeys.traceConvertedAll(id, t.revision), ...invalidated].filter(
-        Boolean,
-      ),
+      [
+        t.blobKey ?? "",
+        ...blobKeys.traceConvertedAll(id, t.revision),
+        pendingRow?.blobKey ?? "",
+        ...invalidated,
+      ].filter(Boolean),
     );
     await db
       .update(traceRevisions)
@@ -312,10 +373,120 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       .where(
         and(
           eq(traceRevisions.traceId, id),
-          ne(traceRevisions.revision, revision),
+          notInArray(traceRevisions.revision, keep),
           isNull(traceRevisions.blobDeletedAt),
         ),
       );
+    return loadView(id, viewer);
+  }
+
+  /** Throws when an upload of the trace is being processed (it would lose its race). */
+  async function assertNoUploadInFlight(tx: Executor, id: string): Promise<void> {
+    const [busy] = await tx
+      .select({ id: uploads.id })
+      .from(uploads)
+      .where(and(eq(uploads.traceId, id), eq(uploads.status, "processing")))
+      .limit(1);
+    if (busy)
+      throw conflict("A newer upload of this session is being processed; try again in a moment");
+  }
+
+  /** The owner's pending revision (404 when there is none). */
+  async function loadPending(id: string, viewer: Viewer) {
+    const t = await loadOwned(id, viewer);
+    const row =
+      t.pendingRevision !== null ? await loadRevisionRow(db, id, t.pendingRevision) : null;
+    if (!row || row.supersededAt || row.blobDeletedAt) throw notFound("Pending update");
+    return { trace: t, row };
+  }
+
+  /** Content of the pending revision (owner only), for the review page. */
+  async function getPendingContent(
+    id: string,
+    viewer: Viewer,
+  ): Promise<{ revision: number; contentSha256: string; sizeBytes: number; content: Trace }> {
+    const { row } = await loadPending(id, viewer);
+    return {
+      revision: row.revision,
+      contentSha256: row.contentSha256,
+      sizeBytes: row.sizeBytes,
+      content: await readCanonical(row),
+    };
+  }
+
+  /**
+   * Makes the pending revision live, exactly as processing applies an upload (derived columns,
+   * search index, ranking, exports), and supersedes the previous live revision. The status is
+   * unchanged: a published trace stays published with the new content.
+   */
+  async function publishPendingRevision(id: string, viewer: Viewer): Promise<TraceView> {
+    const t = await loadOwned(id, viewer);
+    await loadActiveUser(db, t.userId);
+    if (t.pendingRevision === null) throw conflict("There is no pending update to publish");
+    if (t.status === "quarantined")
+      throw forbidden("This trace is quarantined pending review", { reason: "quarantined" });
+    if (t.status !== "published" && t.status !== "draft")
+      throw conflict(`Cannot publish an update while the trace is ${t.status}`);
+    const { row } = await loadPending(id, viewer);
+    const canonical = await readCanonical(row);
+    const pricing = applyCostEstimates(canonical);
+    const compressedBytes = (await ctx.blobs.head(row.blobKey))?.size ?? 0;
+    const now = clock.now();
+    const invalidated = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(traces).where(eq(traces.id, id)).for("update");
+      if (
+        !locked ||
+        locked.revision !== t.revision ||
+        locked.pendingRevision !== t.pendingRevision ||
+        locked.status !== t.status
+      )
+        throw conflict("The trace changed; reload and retry");
+      await assertNoUploadInFlight(tx, id);
+      return applyLiveRevision(tx, ctx, deps.ranking, {
+        traceId: id,
+        locked,
+        stored: {
+          revision: row.revision,
+          blobKey: row.blobKey,
+          contentSha256: row.contentSha256,
+          sizeBytes: row.sizeBytes,
+          compressedBytes,
+        },
+        canonical,
+        pricing,
+        status: locked.status,
+        now,
+        redactorVersionClient: locked.redactorVersionClient,
+        insertRow: null,
+      });
+    });
+    await deleteBlobsQuietly(ctx, invalidated);
+    await purgeSupersededBlobs(ctx, id);
+    return loadView(id, viewer);
+  }
+
+  /** Drops the pending revision (its blob is deleted); the live revision is unchanged. */
+  async function discardPendingRevision(id: string, viewer: Viewer): Promise<TraceView> {
+    const t = await loadOwned(id, viewer);
+    if (t.pendingRevision === null) return loadView(id, viewer);
+    const pendingRevision = t.pendingRevision;
+    const now = clock.now();
+    await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ pendingRevision: traces.pendingRevision })
+        .from(traces)
+        .where(eq(traces.id, id))
+        .for("update");
+      if (!locked || locked.pendingRevision !== pendingRevision)
+        throw conflict("The trace changed; reload and retry");
+      await assertNoUploadInFlight(tx, id);
+      await supersedeRevision(tx, id, pendingRevision, now);
+      await tx
+        .update(traces)
+        .set({ pendingRevision: null, updatedAt: now })
+        .where(eq(traces.id, id));
+    });
+    await purgeSupersededBlobs(ctx, id);
     return loadView(id, viewer);
   }
 
@@ -408,6 +579,7 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     if (!privileged) conds.push(eq(traces.status, "published"));
     else if (opts.status?.length) conds.push(inArray(traces.status, opts.status));
     else conds.push(ne(traces.status, "removed"));
+    if (privileged && opts.pendingOnly) conds.push(isNotNull(traces.pendingRevision));
     if (opts.cursor) {
       const c = decodeOwnerCursor(opts.cursor);
       conds.push(sql`(${traces.createdAt}, ${traces.id}) < (${c.t}::timestamptz, ${c.id})`);
@@ -437,6 +609,9 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     update,
     publish,
     unpublish,
+    getPendingContent,
+    publishPendingRevision,
+    discardPendingRevision,
     delete: remove,
     incrementDownload,
     listByOwner,

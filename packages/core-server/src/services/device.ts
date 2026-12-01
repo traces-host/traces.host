@@ -36,6 +36,18 @@ export const DEVICE_FLOW = {
   apiKeyName: "traces CLI",
 } as const;
 
+/** Which app started a device sign-in, from its stored client info (`traces-code/<v>` or `cli/<v>`). */
+export function deviceClientApp(info: Pick<DeviceClientInfo, "client"> | null | undefined): {
+  /** Display name, also the minted API key's name. */
+  name: string;
+  /** What the user did to start the sign-in, for the approval page. */
+  action: string;
+} {
+  return info?.client?.startsWith("traces-code/")
+    ? { name: "Traces Code", action: "signed in to traces.host from Traces Code" }
+    : { name: DEVICE_FLOW.apiKeyName, action: "ran `traces login`" };
+}
+
 /** RFC 8628 §6.1: consonants only (no vowels → no words; no 0/O, 1/I ambiguity). */
 const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 
@@ -264,10 +276,11 @@ export function createDeviceService(
       if (!row.userId) throw new Error("approved device request has no user");
       const user = await loadActiveUser(db, row.userId);
       const client = [row.clientInfo.client, row.clientInfo.redactor].filter(Boolean).join(" ");
+      const app = deviceClientApp(row.clientInfo);
       const key = await deps.mintApiKey({
         user,
-        name: DEVICE_FLOW.apiKeyName,
-        description: `Created by \`traces login\` (device code ${row.userCode})${client ? ` from ${client}` : ""} on ${now.toISOString().slice(0, 10)}`,
+        name: app.name,
+        description: `Created by ${app.name} device sign-in (code ${row.userCode})${client ? ` from ${client}` : ""} on ${now.toISOString().slice(0, 10)}`,
       });
       await db
         .update(cliDeviceRequests)

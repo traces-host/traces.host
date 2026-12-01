@@ -113,6 +113,7 @@ export {
   DEVICE_FLOW,
   type DeviceRequestView,
   type DeviceService,
+  deviceClientApp,
   generateUserCode,
   type MintApiKey,
   normalizeUserCode,
@@ -122,8 +123,33 @@ export type {
   ExportService,
   ExportView,
 } from "./services/exports.js";
-// services
 export { type CreateServicesOptions, createServices, type Services } from "./services/index.js";
+export {
+  buildCatalog,
+  costMicros,
+  createInferenceRuntimeService,
+  type EffectiveLimits,
+  effectiveLimits,
+  type InferenceAdminService,
+  type InferenceRuntimeService,
+  type InferenceSnapshot,
+  type KeyMeta,
+  type ModelInput,
+  type ModelPrices,
+  normalizeBaseUrl,
+  type ProviderInput,
+  type RecordUsageInput,
+  type RouteInput,
+  type SettingsPatch,
+  type TokenCounts,
+  type UserInferenceState,
+  type UserLimitsInput,
+  WINDOW_KINDS,
+  type WindowState,
+  windowState,
+} from "./services/inference.js";
+// services
+export { MAX_MANUAL_REDACTIONS } from "./services/manual-redactions.js";
 export {
   type AdminOverview,
   type AdminUserFilter,
@@ -157,7 +183,13 @@ export {
   type ListOwnerOptions,
   type TraceService,
 } from "./services/traces.js";
-export { type ClientInfo, parseClientHeader, type UploadService } from "./services/uploads.js";
+export {
+  type ClientInfo,
+  parseClientHeader,
+  TRACES_CODE_AGENT,
+  type UploadService,
+} from "./services/uploads.js";
 export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
 // storage & queue
 export * from "./storage/index.js";
+export { createSecretBox, parseSecretsKey, type SecretBox } from "./util/secret-box.js";

@@ -1,0 +1,378 @@
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { schema } from "../src/index.js";
+import {
+  buildCatalog,
+  costMicros,
+  effectiveLimits,
+  normalizeBaseUrl,
+  windowState,
+} from "../src/services/inference.js";
+import { createTestContext, createUser, type TestContext } from "../src/testing.js";
+import { createSecretBox } from "../src/util/secret-box.js";
+
+let t: TestContext;
+let admin: { userId: string; role: "admin" };
+let user: { id: string; username: string };
+
+beforeEach(async () => {
+  t = await createTestContext();
+  const a = await createUser(t, "root", { admin: true });
+  admin = { userId: a.id, role: "admin" };
+  const u = await createUser(t, "alice");
+  user = { id: u.id, username: u.username };
+});
+afterEach(() => t.close());
+
+describe("pure helpers", () => {
+  it("computes cost in micro-USD from per-1M prices", () => {
+    const p = { priceInput: 3, priceOutput: 15, priceCacheRead: 0.3, priceCacheWrite: 3.75 };
+    expect(
+      costMicros(
+        { inputTokens: 1000, outputTokens: 2000, cacheReadTokens: 10_000, cacheWriteTokens: 400 },
+        p,
+      ),
+    ).toBe(3000 + 30_000 + 3000 + 1500);
+    expect(
+      costMicros({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, p),
+    ).toBe(0);
+  });
+
+  it("prefers per-user overrides over defaults", () => {
+    const s = { defaultLimit5hMicros: 5_000_000, defaultLimitWeekMicros: 20_000_000 };
+    expect(effectiveLimits(s, null)).toEqual({ "5h": 5_000_000, week: 20_000_000 });
+    expect(effectiveLimits(s, { limit5hMicros: 1, limitWeekMicros: null })).toEqual({
+      "5h": 1,
+      week: 20_000_000,
+    });
+  });
+
+  it("treats elapsed windows as inactive", () => {
+    const start = new Date("2026-11-30T00:00:00Z");
+    expect(
+      windowState("5h", { startedAt: start, spentMicros: 9 }, new Date("2026-11-30T04:59:59Z")),
+    ).toEqual({ kind: "5h", spentMicros: 9, resetsAt: new Date("2026-11-30T05:00:00Z") });
+    expect(
+      windowState("5h", { startedAt: start, spentMicros: 9 }, new Date("2026-11-30T05:00:00Z")),
+    ).toEqual({ kind: "5h", spentMicros: 0, resetsAt: null });
+  });
+
+  it("validates base URLs", () => {
+    expect(normalizeBaseUrl("https://api.example.com/v1/")).toBe("https://api.example.com/v1");
+    expect(normalizeBaseUrl("http://localhost:8080/v1")).toBe("http://localhost:8080/v1");
+    expect(() => normalizeBaseUrl("http://api.example.com")).toThrow(/https/);
+    expect(() => normalizeBaseUrl("https://user:pw@api.example.com")).toThrow(/credentials/);
+  });
+
+  it("seals and opens secrets", () => {
+    const box = createSecretBox(Buffer.alloc(32, 1));
+    const sealed = box.seal("sk-test-123");
+    expect(sealed).toMatch(/^sb1:/);
+    expect(sealed).not.toContain("sk-test");
+    expect(box.open(sealed)).toBe("sk-test-123");
+    expect(() => createSecretBox(Buffer.alloc(32, 2)).open(sealed)).toThrow();
+  });
+});
+
+describe("admin service", () => {
+  async function setupModel() {
+    const a = t.services.inferenceAdmin;
+    const provider = await a.createProvider(admin, {
+      name: "Anthropic",
+      format: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+    });
+    const key = await a.addProviderKey(admin, provider.id, {
+      label: "main",
+      apiKey: "sk-ant-abcdef1234",
+    });
+    await a.createModel(admin, {
+      id: "claude-x",
+      name: "Claude X",
+      enabled: true,
+      isDefault: true,
+      priceInput: 3,
+      priceOutput: 15,
+      priceCacheRead: 0.3,
+      priceCacheWrite: 3.75,
+    });
+    await a.upsertRoute(admin, {
+      modelId: "claude-x",
+      providerId: provider.id,
+      upstreamModel: "claude-x-2026",
+    });
+    return { provider, key };
+  }
+
+  it("requires admin", async () => {
+    await expect(
+      t.services.inferenceAdmin.getSettings({ userId: user.id, role: "user" }),
+    ).rejects.toThrow(/Admin only/);
+  });
+
+  it("stores keys sealed, shows last4 only, and audits", async () => {
+    const { provider, key } = await setupModel();
+    expect(key.last4).toBe("1234");
+    const [row] = await t.db
+      .select()
+      .from(schema.inferenceProviderKeys)
+      .where(eq(schema.inferenceProviderKeys.id, key.id));
+    expect(row!.secret).not.toContain("sk-ant");
+    expect(t.services.inference.openKey(row!.secret)).toBe("sk-ant-abcdef1234");
+    const listed = await t.services.inferenceAdmin.listProviders(admin);
+    expect(JSON.stringify(listed)).not.toContain("sk-ant");
+    expect(listed[0]!.keys[0]!.last4).toBe("1234");
+    expect(listed[0]!.routeCount).toBe(1);
+    const audit = await t.db.select().from(schema.auditLog);
+    expect(audit.map((r) => r.action)).toEqual(
+      expect.arrayContaining([
+        "inference.provider.create",
+        "inference.key.add",
+        "inference.model.create",
+        "inference.route.upsert",
+      ]),
+    );
+    expect(JSON.stringify(audit)).not.toContain("sk-ant");
+    expect(provider.headers).toEqual({});
+  });
+
+  it("rejects secret-bearing headers", async () => {
+    await expect(
+      t.services.inferenceAdmin.createProvider(admin, {
+        name: "X",
+        format: "openai",
+        baseUrl: "https://api.x.ai/v1",
+        headers: { Authorization: "Bearer nope" },
+      }),
+    ).rejects.toThrow(/managed by the gateway/);
+  });
+
+  it("keeps a single default model", async () => {
+    await setupModel();
+    await t.services.inferenceAdmin.createModel(admin, {
+      id: "other",
+      name: "Other",
+      isDefault: true,
+      enabled: true,
+    });
+    const models = await t.services.inferenceAdmin.listModels(admin);
+    expect(models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["other"]);
+  });
+
+  it("builds a catalog of enabled, routed models", async () => {
+    const { provider } = await setupModel();
+    await t.services.inferenceAdmin.createModel(admin, {
+      id: "unrouted",
+      name: "Unrouted",
+      enabled: true,
+    });
+    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true });
+    let catalog = buildCatalog(await t.services.inference.loadSnapshot());
+    expect(catalog.enabled).toBe(true);
+    expect(catalog.models.map((m) => m.id)).toEqual(["claude-x"]);
+    expect(catalog.defaultModel).toBe("claude-x");
+    expect(catalog.models[0]!.cost).toEqual({
+      input: 3,
+      output: 15,
+      cacheRead: 0.3,
+      cacheWrite: 3.75,
+    });
+    await t.services.inferenceAdmin.updateProvider(admin, provider.id, { enabled: false });
+    catalog = buildCatalog(await t.services.inference.loadSnapshot());
+    expect(catalog.models).toEqual([]);
+  });
+
+  it("sets per-user limits by username", async () => {
+    await t.services.inferenceAdmin.updateSettings(admin, {
+      defaultLimit5hUsd: 5,
+      defaultLimitWeekUsd: 25,
+    });
+    await t.services.inferenceAdmin.setUserLimits(admin, "@Alice", {
+      limit5hUsd: 10,
+      limitWeekUsd: null,
+      blocked: false,
+    });
+    const st = await t.services.inference.userState(user.id);
+    expect(st!.limits).toEqual({ "5h": 10_000_000, week: 25_000_000 });
+    await t.services.inferenceAdmin.clearUserLimits(admin, user.id);
+    expect((await t.services.inference.userState(user.id))!.limits["5h"]).toBe(5_000_000);
+    await expect(
+      t.services.inferenceAdmin.setUserLimits(admin, "nobody", {
+        limit5hUsd: 1,
+        limitWeekUsd: 1,
+        blocked: false,
+      }),
+    ).rejects.toThrow(/not found/);
+  });
+
+  it("summarizes usage", async () => {
+    const { provider, key } = await setupModel();
+    await t.services.inference.recordUsage({
+      userId: user.id,
+      modelId: "claude-x",
+      providerId: provider.id,
+      keyId: key.id,
+      sessionKey: "s",
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: 1050,
+      status: "ok",
+      httpStatus: 200,
+      durationMs: 1200,
+      startedAt: t.clock.now(),
+    });
+    const s = await t.services.inferenceAdmin.usageSummary(admin, { hours: 24 });
+    expect(s.totals.requests).toBe(1);
+    expect(s.totals.costMicros).toBe(1050);
+    expect(s.byModel[0]!.modelId).toBe("claude-x");
+    expect(s.topUsers[0]!.username).toBe("alice");
+  });
+});
+
+describe("runtime service", () => {
+  const record = (cost: number, startedAt: Date) =>
+    t.services.inference.recordUsage({
+      userId: user.id,
+      modelId: "m",
+      providerId: null,
+      keyId: null,
+      sessionKey: null,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: cost,
+      status: "ok",
+      httpStatus: 200,
+      durationMs: 10,
+      startedAt,
+    });
+
+  it("opens windows on first spend, accumulates, and restarts after expiry", async () => {
+    await record(0, t.clock.now());
+    let st = await t.services.inference.userState(user.id);
+    expect(st!.windows["5h"].resetsAt).toBeNull();
+
+    const start = t.clock.now();
+    await record(1000, start);
+    t.clock.advanceHours(1);
+    await record(500, t.clock.now());
+    st = await t.services.inference.userState(user.id);
+    expect(st!.windows["5h"]).toEqual({
+      kind: "5h",
+      spentMicros: 1500,
+      resetsAt: new Date(start.getTime() + 5 * 3_600_000),
+    });
+    expect(st!.windows.week.spentMicros).toBe(1500);
+
+    t.clock.advanceHours(4); // 5h after the first spend: the 5h window has elapsed
+    st = await t.services.inference.userState(user.id);
+    expect(st!.windows["5h"].spentMicros).toBe(0);
+    const restart = t.clock.now();
+    await record(200, restart);
+    st = await t.services.inference.userState(user.id);
+    expect(st!.windows["5h"]).toEqual({
+      kind: "5h",
+      spentMicros: 200,
+      resetsAt: new Date(restart.getTime() + 5 * 3_600_000),
+    });
+    expect(st!.windows.week.spentMicros).toBe(1700);
+  });
+
+  it("reports usage in USD with resets", async () => {
+    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, defaultLimit5hUsd: 2 });
+    await record(500_000, t.clock.now());
+    const u = await t.services.inference.usageFor(user.id);
+    expect(u).toEqual({
+      enabled: true,
+      blocked: false,
+      windows: [
+        {
+          kind: "5h",
+          limitUsd: 2,
+          spentUsd: 0.5,
+          resetsAt: new Date(t.clock.now().getTime() + 5 * 3_600_000).toISOString(),
+        },
+        {
+          kind: "week",
+          limitUsd: null,
+          spentUsd: 0.5,
+          resetsAt: new Date(t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
+        },
+      ],
+    });
+    const recent = await t.services.inference.recentUsageByModel(user.id);
+    expect(recent).toEqual([
+      expect.objectContaining({ modelId: "m", requests: 1, costMicros: 500_000 }),
+    ]);
+  });
+
+  it("advances round-robin cursors and pins affinity", async () => {
+    const a = t.services.inferenceAdmin;
+    const p = await a.createProvider(admin, {
+      name: "P",
+      format: "openai",
+      baseUrl: "https://p.test/v1",
+    });
+    const k = await a.addProviderKey(admin, p.id, { apiKey: "key-aaaa-1111" });
+    expect(await t.services.inference.nextRoundRobin(p.id)).toBe(0);
+    expect(await t.services.inference.nextRoundRobin(p.id)).toBe(1);
+    expect(await t.services.inference.getAffinity("s1", "m")).toBeNull();
+    await t.services.inference.setAffinity({
+      sessionKey: "s1",
+      modelId: "m",
+      userId: user.id,
+      providerId: p.id,
+      keyId: k.id,
+    });
+    expect((await t.services.inference.getAffinity("s1", "m"))!.keyId).toBe(k.id);
+  });
+
+  it("invalidates keys once and audits as the system", async () => {
+    const a = t.services.inferenceAdmin;
+    const p = await a.createProvider(admin, {
+      name: "P",
+      format: "openai",
+      baseUrl: "https://p.test/v1",
+    });
+    const k = await a.addProviderKey(admin, p.id, { apiKey: "key-aaaa-1111" });
+    await t.services.inference.markKeyInvalid(k.id, "401 invalid x-api-key");
+    await t.services.inference.markKeyInvalid(k.id, "401 again");
+    const snap = await t.services.inference.loadSnapshot();
+    expect(snap.keys.get(p.id)![0]!.status).toBe("invalid");
+    const audits = (await t.db.select().from(schema.auditLog)).filter(
+      (r) => r.action === "inference.key.invalidated",
+    );
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.actorId).toBeNull();
+    await a.updateProviderKey(admin, k.id, { reactivate: true });
+    expect((await t.services.inference.loadSnapshot()).keys.get(p.id)![0]!.status).toBe("active");
+  });
+
+  it("prunes old usage and idle affinity in cleanup", async () => {
+    const a = t.services.inferenceAdmin;
+    const p = await a.createProvider(admin, {
+      name: "P",
+      format: "openai",
+      baseUrl: "https://p.test/v1",
+    });
+    const k = await a.addProviderKey(admin, p.id, { apiKey: "key-aaaa-1111" });
+    await record(1, t.clock.now());
+    await t.services.inference.setAffinity({
+      sessionKey: "s1",
+      modelId: "m",
+      userId: user.id,
+      providerId: p.id,
+      keyId: k.id,
+    });
+    t.clock.advanceDays(8);
+    let report = await t.services.cleanup.run();
+    expect(report.inferenceAffinityRows).toBe(1);
+    expect(report.inferenceUsageRows).toBe(0);
+    t.clock.advanceDays(90);
+    report = await t.services.cleanup.run();
+    expect(report.inferenceUsageRows).toBe(1);
+  });
+});

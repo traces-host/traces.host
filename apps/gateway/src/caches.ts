@@ -1,0 +1,271 @@
+/**
+ * In-memory state that keeps the per-request database work small (docs/AGENT_PLAN.md §4.1).
+ * Everything here is per process: with several replicas each keeps its own copy, which only
+ * loosens the concurrency cap and makes cooldowns per replica.
+ */
+import type {
+  Clock,
+  InferenceRuntimeService,
+  InferenceSnapshot,
+  KeyMeta,
+  Logger,
+  UserInferenceState,
+} from "@traces-host/core-server";
+
+type InferenceSettingsRow = InferenceSnapshot["settings"];
+
+/** Insertion-ordered Map used as an LRU: reads move an entry to the back. */
+export class LruCache<K, V> {
+  #map = new Map<K, V>();
+  constructor(private readonly max: number) {}
+
+  get(key: K): V | undefined {
+    const v = this.#map.get(key);
+    if (v === undefined) return undefined;
+    this.#map.delete(key);
+    this.#map.set(key, v);
+    return v;
+  }
+
+  has(key: K): boolean {
+    return this.#map.has(key);
+  }
+
+  set(key: K, value: V): void {
+    this.#map.delete(key);
+    this.#map.set(key, value);
+    while (this.#map.size > this.max) {
+      const oldest = this.#map.keys().next();
+      if (oldest.done) break;
+      this.#map.delete(oldest.value);
+    }
+  }
+
+  delete(key: K): void {
+    this.#map.delete(key);
+  }
+
+  get size(): number {
+    return this.#map.size;
+  }
+}
+
+/**
+ * The runtime snapshot (settings, models, routes, providers, key metadata), reloaded at most
+ * every `ttlMs`. Concurrent callers share one reload. If a reload fails the previous snapshot
+ * keeps serving and the next attempt waits `retryMs`, so a database blip doesn't take the
+ * gateway down or hammer the database.
+ */
+export class SnapshotCache {
+  #snap: InferenceSnapshot | null = null;
+  #validUntil = 0;
+  #loading: Promise<InferenceSnapshot> | null = null;
+
+  constructor(
+    private readonly load: () => Promise<InferenceSnapshot>,
+    private readonly clock: Clock,
+    private readonly ttlMs: number,
+    private readonly logger: Logger,
+    private readonly retryMs = 5_000,
+  ) {}
+
+  async get(): Promise<InferenceSnapshot> {
+    if (this.#snap && this.clock.now().getTime() < this.#validUntil) return this.#snap;
+    this.#loading ??= this.load()
+      .then((s) => {
+        this.#snap = s;
+        this.#validUntil = this.clock.now().getTime() + this.ttlMs;
+        return s;
+      })
+      .finally(() => {
+        this.#loading = null;
+      });
+    try {
+      return await this.#loading;
+    } catch (err) {
+      if (!this.#snap) throw err;
+      this.logger.warn({ err }, "snapshot reload failed; serving the previous one");
+      this.#validUntil = this.clock.now().getTime() + this.retryMs;
+      return this.#snap;
+    }
+  }
+
+  /** Forces the next `get()` to reload. */
+  invalidate(): void {
+    this.#validUntil = 0;
+  }
+}
+
+/**
+ * Per-user limit state with a short TTL. Entries are dropped after each of the user's requests
+ * completes, so the next request sees the spend that request just recorded.
+ */
+export class UserStateCache {
+  #entries = new Map<string, { promise: Promise<UserInferenceState | null>; expiresAt: number }>();
+
+  constructor(
+    private readonly runtime: Pick<InferenceRuntimeService, "userState">,
+    private readonly clock: Clock,
+    private readonly ttlMs: number,
+  ) {}
+
+  get(userId: string, settings: InferenceSettingsRow): Promise<UserInferenceState | null> {
+    const now = this.clock.now().getTime();
+    const hit = this.#entries.get(userId);
+    if (hit && now < hit.expiresAt) return hit.promise;
+    const entry = {
+      promise: this.runtime.userState(userId, settings),
+      expiresAt: now + this.ttlMs,
+    };
+    this.#entries.set(userId, entry);
+    entry.promise.catch(() => {
+      if (this.#entries.get(userId) === entry) this.#entries.delete(userId);
+    });
+    // Bounded by active users; expired entries are swept occasionally.
+    if (this.#entries.size > 10_000) this.#sweep(now);
+    return entry.promise;
+  }
+
+  invalidate(userId: string): void {
+    this.#entries.delete(userId);
+  }
+
+  #sweep(now: number): void {
+    for (const [k, v] of this.#entries) if (v.expiresAt <= now) this.#entries.delete(k);
+  }
+}
+
+/** Decrypted provider keys, in memory only. Keyed by id + sealed value, so a rotation re-opens. */
+export class KeyCache {
+  #plain = new Map<string, { sealed: string; plain: string }>();
+
+  constructor(private readonly open: (sealed: string) => string) {}
+
+  /** Throws when the key can't be opened (wrong SECRETS_ENCRYPTION_KEY, corrupt value). */
+  get(key: KeyMeta): string {
+    const hit = this.#plain.get(key.id);
+    if (hit && hit.sealed === key.secret) return hit.plain;
+    const plain = this.open(key.secret);
+    this.#plain.set(key.id, { sealed: key.secret, plain });
+    return plain;
+  }
+
+  /** Forgets keys that no longer exist (called after each snapshot reload). */
+  retain(snapshot: InferenceSnapshot): void {
+    const live = new Set<string>();
+    for (const list of snapshot.keys.values()) for (const k of list) live.add(k.id);
+    for (const id of this.#plain.keys()) if (!live.has(id)) this.#plain.delete(id);
+  }
+}
+
+/** Keys benched after rate limits or upstream failures, until a clock time. */
+export class Cooldowns {
+  #until = new Map<string, number>();
+  constructor(private readonly clock: Clock) {}
+
+  set(keyId: string, ms: number): void {
+    const until = this.clock.now().getTime() + ms;
+    if ((this.#until.get(keyId) ?? 0) < until) this.#until.set(keyId, until);
+  }
+
+  active(keyId: string): boolean {
+    const until = this.#until.get(keyId);
+    if (until === undefined) return false;
+    if (until > this.clock.now().getTime()) return true;
+    this.#until.delete(keyId);
+    return false;
+  }
+}
+
+/** Batches `last_used_at` stamps; flushed on an interval and on shutdown. */
+export class KeyTouches {
+  #pending = new Set<string>();
+  constructor(
+    private readonly runtime: Pick<InferenceRuntimeService, "touchKeys">,
+    private readonly clock: Clock,
+    private readonly logger: Logger,
+  ) {}
+
+  add(keyId: string): void {
+    this.#pending.add(keyId);
+  }
+
+  async flush(): Promise<void> {
+    if (this.#pending.size === 0) return;
+    const ids = [...this.#pending];
+    this.#pending.clear();
+    try {
+      await this.runtime.touchKeys(ids, this.clock.now());
+    } catch (err) {
+      // Best effort: re-queue so the next flush tries again.
+      for (const id of ids) this.#pending.add(id);
+      this.logger.warn({ err }, "failed to stamp provider key usage");
+    }
+  }
+}
+
+export interface Pin {
+  providerId: string;
+  keyId: string;
+  /** Last time the database row's `updated_at` was written (ms). */
+  touchedAt: number;
+}
+
+/**
+ * Sticky (session, model) → provider + key, with an LRU in front of the database. The row is
+ * written only when the pin changes; an unchanged pin refreshes `updated_at` (which the worker's
+ * 7-day prune reads) at most once per `touchIntervalMs`.
+ */
+export class AffinityStore {
+  #lru: LruCache<string, Pin | null>;
+
+  constructor(
+    private readonly runtime: Pick<
+      InferenceRuntimeService,
+      "getAffinity" | "setAffinity" | "touchAffinity"
+    >,
+    private readonly clock: Clock,
+    size: number,
+    private readonly touchIntervalMs: number,
+  ) {
+    this.#lru = new LruCache(size);
+  }
+
+  async get(sessionKey: string, modelId: string): Promise<Pin | null> {
+    const k = `${sessionKey}\n${modelId}`;
+    const hit = this.#lru.get(k);
+    if (hit !== undefined) return hit;
+    const row = await this.runtime.getAffinity(sessionKey, modelId);
+    const pin = row
+      ? { providerId: row.providerId, keyId: row.keyId, touchedAt: row.updatedAt.getTime() }
+      : null;
+    this.#lru.set(k, pin);
+    return pin;
+  }
+
+  async record(input: {
+    sessionKey: string;
+    modelId: string;
+    userId: string;
+    providerId: string;
+    keyId: string;
+  }): Promise<void> {
+    const k = `${input.sessionKey}\n${input.modelId}`;
+    const cur = this.#lru.get(k);
+    const now = this.clock.now().getTime();
+    if (cur && cur.providerId === input.providerId && cur.keyId === input.keyId) {
+      if (now - cur.touchedAt < this.touchIntervalMs) return;
+      this.#lru.set(k, { ...cur, touchedAt: now });
+      await this.runtime.touchAffinity(input.sessionKey, input.modelId);
+      return;
+    }
+    this.#lru.set(k, { providerId: input.providerId, keyId: input.keyId, touchedAt: now });
+    try {
+      await this.runtime.setAffinity(input);
+    } catch (err) {
+      // E.g. the key was deleted meanwhile; forget the pin so the next request re-reads it.
+      this.#lru.delete(k);
+      throw err;
+    }
+  }
+}

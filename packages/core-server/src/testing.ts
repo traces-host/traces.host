@@ -26,6 +26,7 @@ import type { MintApiKey } from "./services/device.js";
 import { createServices, type Services } from "./services/index.js";
 import { blobKeys } from "./storage/blob-store.js";
 import { MemoryBlobStore } from "./storage/memory.js";
+import { createSecretBox } from "./util/secret-box.js";
 
 let template: Promise<PGlite> | null = null;
 
@@ -106,7 +107,12 @@ export async function createTestContext(
     blobs,
     queue,
     clock,
-    config: serviceConfig({ appUrl: "https://traces.test", limits: opts.limits }),
+    config: serviceConfig({
+      appUrl: "https://traces.test",
+      limits: opts.limits,
+      // Deterministic test key; production reads SECRETS_ENCRYPTION_KEY.
+      secretBox: createSecretBox(Buffer.alloc(32, 7)),
+    }),
     redact,
     logger: silentLogger,
     fetch: opts.fetch,

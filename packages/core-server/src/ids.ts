@@ -13,6 +13,8 @@ export const ID_PREFIXES = {
   upload: "up_",
   report: "r_",
   device: "d_",
+  inferenceProvider: "ip_",
+  inferenceKey: "ik_",
 } as const;
 export type IdKind = keyof typeof ID_PREFIXES;
 

@@ -23,6 +23,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "3.1179.0",
     "@clerk/nextjs": "7.10.10",
+    "@traces-host/agent-protocol": "workspace:*",
     "@traces-host/api-contract": "workspace:*",
     "@traces-host/core-server": "workspace:*",
     "@traces-host/format": "workspace:*",

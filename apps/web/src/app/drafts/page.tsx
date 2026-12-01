@@ -20,6 +20,14 @@ export default async function DraftsPage() {
     limit: 100,
   });
   const cards = items.map(toTraceCard);
+  // Published traces whose newer upload is held back for review (e.g. a Traces Code session
+  // that kept going after it was published).
+  const { items: withUpdates } = await services.traces.listByOwner(viewer.userId, viewer, {
+    status: ["published"],
+    pendingOnly: true,
+    limit: 100,
+  });
+  const updates = withUpdates.map(toTraceCard);
   const processing = cards.some((c) => c.status === "processing");
 
   return (
@@ -48,6 +56,26 @@ export default async function DraftsPage() {
             .
           </p>
         </Callout>
+      ) : null}
+      {updates.length ? (
+        <section aria-labelledby="updates-h" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 id="updates-h" className="text-[15px] font-semibold">
+              Updates waiting for review
+            </h2>
+            <p className="text-sm text-fg-muted">
+              Newer uploads of published traces. The public versions stay as they are until you
+              publish the update.
+            </p>
+          </div>
+          <TraceList>
+            {updates.map((t) => (
+              <li key={t.id}>
+                <TraceCardView trace={t} href={`/drafts/${t.id}/pending`} />
+              </li>
+            ))}
+          </TraceList>
+        </section>
       ) : null}
       {cards.length ? (
         <TraceList>

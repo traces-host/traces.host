@@ -58,6 +58,10 @@ export const SEARCH_RANKING = {
 /** Token-bucket limits per user. */
 export const RATE_LIMITS = {
   upload: { capacity: 60, refillPerSec: 60 / 3600 },
+  /** Traces Code syncs every turn, so its uploads get their own, larger bucket (4/min). */
+  uploadAgent: { capacity: 240, refillPerSec: 4 / 60 },
+  /** Gateway token mints (POST /api/v1/agent/token); tokens live an hour. */
+  agentToken: { capacity: 120, refillPerSec: 120 / 3600 },
   vote: { capacity: 200, refillPerSec: 200 / 86_400 },
   report: { capacity: 20, refillPerSec: 20 / 86_400 },
   export: { capacity: 10, refillPerSec: 10 / 3600 },

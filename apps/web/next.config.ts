@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: { "/docs/[slug]": ["../../docs/*.md"] },
   // Workspace packages ship TypeScript sources.
   transpilePackages: [
+    "@traces-host/agent-protocol",
     "@traces-host/api-contract",
     "@traces-host/core-server",
     "@traces-host/format",

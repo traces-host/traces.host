@@ -1,4 +1,4 @@
-import type { AgentId, Trace } from "@traces-host/format";
+import type { AgentId, LocalAgentId, Trace } from "@traces-host/format";
 
 /** Environment used to locate agent data. Defaults to the real process env / home dir. */
 export interface DiscoverEnv {
@@ -16,7 +16,7 @@ export interface DiscoverOptions {
 
 /** A cheap pointer to a local session (no full parse). */
 export interface SessionRef {
-  agent: AgentId;
+  agent: LocalAgentId;
   /** Agent-native session id. */
   sessionId: string;
   /** File (or SQLite db) holding the session. */
@@ -51,7 +51,7 @@ export interface ParseResult {
 }
 
 export interface AgentAdapter {
-  agent: AgentId;
+  agent: LocalAgentId;
   discover(env: DiscoverEnv): AsyncIterable<SessionRef>;
   summarize(ref: SessionRef): Promise<SessionSummary>;
   parse(ref: SessionRef): Promise<ParseResult>;

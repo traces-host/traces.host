@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compareVersions } from "@traces-host/api-contract";
-import { AGENT_IDS } from "@traces-host/format";
+import { LOCAL_AGENT_IDS } from "@traces-host/format";
 import { detectAgents, discoverSessions, PARSER_VERSION } from "@traces-host/parsers";
 import { REDACTOR_VERSION } from "@traces-host/redact";
 import { fetchCliConfig } from "../core/auth.js";
@@ -62,7 +62,7 @@ export async function runDoctor(ctx: CliContext): Promise<number> {
       `  ${a.found ? ok : out.dim("-")} ${a.agent.padEnd(11)} ${String(n).padStart(5)} sessions  ${out.dim(a.path)}`,
     );
   }
-  if (agents.length !== AGENT_IDS.length) line(out.dim("  (some agents were filtered)"));
+  if (agents.length !== LOCAL_AGENT_IDS.length) line(out.dim("  (some agents were filtered)"));
 
   const retention = await claudeRetentionDays(ctx.env, home);
   const rw = retentionWarning(retention);

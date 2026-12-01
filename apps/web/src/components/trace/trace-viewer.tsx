@@ -22,6 +22,7 @@ export function TraceViewer({
   initial,
   revision,
   redactionNav = false,
+  pending = false,
 }: {
   traceId: string;
   initial: Trace | null;
@@ -29,6 +30,8 @@ export function TraceViewer({
   revision: number;
   /** Prev/next redaction stepper in the toolbar (draft review). */
   redactionNav?: boolean;
+  /** Show the owner's pending revision (`?revision=pending`) instead of the live one. */
+  pending?: boolean;
 }) {
   const [trace, setTrace] = useState<Trace | null>(initial);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +49,9 @@ export function TraceViewer({
     }
     let cancelled = false;
     setError(null);
-    api<Trace>(`/traces/${encodeURIComponent(traceId)}/content`)
+    api<Trace>(
+      `/traces/${encodeURIComponent(traceId)}/content${pending ? "?revision=pending" : ""}`,
+    )
       .then((t) => {
         if (!cancelled) {
           setTrace(t);
@@ -64,7 +69,7 @@ export function TraceViewer({
     return () => {
       cancelled = true;
     };
-  }, [traceId, initial, revision]);
+  }, [traceId, initial, revision, pending]);
 
   if (error) {
     return (

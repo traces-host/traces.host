@@ -5,6 +5,7 @@ import { createCleanupService } from "./cleanup.js";
 import { createCollectionService } from "./collections.js";
 import { createDeviceService, type MintApiKey } from "./device.js";
 import { createExportService } from "./exports.js";
+import { createInferenceAdminService, createInferenceRuntimeService } from "./inference.js";
 import { createModerationService } from "./moderation.js";
 import { createPricingService } from "./pricing.js";
 import { createProcessingService } from "./processing.js";
@@ -37,6 +38,8 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
   const device = createDeviceService(ctx, { mintApiKey: opts.mintApiKey });
   const stats = createStatsService(ctx);
   const pricing = createPricingService(ctx);
+  const inference = createInferenceRuntimeService(ctx);
+  const inferenceAdmin = createInferenceAdminService(ctx);
   return {
     ctx,
     rateLimit,
@@ -53,6 +56,8 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
     device,
     stats,
     pricing,
+    inference,
+    inferenceAdmin,
   };
 }
 

@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { NerBackend } from "@traces-host/redact";
 import { createNerBackend, type SessionLike, type TensorLike } from "./backend.js";
 import { parseCalibration, ZERO_BIASES } from "./decode.js";
 import { ensureModelFiles, type FetchLike, missingFiles, modelDir } from "./download.js";
+import { importOptional, loadOrtRuntime, type RuntimeOptions } from "./runtime.js";
 import { MODELS, modelSpec, type NerModelFile, type NerModelSpec } from "./specs.js";
 
 export {
@@ -14,10 +15,21 @@ export {
   type TokenizerLike,
 } from "./backend.js";
 export { DownloadError } from "./download.js";
+export {
+  configureWasm,
+  defaultWasmDir,
+  type LoadedRuntime,
+  loadOrtRuntime,
+  type NerRuntime,
+  ORT_WASM_FILE,
+  type OrtModule,
+  type RuntimeOptions,
+  wasmPathPrefix,
+} from "./runtime.js";
 export type { NerModelFile, NerModelSpec };
 export { modelSpec };
 
-export interface LoadNerOptions {
+export interface LoadNerOptions extends RuntimeOptions {
   model: NerModelSpec["id"];
   cacheDir: string;
   /** Called before downloading weights; return false to abort. */
@@ -27,30 +39,19 @@ export interface LoadNerOptions {
   fetchImpl?: FetchLike;
 }
 
-type Ort = typeof import("onnxruntime-node");
-
-async function loadOrt(): Promise<Ort | null> {
-  try {
-    const ort = (await import("onnxruntime-node")) as Ort & { default?: Ort };
-    const mod = ort.InferenceSession ? ort : ort.default;
-    if (!mod?.InferenceSession || !mod.Tensor) return null;
-    return mod;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Loads a local NER backend (onnxruntime-node + @huggingface/tokenizers). Downloads and
- * verifies the model on first use (after `confirmDownload`). Returns null when
- * onnxruntime-node cannot load on this platform or the user declines the download;
- * throws on download/verification failures.
+ * Loads a local NER backend (onnxruntime + @huggingface/tokenizers). The runtime follows
+ * `runtime` (default "auto": onnxruntime-node, else onnxruntime-web/WASM). Downloads and
+ * verifies the model on first use (after `confirmDownload`). Returns null when no runtime can
+ * load on this platform or the user declines the download; throws on download/verification
+ * failures.
  */
 export async function loadNerBackend(opts: LoadNerOptions): Promise<NerBackend | null> {
   const def = MODELS[opts.model];
   if (!def) throw new Error(`unknown NER model: ${String(opts.model)}`);
-  const ort = await loadOrt();
-  if (!ort) return null;
+  const rt = await loadOrtRuntime(opts);
+  if (!rt) return null;
+  const { ort } = rt;
   const ok = await ensureModelFiles(def, opts.cacheDir, {
     confirmDownload: opts.confirmDownload
       ? (_spec, total) => opts.confirmDownload!(modelSpec(def.id), total)
@@ -60,7 +61,8 @@ export async function loadNerBackend(opts: LoadNerOptions): Promise<NerBackend |
   });
   if (!ok) return null;
   const dir = modelDir(def, opts.cacheDir);
-  const { Tokenizer } = await import("@huggingface/tokenizers");
+  const { Tokenizer } =
+    await importOptional<typeof import("@huggingface/tokenizers")>("@huggingface/tokenizers");
   const tokenizerJson = JSON.parse(await readFile(join(dir, def.tokenizer), "utf8")) as object;
   const tokenizerConfig = JSON.parse(
     await readFile(join(dir, def.tokenizerConfig), "utf8"),
@@ -69,12 +71,35 @@ export async function loadNerBackend(opts: LoadNerOptions): Promise<NerBackend |
   const biases = def.calibration
     ? parseCalibration(JSON.parse(await readFile(join(dir, def.calibration), "utf8")))
     : ZERO_BIASES;
-  let session: Awaited<ReturnType<Ort["InferenceSession"]["create"]>>;
+  let session: unknown;
   try {
-    session = await ort.InferenceSession.create(join(dir, def.model), {
-      executionProviders: ["cpu"],
-      graphOptimizationLevel: "all",
-    });
+    if (rt.kind === "node") {
+      session = await ort.InferenceSession.create(join(dir, def.model), {
+        executionProviders: ["cpu"],
+        graphOptimizationLevel: "all",
+      });
+    } else {
+      // onnxruntime-web doesn't resolve paths next to the model: pass the graph's bytes and
+      // mount its external weights file (if any) under the name the graph references.
+      const external = def.files.filter(
+        (f) => f.path !== def.model && f.path.startsWith(def.model),
+      );
+      session = await ort.InferenceSession.create(
+        new Uint8Array(await readFile(join(dir, def.model))),
+        {
+          executionProviders: ["wasm"],
+          graphOptimizationLevel: "all",
+          ...(external.length
+            ? {
+                externalData: external.map((f) => ({
+                  path: basename(f.path),
+                  data: join(dir, f.path),
+                })),
+              }
+            : {}),
+        },
+      );
+    }
   } catch {
     // Native runtime present but unable to run this graph (unsupported ops / CPU features).
     return null;

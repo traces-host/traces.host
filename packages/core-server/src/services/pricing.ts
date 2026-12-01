@@ -13,6 +13,7 @@ import {
 import { JOB_NAMES } from "../queue/jobs.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { gzipJson, sha256Hex } from "../util/gzip.js";
+import { nextRevisionNumber } from "./revisions.js";
 import {
   deleteBlobsQuietly,
   readCanonical,
@@ -77,7 +78,8 @@ export function createPricingService(ctx: ServiceContext) {
       return updated.length > 0 ? "stamped" : "skipped";
     }
 
-    const revision = t.revision + 1;
+    // Numbered above a pending revision too; that one is re-estimated here once it is published.
+    const revision = await nextRevisionNumber(db, t);
     const { gz, json, jsonBytes } = gzipJson(priced.trace);
     // Unique key: an upload or edit racing for the same revision number never overwrites or
     // deletes this blob (and vice versa).
@@ -88,11 +90,20 @@ export function createPricingService(ctx: ServiceContext) {
     try {
       written = await db.transaction(async (tx) => {
         const [locked] = await tx
-          .select({ revision: traces.revision, status: traces.status })
+          .select({
+            revision: traces.revision,
+            pendingRevision: traces.pendingRevision,
+            status: traces.status,
+          })
           .from(traces)
           .where(eq(traces.id, t.id))
           .for("update");
-        if (!locked || locked.revision !== t.revision || !ELIGIBLE.includes(locked.status))
+        if (
+          !locked ||
+          locked.revision !== t.revision ||
+          locked.pendingRevision !== t.pendingRevision ||
+          !ELIGIBLE.includes(locked.status)
+        )
           return false;
         // A re-upload being processed will estimate with current prices itself; bumping the
         // revision under it would make processing discard that upload.
@@ -114,10 +125,17 @@ export function createPricingService(ctx: ServiceContext) {
             compressedBytes: gz.length,
           })
           .where(eq(traces.id, t.id));
+        // Only the live revision is replaced; a pending one stays pending.
         await tx
           .update(traceRevisions)
           .set({ supersededAt: now })
-          .where(and(eq(traceRevisions.traceId, t.id), isNull(traceRevisions.supersededAt)));
+          .where(
+            and(
+              eq(traceRevisions.traceId, t.id),
+              eq(traceRevisions.revision, t.revision),
+              isNull(traceRevisions.supersededAt),
+            ),
+          );
         await tx.insert(traceRevisions).values({
           traceId: t.id,
           revision,

@@ -1,0 +1,26 @@
+{
+  "name": "@traces-host/agent-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "tsdown": "0.23.7"
+  },
+  "dependencies": {
+    "@traces-host/agent-protocol": "workspace:*",
+    "@traces-host/api-contract": "workspace:*",
+    "@traces-host/format": "workspace:*",
+    "@traces-host/redact": "workspace:*",
+    "@traces-host/redact-ner": "workspace:*",
+    "smol-toml": "1.9.1"
+  }
+}

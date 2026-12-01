@@ -45,6 +45,7 @@ export type TraceStatusValue =
   | "failed";
 export type RiskFlagValue = { code: string; severity: "info" | "warn" | "high"; message: string };
 export type QuarantineSource = "verification" | "report" | "self_report" | "admin";
+export type TitleSource = "derived" | "user";
 
 // ---------------------------------------------------------------- users
 export const users = pgTable(
@@ -93,7 +94,14 @@ export const traces = pgTable(
     sourceKeyHash: text("source_key_hash").notNull(),
     /** 0 until the first upload is processed. */
     revision: integer("revision").notNull().default(0),
+    /**
+     * A newer revision (uploaded while the trace was published) waiting for the owner to review and
+     * publish. The live columns and search index keep describing `revision` until then.
+     */
+    pendingRevision: integer("pending_revision"),
     title: text("title").notNull().default(""),
+    /** `derived`: uploads refresh the title. `user`: the owner set it, uploads never change it. */
+    titleSource: text("title_source").$type<TitleSource>().notNull().default("derived"),
     description: text("description"),
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     agent: text("agent").notNull(),
@@ -186,6 +194,7 @@ export const traces = pgTable(
     index("traces_tool_kinds_gin").using("gin", t.toolKinds),
     index("traces_header_vector_gin").using("gin", t.headerVector),
     index("traces_title_trgm").using("gin", t.title.op("gin_trgm_ops")),
+    check("traces_title_source_ck", sql`${t.titleSource} in ('derived', 'user')`),
     check(
       "traces_status_ck",
       sql`${t.status} in ('uploading', 'processing', 'draft', 'published', 'quarantined', 'removed', 'failed')`,
@@ -625,6 +634,224 @@ export const cliDeviceRequests = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------- manual redactions (re-applied to later uploads)
+/**
+ * Strings an owner redacted on the web, kept so later uploads of the same session (Traces Code
+ * syncs every turn) get them redacted again. `secret` is a secret-box ciphertext of a JSON string
+ * array; plaintext never touches logs or other tables.
+ */
+export const traceManualRedactions = pgTable("trace_manual_redactions", {
+  traceId: text("trace_id")
+    .primaryKey()
+    .references(() => traces.id, { onDelete: "cascade" }),
+  secret: text("secret").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------- inference (docs/AGENT_PLAN.md §2)
+export type InferenceFormat = "anthropic" | "openai";
+export type InferenceKeyStatus = "active" | "invalid";
+export type UsageWindowKindValue = "5h" | "week";
+export type InferenceUsageStatus = "ok" | "error" | "aborted";
+
+/** Singleton (`id = 1`). Money is integer micro-USD; null limit = unlimited. */
+export const inferenceSettings = pgTable(
+  "inference_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    enabled: boolean("enabled").notNull().default(false),
+    defaultLimit5hMicros: bigint("default_limit_5h_micros", { mode: "number" }),
+    defaultLimitWeekMicros: bigint("default_limit_week_micros", { mode: "number" }),
+    maxConcurrentRequests: integer("max_concurrent_requests").notNull().default(4),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    check("inference_settings_singleton_ck", sql`${t.id} = 1`),
+    check("inference_settings_concurrency_ck", sql`${t.maxConcurrentRequests} between 1 and 64`),
+  ],
+);
+
+/** Per-user overrides. Null limit columns fall back to the defaults in `inference_settings`. */
+export const inferenceUserLimits = pgTable("inference_user_limits", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  limit5hMicros: bigint("limit_5h_micros", { mode: "number" }),
+  limitWeekMicros: bigint("limit_week_micros", { mode: "number" }),
+  /** No inference at all for this user. */
+  blocked: boolean("blocked").notNull().default(false),
+  note: text("note"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+});
+
+export const inferenceProviders = pgTable(
+  "inference_providers",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    format: text("format").$type<InferenceFormat>().notNull(),
+    /** e.g. https://api.anthropic.com/v1 or https://api.example.com/v1 (no trailing slash). */
+    baseUrl: text("base_url").notNull(),
+    /** Extra, non-secret headers sent upstream (e.g. an org id). */
+    headers: jsonb("headers").$type<Record<string, string>>().notNull().default({}),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Round-robin cursor for assigning keys to new sessions. */
+    rrCursor: bigint("rr_cursor", { mode: "number" }).notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("inference_providers_format_ck", sql`${t.format} in ('anthropic', 'openai')`)],
+);
+
+export const inferenceProviderKeys = pgTable(
+  "inference_provider_keys",
+  {
+    id: text("id").primaryKey(),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => inferenceProviders.id, { onDelete: "cascade" }),
+    label: text("label").notNull().default(""),
+    /** Secret-box ciphertext of the API key. */
+    secret: text("secret").notNull(),
+    last4: text("last4").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    status: text("status").$type<InferenceKeyStatus>().notNull().default("active"),
+    lastError: text("last_error"),
+    lastUsedAt: ts("last_used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("inference_provider_keys_provider_idx").on(t.providerId),
+    check("inference_provider_keys_status_ck", sql`${t.status} in ('active', 'invalid')`),
+  ],
+);
+
+export const inferenceModels = pgTable(
+  "inference_models",
+  {
+    /** Public slug the agent sees, e.g. `claude-sonnet-5-5`. */
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    enabled: boolean("enabled").notNull().default(false),
+    isDefault: boolean("is_default").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    contextWindow: integer("context_window").notNull().default(200_000),
+    maxOutputTokens: integer("max_output_tokens").notNull().default(32_000),
+    reasoning: boolean("reasoning").notNull().default(false),
+    vision: boolean("vision").notNull().default(false),
+    /** USD per 1M tokens. */
+    priceInput: doublePrecision("price_input").notNull().default(0),
+    priceOutput: doublePrecision("price_output").notNull().default(0),
+    priceCacheRead: doublePrecision("price_cache_read").notNull().default(0),
+    priceCacheWrite: doublePrecision("price_cache_write").notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("inference_models_id_ck", sql`${t.id} ~ '^[a-z0-9][a-z0-9._-]{0,63}$'`),
+    check(
+      "inference_models_prices_ck",
+      sql`${t.priceInput} >= 0 and ${t.priceOutput} >= 0 and ${t.priceCacheRead} >= 0 and ${t.priceCacheWrite} >= 0`,
+    ),
+    uniqueIndex("inference_models_default_uq").on(t.isDefault).where(sql`${t.isDefault}`),
+  ],
+);
+
+/** Which providers serve a model, and under what upstream name. */
+export const inferenceModelRoutes = pgTable(
+  "inference_model_routes",
+  {
+    modelId: text("model_id")
+      .notNull()
+      .references(() => inferenceModels.id, { onDelete: "cascade", onUpdate: "cascade" }),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => inferenceProviders.id, { onDelete: "cascade" }),
+    upstreamModel: text("upstream_model").notNull(),
+    /** Lower is preferred; only the best available tier is used. */
+    priority: integer("priority").notNull().default(0),
+    weight: integer("weight").notNull().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+  },
+  (t) => [
+    primaryKey({ columns: [t.modelId, t.providerId] }),
+    check("inference_model_routes_weight_ck", sql`${t.weight} between 1 and 1000`),
+  ],
+);
+
+/** Sticky (session, model) → provider + key. `session_key` is a sha256 hash, never a raw id. */
+export const inferenceSessionAffinity = pgTable(
+  "inference_session_affinity",
+  {
+    sessionKey: text("session_key").notNull(),
+    modelId: text("model_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => inferenceProviders.id, { onDelete: "cascade" }),
+    keyId: text("key_id")
+      .notNull()
+      .references(() => inferenceProviderKeys.id, { onDelete: "cascade" }),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionKey, t.modelId] }),
+    index("inference_session_affinity_updated_idx").on(t.updatedAt),
+  ],
+);
+
+/** Spend windows that start on first use (5 hours / 7 days). */
+export const inferenceUsageWindows = pgTable(
+  "inference_usage_windows",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<UsageWindowKindValue>().notNull(),
+    startedAt: ts("started_at").notNull(),
+    spentMicros: bigint("spent_micros", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.kind] }),
+    check("inference_usage_windows_kind_ck", sql`${t.kind} in ('5h', 'week')`),
+  ],
+);
+
+/** Per-request usage ledger. Metadata only: no prompt or response content is ever stored. */
+export const inferenceUsage = pgTable(
+  "inference_usage",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** No FKs below: the ledger outlives deleted models, providers and keys. */
+    modelId: text("model_id").notNull(),
+    providerId: text("provider_id"),
+    keyId: text("key_id"),
+    sessionKey: text("session_key"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    status: text("status").$type<InferenceUsageStatus>().notNull(),
+    httpStatus: integer("http_status"),
+    durationMs: integer("duration_ms"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("inference_usage_created_idx").on(t.createdAt),
+    index("inference_usage_user_created_idx").on(t.userId, t.createdAt),
+    check("inference_usage_status_ck", sql`${t.status} in ('ok', 'error', 'aborted')`),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type TraceRow = typeof traces.$inferSelect;
 export type TraceRevisionRow = typeof traceRevisions.$inferSelect;
@@ -637,3 +864,10 @@ export type ReportRow = typeof reports.$inferSelect;
 export type UploadRow = typeof uploads.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
 export type DeviceRequestRow = typeof cliDeviceRequests.$inferSelect;
+export type InferenceSettingsRow = typeof inferenceSettings.$inferSelect;
+export type InferenceUserLimitsRow = typeof inferenceUserLimits.$inferSelect;
+export type InferenceProviderRow = typeof inferenceProviders.$inferSelect;
+export type InferenceProviderKeyRow = typeof inferenceProviderKeys.$inferSelect;
+export type InferenceModelRow = typeof inferenceModels.$inferSelect;
+export type InferenceModelRouteRow = typeof inferenceModelRoutes.$inferSelect;
+export type InferenceUsageRow = typeof inferenceUsage.$inferSelect;

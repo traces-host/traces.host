@@ -8,6 +8,7 @@ import {
   RedactableConversation,
 } from "@/components/drafts/draft-review";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
+import { PendingUpdateBanner } from "@/components/trace/pending-update";
 import { DeleteTraceButton, PublishButton } from "@/components/trace/trace-actions";
 import { AgentBadge, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { Badge } from "@/components/ui/badge";
@@ -32,10 +33,11 @@ export default async function DraftPage({ params }: Props) {
   if (!detail.isOwner) notFound();
   if (detail.status === "published") redirect(`/t/${detail.id}`);
 
+  const services = await getServices();
   let initial: Trace | null = null;
   if (view.trace.blobKey && detail.sizeBytes <= INLINE_CONTENT_MAX_BYTES) {
     try {
-      initial = await (await getServices()).traces.readCanonical(view.trace);
+      initial = await services.traces.readCanonical(view.trace);
     } catch (err) {
       console.error("[draft page] inline content failed; client will fetch", err);
     }
@@ -95,6 +97,9 @@ export default async function DraftPage({ params }: Props) {
         </div>
       </header>
 
+      {detail.pendingRevision !== null ? (
+        <PendingUpdateBanner traceId={detail.id} published={false} />
+      ) : null}
       {processing ? (
         <Callout tone="info" title="Processing" icon={<Spinner />}>
           <p>
@@ -152,7 +157,12 @@ export default async function DraftPage({ params }: Props) {
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <section aria-label="Conversation" className="min-w-0">
           {view.trace.blobKey ? (
-            <RedactableConversation trace={detail} initial={initial} editable={editable} />
+            <RedactableConversation
+              trace={detail}
+              initial={initial}
+              editable={editable}
+              remembersRedactions={Boolean(services.ctx.config.secretBox)}
+            />
           ) : (
             <p className="rounded-lg border border-dashed border-border-strong px-6 py-12 text-center text-sm text-fg-muted">
               {processing

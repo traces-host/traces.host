@@ -9,7 +9,10 @@ import { z } from "zod";
 
 /** All REST endpoints live under this prefix. */
 export const API_PREFIX = "/api/v1";
-/** Header sent by the CLI: "cli/<version> redact/<version>". */
+/**
+ * Header sent by clients: "cli/<version> redact/<version>" (traces CLI) or
+ * "traces-code/<version> redact/<version>" (Traces Code).
+ */
 export const CLIENT_HEADER = "x-traces-client";
 
 export const ApiError = z.object({
@@ -27,6 +30,7 @@ export const ERROR_CODES = [
   "payload_too_large",
   "upgrade_required",
   "internal",
+  "service_unavailable",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -181,6 +185,12 @@ export const TraceDetail = TraceCard.extend({
   downloadCount: z.number().int(),
   revision: z.number().int(),
   isOwner: z.boolean(),
+  /**
+   * Owner only: a newer uploaded revision waiting for review. Re-uploads of a published trace
+   * (without publish: true) are held here until the owner publishes or discards them.
+   * Always null for other viewers (and omitted by older servers).
+   */
+  pendingRevision: z.number().int().nullable().default(null),
 });
 export type TraceDetail = z.infer<typeof TraceDetail>;
 
@@ -541,6 +551,12 @@ export const ExportJob = z.object({
 });
 export type ExportJob = z.infer<typeof ExportJob>;
 
+/** `GET /traces/:id/content`: `revision=pending` (owner only) returns the pending revision. */
+export const TraceContentQuery = z.object({
+  revision: z.enum(["live", "pending"]).default("live"),
+});
+export type TraceContentQuery = z.infer<typeof TraceContentQuery>;
+
 export const DownloadQuery = z.object({
   format: ExportFormat.default("canonical"),
   includeReasoning: z.union([z.boolean(), z.stringbool()]).default(true),
@@ -564,6 +580,12 @@ export const ROUTES = {
   traces: "/traces",
   trace: (id: string) => `/traces/${id}`,
   traceContent: (id: string) => `/traces/${id}/content`,
+  /** Owner only: `GET` with `?revision=pending` returns the pending revision's content. */
+  pendingTraceContent: (id: string) => `/traces/${id}/content?revision=pending`,
+  /** Owner only: `DELETE` discards the pending revision. */
+  tracePending: (id: string) => `/traces/${id}/pending`,
+  /** Owner only: `POST` makes the pending revision live. */
+  publishPending: (id: string) => `/traces/${id}/pending/publish`,
   traceDownload: (id: string) => `/traces/${id}/download`,
   publish: (id: string) => `/traces/${id}/publish`,
   unpublish: (id: string) => `/traces/${id}/unpublish`,

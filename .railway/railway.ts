@@ -19,8 +19,9 @@ import {
 
 const REPO = "traces-host/traces.host";
 
-/** Packages both app services build from; a change here redeploys both. */
+/** Packages every app service builds from; a change here redeploys all of them. */
 const SHARED_WATCH = [
+  "/packages/agent-protocol/**",
   "/packages/api-contract/**",
   "/packages/core-server/**",
   "/packages/format/**",
@@ -32,11 +33,17 @@ const SHARED_WATCH = [
   "/railpack.json",
 ];
 
+/**
+ * Oldest Traces Code agent web (token mint) and the gateway accept; both must agree. Raise it
+ * when an agent release changes the wire protocol or fixes something old clients must not do.
+ */
+const MIN_AGENT_VERSION = "0.0.0";
+
 export default defineRailway(() => {
   const db = postgres("Postgres");
   const storage = bucket("Bucket", { region: "iad" });
 
-  // Variables both services read (packages/core-server/src/config.ts).
+  // Variables web and the worker read (packages/core-server/src/config.ts).
   const common = {
     DATABASE_URL: db.env.DATABASE_URL,
     BUCKET: ref(storage, "BUCKET"),
@@ -49,6 +56,9 @@ export default defineRailway(() => {
     APP_URL: "https://${{web.RAILWAY_PUBLIC_DOMAIN}}",
     LOG_LEVEL: "info",
     GITHUB_TOKEN: preserve(),
+    // Seals provider API keys and manual-redaction strings. The same value on every service
+    // (web, worker, gateway): a mismatch makes sealed values unreadable.
+    SECRETS_ENCRYPTION_KEY: preserve(),
   };
 
   const web = service("web", {
@@ -77,6 +87,11 @@ export default defineRailway(() => {
       MIN_REDACTOR_VERSION: "0.1.0",
       ADMIN_GITHUB_IDS: preserve(),
       TRUSTED_PROXY_HOPS: "1",
+      // Inference gateway tokens (docs/AGENT_PLAN.md §3). Same secret as the gateway's.
+      AGENT_TOKEN_SECRET: preserve(),
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      GATEWAY_URL: "https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}",
+      MIN_AGENT_VERSION,
     },
   });
 
@@ -95,7 +110,29 @@ export default defineRailway(() => {
     },
   });
 
+  // Agent-only inference gateway (apps/gateway). No bucket: it reads Postgres and calls
+  // the upstream model providers.
+  const gateway = service("gateway", {
+    source: github(REPO, { branch: "main" }),
+    build: {
+      buildCommand: "pnpm --filter @traces-host/gateway build",
+      watchPatterns: ["/apps/gateway/**", ...SHARED_WATCH],
+    },
+    start: "node apps/gateway/dist/index.js",
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
+    // On SIGTERM the gateway stops accepting and gives in-flight streams 60 s before SIGKILL.
+    deploy: { drainingSeconds: 75 },
+    env: {
+      DATABASE_URL: db.env.DATABASE_URL,
+      LOG_LEVEL: "info",
+      AGENT_TOKEN_SECRET: preserve(),
+      SECRETS_ENCRYPTION_KEY: preserve(),
+      MIN_AGENT_VERSION,
+    },
+  });
+
   return project("traces.host", {
-    resources: [db, storage, web, worker],
+    resources: [db, storage, web, worker, gateway],
   });
 });

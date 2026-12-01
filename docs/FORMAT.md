@@ -111,7 +111,7 @@ Every trace on traces.host is stored and downloaded in one canonical JSON format
 | `schema`                | `"traces.host/v1"`                                             | Format identifier. Breaking changes get a new identifier.                      |
 | `id`                    | string \| null                                                 | traces.host trace id (`t_…`); `null` in `traces preview` output before upload. |
 | `title`                 | string (≤ 300)                                                 | User-provided title, or the first line of the first user message.              |
-| `source.agent`          | `claude-code` \| `codex` \| `pi` \| `opencode` \| `gemini-cli` | Which agent produced the session.                                              |
+| `source.agent`          | `claude-code` \| `codex` \| `pi` \| `opencode` \| `gemini-cli` \| `traces-code` | Which agent produced the session (`traces-code` is the Traces Code agent). |
 | `source.agent_version`  | string \| null                                                 | Agent version, when the session records it.                                    |
 | `source.parser_version` | string                                                         | Version of the traces.host parser that converted it.                           |
 | `models`                | string[]                                                       | Models used by assistant messages (main and subagents), most used first.       |

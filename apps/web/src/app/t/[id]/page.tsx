@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { MetadataSidebar } from "@/components/trace/metadata-sidebar";
+import { PendingUpdateBanner } from "@/components/trace/pending-update";
 import { AddToCollection, DownloadMenu, TraceMoreMenu } from "@/components/trace/trace-actions";
 import { AgentBadge, AuthorLink, MetaLine, StatusBadge } from "@/components/trace/trace-card";
 import { TraceViewer } from "@/components/trace/trace-viewer";
@@ -77,6 +78,9 @@ export default async function TracePage({ params }: Props) {
 
   return (
     <article className="flex flex-col gap-8">
+      {detail.isOwner && detail.pendingRevision !== null ? (
+        <PendingUpdateBanner traceId={detail.id} published={published} />
+      ) : null}
       {detail.status === "quarantined" ? (
         <Callout tone="warn" title="Quarantined">
           <p>

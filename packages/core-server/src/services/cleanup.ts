@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, lt, notExists, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import { cliDeviceRequests, exportsTable, rateLimits, traces, uploads } from "../db/schema.js";
 import { DEVICE_FLOW } from "./device.js";
+import { createInferenceRuntimeService } from "./inference.js";
 import type { ProcessingService } from "./processing.js";
 
 export interface CleanupReport {
@@ -12,7 +13,12 @@ export interface CleanupReport {
   supersededRevisions: number;
   staleRateLimits: number;
   deviceRequests: number;
+  inferenceUsageRows: number;
+  inferenceAffinityRows: number;
 }
+
+/** Usage ledger retention and idle sticky-route retention (docs/AGENT_PLAN.md §2, §4.3). */
+export const INFERENCE_RETENTION = { usageDays: 90, affinityDays: 7 } as const;
 
 export type CleanupService = ReturnType<typeof createCleanupService>;
 
@@ -33,6 +39,8 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       supersededRevisions: 0,
       staleRateLimits: 0,
       deviceRequests: 0,
+      inferenceUsageRows: 0,
+      inferenceAffinityRows: 0,
     };
 
     // 1. Exports past their expiry (ready ones, plus invalidated ones whose blob may remain).
@@ -141,6 +149,14 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       )
       .returning({ id: cliDeviceRequests.id });
     report.deviceRequests = dev.length;
+
+    // 8. Inference usage metadata (90 days) and idle sticky routes (7 days).
+    const pruned = await createInferenceRuntimeService(ctx).prune({
+      usageBefore: new Date(now.getTime() - INFERENCE_RETENTION.usageDays * 86_400_000),
+      affinityBefore: new Date(now.getTime() - INFERENCE_RETENTION.affinityDays * 86_400_000),
+    });
+    report.inferenceUsageRows = pruned.usage;
+    report.inferenceAffinityRows = pruned.affinity;
 
     ctx.logger?.info(report, "cleanup finished");
     return report;

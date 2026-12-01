@@ -1,0 +1,172 @@
+import type { InferenceSnapshot, KeyMeta } from "@traces-host/core-server";
+import { ManualClock, silentLogger } from "@traces-host/core-server";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AffinityStore,
+  Cooldowns,
+  KeyCache,
+  KeyTouches,
+  LruCache,
+  SnapshotCache,
+} from "../src/caches.js";
+import { routeSeed, weightedPick } from "../src/routing.js";
+
+const snap = (n: number) => ({ loadedAt: new Date(n) }) as unknown as InferenceSnapshot;
+
+describe("SnapshotCache", () => {
+  it("loads once for concurrent callers and reloads after the TTL", async () => {
+    const clock = new ManualClock();
+    let n = 0;
+    const load = vi.fn(async () => snap(++n));
+    const cache = new SnapshotCache(load, clock, 15_000, silentLogger);
+    const [a, b] = await Promise.all([cache.get(), cache.get()]);
+    expect(a).toBe(b);
+    expect(load).toHaveBeenCalledTimes(1);
+    clock.advance(14_999);
+    expect(await cache.get()).toBe(a);
+    clock.advance(1);
+    expect((await cache.get()).loadedAt.getTime()).toBe(2);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps serving the previous snapshot when a reload fails, retrying later", async () => {
+    const clock = new ManualClock();
+    const first = snap(1);
+    const load = vi.fn().mockResolvedValueOnce(first).mockRejectedValueOnce(new Error("db down"));
+    const cache = new SnapshotCache(load, clock, 15_000, silentLogger, 5_000);
+    await cache.get();
+    clock.advance(15_000);
+    expect(await cache.get()).toBe(first);
+    expect(await cache.get()).toBe(first);
+    expect(load).toHaveBeenCalledTimes(2);
+    load.mockResolvedValueOnce(snap(3));
+    clock.advance(5_000);
+    expect((await cache.get()).loadedAt.getTime()).toBe(3);
+  });
+
+  it("throws when the first load fails", async () => {
+    const cache = new SnapshotCache(
+      () => Promise.reject(new Error("db down")),
+      new ManualClock(),
+      15_000,
+      silentLogger,
+    );
+    await expect(cache.get()).rejects.toThrow("db down");
+  });
+});
+
+describe("AffinityStore", () => {
+  function store() {
+    const clock = new ManualClock("2026-11-28T12:00:00Z");
+    const runtime = {
+      getAffinity: vi.fn(async () => null),
+      setAffinity: vi.fn(async () => {}),
+      touchAffinity: vi.fn(async () => {}),
+    };
+    return { clock, runtime, s: new AffinityStore(runtime, clock, 100, 10 * 60_000) };
+  }
+  const pin = { sessionKey: "s", modelId: "m", userId: "u", providerId: "p", keyId: "k1" };
+
+  it("writes only when the pin changes and touches at most every 10 minutes", async () => {
+    const { clock, runtime, s } = store();
+    expect(await s.get("s", "m")).toBeNull();
+    expect(await s.get("s", "m")).toBeNull();
+    expect(runtime.getAffinity).toHaveBeenCalledTimes(1);
+
+    await s.record(pin);
+    expect(runtime.setAffinity).toHaveBeenCalledTimes(1);
+    clock.advance(9 * 60_000);
+    await s.record(pin);
+    expect(runtime.touchAffinity).not.toHaveBeenCalled();
+    clock.advance(60_000);
+    await s.record(pin);
+    expect(runtime.touchAffinity).toHaveBeenCalledTimes(1);
+    expect(runtime.setAffinity).toHaveBeenCalledTimes(1);
+
+    await s.record({ ...pin, keyId: "k2" });
+    expect(runtime.setAffinity).toHaveBeenCalledTimes(2);
+    expect(await s.get("s", "m")).toMatchObject({ providerId: "p", keyId: "k2" });
+  });
+
+  it("forgets a pin whose write failed", async () => {
+    const { runtime, s } = store();
+    runtime.setAffinity.mockRejectedValueOnce(new Error("fk violation"));
+    await expect(s.record(pin)).rejects.toThrow();
+    await s.get("s", "m");
+    expect(runtime.getAffinity).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("small caches", () => {
+  it("evicts the least recently used entry", () => {
+    const lru = new LruCache<string, number>(2);
+    lru.set("a", 1);
+    lru.set("b", 2);
+    lru.get("a");
+    lru.set("c", 3);
+    expect(lru.has("a")).toBe(true);
+    expect(lru.has("b")).toBe(false);
+    expect(lru.size).toBe(2);
+  });
+
+  it("re-opens a key after rotation and forgets deleted keys", () => {
+    const open = vi.fn((sealed: string) => `plain:${sealed}`);
+    const keys = new KeyCache(open);
+    const k = { id: "ik_1", secret: "sb1:a" } as KeyMeta;
+    expect(keys.get(k)).toBe("plain:sb1:a");
+    expect(keys.get(k)).toBe("plain:sb1:a");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(keys.get({ ...k, secret: "sb1:b" })).toBe("plain:sb1:b");
+    expect(open).toHaveBeenCalledTimes(2);
+    keys.retain({ keys: new Map() } as unknown as InferenceSnapshot);
+    keys.get({ ...k, secret: "sb1:b" });
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+
+  it("expires cooldowns on the clock", () => {
+    const clock = new ManualClock();
+    const c = new Cooldowns(clock);
+    c.set("k", 30_000);
+    c.set("k", 1_000); // a shorter cooldown never shortens an existing one
+    clock.advance(29_999);
+    expect(c.active("k")).toBe(true);
+    clock.advance(1);
+    expect(c.active("k")).toBe(false);
+  });
+
+  it("batches key touches and re-queues them when the write fails", async () => {
+    const clock = new ManualClock();
+    const runtime = { touchKeys: vi.fn(async () => {}) };
+    const t = new KeyTouches(runtime, clock, silentLogger);
+    await t.flush();
+    expect(runtime.touchKeys).not.toHaveBeenCalled();
+    t.add("a");
+    t.add("b");
+    t.add("a");
+    runtime.touchKeys.mockRejectedValueOnce(new Error("db down"));
+    await t.flush();
+    await t.flush();
+    expect(runtime.touchKeys).toHaveBeenLastCalledWith(["a", "b"], clock.now());
+    expect(runtime.touchKeys).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("weighted provider choice", () => {
+  it("is deterministic per session and follows the weights", () => {
+    const routes = [
+      { id: "a", weight: 1 },
+      { id: "b", weight: 3 },
+    ];
+    expect(routeSeed("s1", "m")).toBe(routeSeed("s1", "m"));
+    expect(weightedPick(routes, 0).id).toBe("a");
+    expect(weightedPick(routes, 1).id).toBe("b");
+    expect(weightedPick(routes, 3).id).toBe("b");
+    expect(weightedPick(routes, 4).id).toBe("a");
+    const counts = { a: 0, b: 0 };
+    for (let i = 0; i < 4000; i++) {
+      counts[weightedPick(routes, routeSeed(`session-${i}`, "m")).id as "a" | "b"]++;
+    }
+    expect(counts.b / counts.a).toBeGreaterThan(2.5);
+    expect(counts.b / counts.a).toBeLessThan(3.5);
+  });
+});

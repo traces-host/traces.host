@@ -1,21 +1,29 @@
 import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
-import { applyCostEstimates } from "@traces-host/pricing";
-import { and, eq, isNull, lt } from "drizzle-orm";
+import { applyCostEstimates, type CostEstimateResult } from "@traces-host/pricing";
+import { and, eq } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import {
   collections,
+  type TraceRow,
   type TraceStatusValue,
-  traceRevisions,
   traces,
   uploads,
 } from "../db/schema.js";
 import type { RankingService } from "../ranking/service.js";
-import { firstPrompt, reindexTrace } from "../search/indexing.js";
-import { BlobNotFoundError, blobKeys } from "../storage/blob-store.js";
-import { DecompressedTooLargeError, gunzipGuarded, gzipJson, sha256Hex } from "../util/gzip.js";
+import { BlobNotFoundError } from "../storage/blob-store.js";
+import { DecompressedTooLargeError, gunzipGuarded } from "../util/gzip.js";
 import { collectionRoleOf, insertCollectionItems } from "./collections.js";
-import { deleteBlobsQuietly, invalidateExportsForTraces } from "./shared.js";
-import { clientRiskFlags, extractTraceColumns, hasMinimumContent } from "./trace-content.js";
+import { loadManualRedactions, ManualRedactionsUnavailableError } from "./manual-redactions.js";
+import {
+  applyLiveRevision,
+  insertRevisionRow,
+  nextRevisionNumber,
+  purgeSupersededBlobs as purgeSupersededRevisionBlobs,
+  supersedeRevision,
+  writeRevisionBlob,
+} from "./revisions.js";
+import { deleteBlobsQuietly } from "./shared.js";
+import { hasMinimumContent } from "./trace-content.js";
 
 /** A failure that retrying cannot fix (bad input). */
 export class ProcessingError extends Error {
@@ -33,6 +41,8 @@ export type ProcessOutcome =
       traceId: string;
       status: TraceStatusValue;
       revision: number;
+      /** The upload was stored as the trace's pending revision (live revision unchanged). */
+      pending?: true;
     };
 
 /**
@@ -136,9 +146,33 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
   }
 
   /**
+   * The canonical revision for an upload: owner title rules, remembered manual redactions,
+   * derived fields and cost estimates.
+   */
+  function buildCanonical(
+    input: Trace,
+    traceId: string,
+    current: TraceRow,
+    manualStrings: string[],
+  ): { canonical: Trace; pricing: CostEstimateResult } {
+    // A title the owner set on the web is kept (and the stored blob must agree with it);
+    // otherwise every upload refreshes the derived title.
+    const title = current.titleSource === "user" && current.title ? current.title : input.title;
+    let base: Trace = { ...input, id: traceId, title };
+    if (manualStrings.length > 0)
+      base = ctx.redact.applyManualRedactions(base, manualStrings).trace;
+    const pricing = applyCostEstimates(refreshDerived(base));
+    return { canonical: pricing.trace, pricing };
+  }
+
+  /**
    * Worker entry point for `trace.process`. Idempotent: uploads that are not in `processing`
    * are skipped. Transient errors are rethrown (job retry) unless `finalAttempt` is set,
    * in which case the trace is marked failed.
+   *
+   * An upload of a published trace that did not ask to publish becomes the trace's pending
+   * revision: stored, but the live revision (columns, search, ranking, exports) is untouched
+   * until the owner publishes or discards it. Every other upload becomes the live revision.
    */
   async function processTrace(
     uploadId: string,
@@ -155,26 +189,23 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
 
       const [current] = await db.select().from(traces).where(eq(traces.id, up.traceId));
       if (!current) return { result: "skipped", reason: "trace deleted" };
-      const hadRevision = current.revision > 0;
-      const revision = current.revision + 1;
+      const revision = await nextRevisionNumber(db, current);
 
-      // On updates the owner may have edited the title on the web; the stored blob must agree with it.
-      const title = hadRevision && current.title ? current.title : input.title;
-      const priced = applyCostEstimates(refreshDerived({ ...input, id: up.traceId, title }));
-      const canonical: Trace = priced.trace;
-      const columns = extractTraceColumns(canonical, priced);
-      const { gz, json, jsonBytes } = gzipJson(canonical);
-      const blobKey = blobKeys.traceRevision(up.traceId, revision);
-      await ctx.blobs.put(blobKey, gz, { contentType: "application/gzip" });
-      writtenKey = blobKey;
+      let manualStrings: string[];
+      try {
+        manualStrings = await loadManualRedactions(db, config.secretBox, up.traceId);
+      } catch (err) {
+        if (!(err instanceof ManualRedactionsUnavailableError)) throw err;
+        log?.error({ traceId: up.traceId, reason: err.message }, "manual redactions unavailable");
+        throw new ProcessingError(
+          "This trace has manual redactions the server cannot re-apply right now, so the upload was not applied. Try again later.",
+        );
+      }
+      const { canonical, pricing } = buildCanonical(input, up.traceId, current, manualStrings);
+      const stored = await writeRevisionBlob(ctx, up.traceId, revision, canonical);
+      writtenKey = stored.blobKey;
 
-      const status = decideStatus({
-        previousStatus: current.status,
-        hadRevision,
-        publishRequested: up.publish,
-      });
       const now = clock.now();
-      const flags = clientRiskFlags(canonical.redaction);
 
       const outcome = await db.transaction(async (tx) => {
         const [locked] = await tx
@@ -186,56 +217,49 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
           .select({ id: uploads.id })
           .from(uploads)
           .where(and(eq(uploads.id, uploadId), eq(uploads.status, "processing")));
-        if (!locked || !stillProcessing || locked.revision !== current.revision) return null;
+        if (
+          !locked ||
+          !stillProcessing ||
+          locked.revision !== current.revision ||
+          locked.pendingRevision !== current.pendingRevision
+        )
+          return null;
 
-        await tx
-          .update(traces)
-          .set({
-            ...columns,
-            status,
-            revision,
-            title,
-            blobKey,
-            contentSha256: sha256Hex(json),
-            sizeBytes: jsonBytes,
-            compressedBytes: gz.length,
-            redactorVersionClient: input.redaction?.redactor_version ?? up.redactorVersionClient,
-            redactorVersionServer: null,
-            redactorPasses: canonical.redaction?.passes ?? [],
-            redactionCounts: (canonical.redaction?.counts ?? {}) as Record<string, number>,
-            riskFlags: flags,
-            // Set only by the retired server verification pass; a new revision replaces that content.
-            blocked: false,
-            headerPrompt: firstPrompt(canonical).slice(0, config.limits.headerPromptChars),
-            lastError: null,
-            processedAt: now,
-            updatedAt: now,
-            ...(status === "published" && !locked.publishedAt ? { publishedAt: now } : {}),
-          })
-          .where(eq(traces.id, up.traceId));
-        await tx
-          .update(traceRevisions)
-          .set({ supersededAt: now })
-          .where(and(eq(traceRevisions.traceId, up.traceId), isNull(traceRevisions.supersededAt)));
-        await tx.insert(traceRevisions).values({
-          traceId: up.traceId,
-          revision,
-          blobKey,
-          contentSha256: sha256Hex(json),
-          sizeBytes: jsonBytes,
-          source: "upload",
-          createdAt: now,
+        // Decided on the locked row: the owner may have published or unpublished meanwhile.
+        const hadRevision = locked.revision > 0;
+        const pending = hadRevision && locked.status === "published" && !up.publish;
+        const status = decideStatus({
+          previousStatus: locked.status,
+          hadRevision,
+          publishRequested: up.publish,
         });
+        let invalidated: string[] = [];
+        if (pending) {
+          // A newer pending upload replaces the previous one (its blob is purged below).
+          if (locked.pendingRevision !== null)
+            await supersedeRevision(tx, up.traceId, locked.pendingRevision, now);
+          await insertRevisionRow(tx, up.traceId, stored, "upload", now);
+          await tx
+            .update(traces)
+            .set({ pendingRevision: revision, lastError: null, updatedAt: now })
+            .where(eq(traces.id, up.traceId));
+        } else {
+          invalidated = await applyLiveRevision(tx, ctx, deps.ranking, {
+            traceId: up.traceId,
+            locked,
+            stored,
+            canonical,
+            pricing,
+            status,
+            now,
+            redactorVersionClient: up.redactorVersionClient,
+            insertRow: { source: "upload" },
+          });
+        }
         await tx
           .update(uploads)
           .set({ status: "processed", processedAt: now })
           .where(eq(uploads.id, uploadId));
-        const meta = { title, tags: locked.tags, description: locked.description };
-        await reindexTrace(tx, up.traceId, canonical, meta, config.limits);
-        await deps.ranking.syncTraceStanding(tx, up.traceId, "trace_status");
-        const invalidated = hadRevision
-          ? await invalidateExportsForTraces(tx, [up.traceId], now)
-          : [];
         let collection: "added" | "skipped" | null = null;
         if (up.collectionId && (status === "draft" || status === "published")) {
           // Re-check membership: the uploader may have been removed since the upload started.
@@ -253,15 +277,16 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
             collection = r.added.length ? "added" : "skipped";
           } else collection = "skipped";
         }
-        return { invalidated, collection };
+        return { invalidated, collection, status, pending };
       });
 
       if (!outcome) {
         // Lost a race (trace deleted/updated concurrently): drop what we wrote.
-        await deleteBlobsQuietly(ctx, [blobKey]);
+        await deleteBlobsQuietly(ctx, [stored.blobKey]);
         return { result: "skipped", reason: "trace changed during processing" };
       }
       writtenKey = null;
+      const { status, pending } = outcome;
       await deleteBlobsQuietly(ctx, [up.blobKey, ...outcome.invalidated]);
       await purgeSupersededBlobs(up.traceId);
       log?.info(
@@ -269,12 +294,20 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
           traceId: up.traceId,
           revision,
           status,
+          pending,
+          manualRedactions: manualStrings.length,
           collectionId: up.collectionId,
           collection: outcome.collection,
         },
         "trace processed",
       );
-      return { result: "processed", status, traceId: up.traceId, revision };
+      return {
+        result: "processed",
+        status,
+        traceId: up.traceId,
+        revision,
+        ...(pending ? { pending: true as const } : {}),
+      };
     } catch (err) {
       if (writtenKey) await deleteBlobsQuietly(ctx, [writtenKey]);
       const permanent = isPermanent(err);
@@ -294,34 +327,8 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
   }
 
   /** Deletes blobs of superseded revisions of one trace (cleanup does the same globally). */
-  async function purgeSupersededBlobs(traceId?: string, olderThan?: Date): Promise<number> {
-    const conds = [isNull(traceRevisions.blobDeletedAt)];
-    if (traceId) conds.push(eq(traceRevisions.traceId, traceId));
-    if (olderThan) conds.push(lt(traceRevisions.supersededAt, olderThan));
-    const rows = await db
-      .select({
-        traceId: traceRevisions.traceId,
-        revision: traceRevisions.revision,
-        blobKey: traceRevisions.blobKey,
-        supersededAt: traceRevisions.supersededAt,
-      })
-      .from(traceRevisions)
-      .where(and(...conds));
-    const stale = rows.filter((r) => r.supersededAt !== null);
-    if (stale.length === 0) return 0;
-    const keys = stale.flatMap((r) => [
-      r.blobKey,
-      ...blobKeys.traceConvertedAll(r.traceId, r.revision),
-    ]);
-    await ctx.blobs.deleteMany(keys);
-    const now = clock.now();
-    for (const r of stale) {
-      await db
-        .update(traceRevisions)
-        .set({ blobDeletedAt: now })
-        .where(and(eq(traceRevisions.traceId, r.traceId), eq(traceRevisions.revision, r.revision)));
-    }
-    return stale.length;
+  function purgeSupersededBlobs(traceId?: string, olderThan?: Date): Promise<number> {
+    return purgeSupersededRevisionBlobs(ctx, traceId, olderThan);
   }
 
   return { processTrace, purgeSupersededBlobs };

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { AGENT_IDS, type AgentId } from "@traces-host/format";
+import { LOCAL_AGENT_IDS, type LocalAgentId } from "@traces-host/format";
 import { claudeCodeAdapter } from "./adapters/claude-code.js";
 import { codexAdapter } from "./adapters/codex.js";
 import type { AdapterImpl } from "./adapters/common.js";
@@ -19,7 +19,7 @@ import { statSafe } from "./util/fs.js";
 export * from "./types.js";
 export { PARSER_VERSION } from "./version.js";
 
-const impls: Record<AgentId, AdapterImpl> = {
+const impls: Record<LocalAgentId, AdapterImpl> = {
   "claude-code": claudeCodeAdapter,
   codex: codexAdapter,
   pi: piAdapter,
@@ -27,7 +27,7 @@ const impls: Record<AgentId, AdapterImpl> = {
   "gemini-cli": geminiCliAdapter,
 };
 
-export const adapters: Record<AgentId, AgentAdapter> = impls;
+export const adapters: Record<LocalAgentId, AgentAdapter> = impls;
 
 function resolveEnv(opts: DiscoverOptions): DiscoverEnv {
   return {
@@ -37,8 +37,11 @@ function resolveEnv(opts: DiscoverOptions): DiscoverEnv {
   };
 }
 
-function selected(opts: DiscoverOptions): AgentId[] {
-  return opts.agents?.length ? AGENT_IDS.filter((a) => opts.agents!.includes(a)) : [...AGENT_IDS];
+/** Agents to scan. Agents without local session files (traces-code) are never selected. */
+function selected(opts: DiscoverOptions): LocalAgentId[] {
+  return opts.agents?.length
+    ? LOCAL_AGENT_IDS.filter((a) => opts.agents!.includes(a))
+    : [...LOCAL_AGENT_IDS];
 }
 
 /** Discovers local sessions for all (or selected) agents, newest first. */
@@ -69,9 +72,9 @@ export async function parseSession(ref: SessionRef): Promise<ParseResult> {
 /** Which agents have a data directory on this machine (for `traces doctor`). */
 export async function detectAgents(
   opts: DiscoverOptions = {},
-): Promise<{ agent: AgentId; path: string; found: boolean }[]> {
+): Promise<{ agent: LocalAgentId; path: string; found: boolean }[]> {
   const env = resolveEnv(opts);
-  const out: { agent: AgentId; path: string; found: boolean }[] = [];
+  const out: { agent: LocalAgentId; path: string; found: boolean }[] = [];
   for (const agent of selected(opts)) {
     const roots = impls[agent].roots(env);
     let found: string | null = null;

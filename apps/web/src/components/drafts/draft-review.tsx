@@ -158,16 +158,25 @@ export function DraftDetailsForm({ trace, disabled }: { trace: TraceDetail; disa
 
 /**
  * Conversation with "select text → Redact selection". Pending strings are applied together with
- * PATCH { redactStrings }, which writes a new revision server-side (old blobs are deleted).
+ * PATCH { redactStrings }, which writes a new revision server-side (old blobs are deleted). The
+ * server remembers the strings and redacts them in later uploads of the session too.
+ *
+ * `reviewPending` shows the owner's pending revision (an update waiting for review) instead; a
+ * redaction there applies to both the live version and the pending one.
  */
 export function RedactableConversation({
   trace,
   initial,
   editable,
+  reviewPending = false,
+  remembersRedactions = false,
 }: {
   trace: TraceDetail;
   initial: Trace | null;
   editable: boolean;
+  reviewPending?: boolean;
+  /** The server re-applies manual redactions to later uploads (SECRETS_ENCRYPTION_KEY is set). */
+  remembersRedactions?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState("");
@@ -218,18 +227,25 @@ export function RedactableConversation({
       const added = (updated.redactionCounts.manual ?? 0) - before;
       setPending([]);
       toast(
-        added > 0
+        reviewPending
           ? {
-              title: `Redacted ${added} occurrence${added === 1 ? "" : "s"}`,
-              description: "A new revision was saved.",
+              title: `Applied ${pending.length} redaction${pending.length === 1 ? "" : "s"}`,
+              description:
+                "Saved to the current version and the update. If nothing changed, the selection didn't match the stored text verbatim; try a shorter piece.",
               tone: "success",
             }
-          : {
-              title: "No exact matches",
-              description:
-                "The selection didn't match the stored text verbatim (formatting can differ). Try a shorter piece, e.g. inside one line.",
-              tone: "error",
-            },
+          : added > 0
+            ? {
+                title: `Redacted ${added} occurrence${added === 1 ? "" : "s"}`,
+                description: "A new revision was saved.",
+                tone: "success",
+              }
+            : {
+                title: "No exact matches",
+                description:
+                  "The selection didn't match the stored text verbatim (formatting can differ). Try a shorter piece, e.g. inside one line.",
+                tone: "error",
+              },
       );
       router.refresh();
     } catch (err) {
@@ -248,12 +264,20 @@ export function RedactableConversation({
           <p>
             Select text anywhere in the conversation to redact it. Every exact occurrence (messages,
             tool input and output, subagents) becomes{" "}
-            <code className="font-mono text-[13px] text-fg">[REDACTED_MANUAL_n]</code>.
+            <code className="font-mono text-[13px] text-fg">[REDACTED_MANUAL_n]</code>
+            {reviewPending ? ", in this update and in the current version." : "."}
+            {remembersRedactions ? " Later uploads of this session are redacted the same way." : ""}
           </p>
         </Callout>
       ) : null}
       <div ref={containerRef}>
-        <TraceViewer traceId={trace.id} initial={initial} revision={trace.revision} redactionNav />
+        <TraceViewer
+          traceId={trace.id}
+          initial={initial}
+          revision={reviewPending ? (trace.pendingRevision ?? trace.revision) : trace.revision}
+          pending={reviewPending}
+          redactionNav
+        />
       </div>
       {editable && (sel || pending.length) ? (
         <section

@@ -61,6 +61,30 @@ export function formatCost(usd: number | null | undefined): string {
   return `$${usd.toFixed(usd < 10 ? 2 : 0)}`;
 }
 
+/**
+ * USD for budgets and spend: 0 → "$0.00", 0.004 → "<$0.01", 1234.5 → "$1,234.50".
+ * `precise` keeps 4 decimals under $1 (admin usage tables).
+ */
+export function formatUsd(
+  usd: number | null | undefined,
+  opts: { precise?: boolean } = {},
+): string {
+  if (usd === null || usd === undefined || !Number.isFinite(usd)) return "—";
+  const sign = usd < 0 ? "-" : "";
+  const a = Math.abs(usd);
+  if (a > 0 && a < 0.01 && !opts.precise) return `${sign}<$0.01`;
+  const [int, frac] = a.toFixed(opts.precise && a < 1 ? 4 : 2).split(".");
+  return `${sign}$${formatInt(Number(int))}.${frac}`;
+}
+
+/** Micro-USD (integer millionths, as stored for inference) → formatUsd. */
+export function formatMicros(
+  micros: number | null | undefined,
+  opts: { precise?: boolean } = {},
+): string {
+  return formatUsd(micros === null || micros === undefined ? micros : micros / 1_000_000, opts);
+}
+
 /** An estimate: "≈ $1.23"; "≈ <$0.01"; "$0" stays exact. */
 export function formatEstimatedCost(usd: number | null | undefined): string {
   const s = formatCost(usd);

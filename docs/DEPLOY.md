@@ -8,6 +8,7 @@ CLI creates or updates an environment to match that file.
 | ---------- | ------------------------------ | ------------------------------------------------------------- |
 | `web`      | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy |
 | `worker`   | this repo, `main` branch       | pg-boss job consumers and schedules                           |
+| `gateway`  | this repo, `main` branch       | agent-only inference gateway for Traces Code (`/tc/1/*`)      |
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
 | `Bucket`   | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                       |
 
@@ -42,29 +43,40 @@ reverted on the next apply). Always run `plan` before `apply`.
   - Start: `node apps/worker/dist/index.js`. On SIGTERM it stops taking jobs and gives active
     ones 60 s; `drainingSeconds: 75` leaves room for that before SIGKILL.
   - It runs no migrations. It owns the pg-boss schema and creates it on first start.
-- Both restart on failure, up to 10 times (Railway's default).
+- **`gateway`** ([apps/gateway](../apps/gateway/README.md))
+  - Build: `pnpm --filter @traces-host/gateway build` (tsdown → `apps/gateway/dist/index.js`).
+  - Start: `node apps/gateway/dist/index.js`, listening on `$PORT`.
+  - Healthcheck: `GET /healthz` (60 s timeout). It does not touch the database.
+  - On SIGTERM it stops accepting connections, gives in-flight streams 60 s, records their
+    usage and flushes key stamps; `drainingSeconds: 75` leaves room for that.
+  - It needs Postgres but not the bucket, and runs no migrations (`web` does).
+- All three restart on failure, up to 10 times (Railway's default).
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
-  changes do not redeploy the worker; CLI-only changes do not redeploy `web`.
+  changes do not redeploy the worker or the gateway; CLI-only changes do not redeploy `web`.
 
 ## Variables
 
 **Set by the file.** Database and bucket values are references, so rotated credentials propagate:
 
-| Variable                                                          | Services | Value                                         |
-| ----------------------------------------------------------------- | -------- | --------------------------------------------- |
-| `DATABASE_URL`                                                    | both     | `${{Postgres.DATABASE_URL}}`                  |
-| `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | both     | `${{Bucket.*}}`                               |
-| `APP_URL`                                                         | both     | `https://${{web.RAILWAY_PUBLIC_DOMAIN}}`      |
-| `LOG_LEVEL`                                                       | both     | `info`                                        |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`  | web      | `/sign-in`, `/sign-up`                        |
-| `CLERK_DEVICE_GRANT`                                              | web      | `false`                                       |
-| `MIN_CLI_VERSION`                                                 | web      | `0.2.1`                                       |
-| `MIN_REDACTOR_VERSION`                                            | web      | `0.1.0`                                       |
-| `TRUSTED_PROXY_HOPS`                                              | web      | `1`                                           |
-| `WORKER_CONCURRENCY`                                              | worker   | `2`                                           |
+| Variable                                                             | Services             | Value                                      |
+| -------------------------------------------------------------------- | -------------------- | ------------------------------------------ |
+| `DATABASE_URL`                                                       | web, worker, gateway | `${{Postgres.DATABASE_URL}}`               |
+| `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | web, worker          | `${{Bucket.*}}`                            |
+| `APP_URL`                                                            | web, worker          | `https://${{web.RAILWAY_PUBLIC_DOMAIN}}`   |
+| `GATEWAY_URL`                                                        | web                  | `https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}` |
+| `LOG_LEVEL`                                                          | web, worker, gateway | `info`                                     |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`     | web                  | `/sign-in`, `/sign-up`                     |
+| `CLERK_DEVICE_GRANT`                                                 | web                  | `false`                                    |
+| `MIN_CLI_VERSION`                                                    | web                  | `0.2.1`                                    |
+| `MIN_REDACTOR_VERSION`                                               | web                  | `0.1.0`                                    |
+| `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.0.0` (one constant in the file)         |
+| `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
+| `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |
 
 To change one of these, edit the file and apply it. Full lists with comments:
-[`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example).
+[`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example),
+[`apps/gateway/.env.example`](../apps/gateway/.env.example). Railway sets `PORT` for the gateway
+itself.
 
 **Set by hand, per environment.** These are `preserve()` in the file: the value lives only on
 Railway, and apply leaves it alone.
@@ -77,7 +89,9 @@ Railway, and apply leaves it alone.
 | `CLERK_FRONTEND_API`                | web     | yes, e.g. `https://clerk.traces.host`      |
 | `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk)     |
 | `ADMIN_GITHUB_IDS`                  | web     | no                                         |
-| `GITHUB_TOKEN`                      | both    | no; raises the GitHub API rate limit       |
+| `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
+| `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
+| `AGENT_TOKEN_SECRET`                | web, gateway | yes for the gateway; web answers 503 at token mint without it. **Same value on both.** |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
@@ -111,18 +125,21 @@ repo root:
    railway config apply --environment staging
    ```
 
-   Expect `4 to add` (Postgres, Bucket, `web`, `worker`) and nothing to destroy.
-   Both services start building as soon as they exist.
+   Expect `5 to add` (Postgres, Bucket, `web`, `worker`, `gateway`) and nothing to destroy.
+   The services start building as soon as they exist.
 
-3. Generate the public domain for `web` straight away. `APP_URL` is built from it, and both
-   services refuse to start while it is empty. Generated domains are not part of the file.
+3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
+   `GATEWAY_URL` are built from them, and web and the worker refuse to start while `APP_URL` is
+   empty. Generated domains are not part of the file.
 
    ```sh
    railway domain --service web --environment staging
+   railway domain --service gateway --environment staging
    ```
 
-4. Set the hand-managed `web` variables from the table above. The first `web` build runs without
-   the Clerk keys, so let the redeploy these trigger replace it.
+4. Set the hand-managed variables from the table above. The first `web` build runs without
+   the Clerk keys, so let the redeploy these trigger replace it. The gateway crash-loops until
+   its two secrets are set (see [Inference gateway](#inference-gateway)); that is expected.
 
 5. Check that the search extensions are available (the first migration creates them):
 
@@ -136,12 +153,14 @@ repo root:
 
    Both rows must be present.
 
-6. Wait for both deployments to reach `SUCCESS`, then check the healthcheck:
+6. Wait for the deployments to reach `SUCCESS`, then check the healthchecks:
 
    ```sh
    railway deployment list --service web --environment staging
    railway deployment list --service worker --environment staging
+   railway deployment list --service gateway --environment staging
    curl https://<web domain>/api/health
+   curl https://<gateway domain>/healthz
    ```
 
    Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
@@ -149,6 +168,55 @@ repo root:
 
 After setup, a push to `main` redeploys the services whose watch paths match. Changes to the
 file itself take effect only when you run `railway config apply` again.
+
+## Inference gateway
+
+The gateway serves free inference to the Traces Code agent (design: [AGENT_PLAN.md](AGENT_PLAN.md)
+§3–§4). It starts with inference **switched off**, so deploying it changes nothing for users until
+an admin turns it on.
+
+1. **Generate the two secrets**, once per environment, and keep them out of shell history:
+
+   ```sh
+   openssl rand -base64 32   # SECRETS_ENCRYPTION_KEY (exactly 32 bytes, base64)
+   openssl rand -base64 48   # AGENT_TOKEN_SECRET (at least 32 bytes)
+   ```
+
+2. **Set them on every service that reads them**, with the same value each time (paste, then
+   Ctrl-D):
+
+   ```sh
+   for s in web worker gateway; do
+     railway variable set SECRETS_ENCRYPTION_KEY --stdin --service $s --environment staging
+   done
+   for s in web gateway; do
+     railway variable set AGENT_TOKEN_SECRET --stdin --service $s --environment staging
+   done
+   ```
+
+   - `SECRETS_ENCRYPTION_KEY` seals provider API keys at rest. Changing it makes every stored
+     provider key unreadable (the gateway logs `cannot open provider key` and benches them):
+     re-enter the keys in the admin panel after a rotation.
+   - Rotating `AGENT_TOKEN_SECRET` invalidates outstanding gateway tokens. Agents mint a new one
+     on their next request, so a rotation costs at most one failed request per agent.
+
+3. **Configure inference in the admin panel** (`/admin`, **Inference** tab):
+   1. **Providers:** add each upstream with its format (`anthropic` or `openai`) and base URL,
+      e.g. `https://api.anthropic.com/v1` or an OpenAI-compatible `https://…/v1`. Add one or
+      more API keys; only the last four characters are ever shown again.
+   2. **Models:** create the public catalog entries with their USD prices per 1M tokens (input,
+      output, cache read, cache write) and capabilities. Mark one as the default.
+   3. **Routes:** for each model, add the providers that serve it with the upstream model name.
+      Lower priority wins; weight splits traffic within a priority tier.
+   4. **Settings:** set the default 5-hour and weekly limits and the per-user concurrency cap,
+      then switch **Enabled** on. Changes reach the gateway within about 15 seconds.
+
+4. **Check it:** `curl https://<gateway domain>/healthz` returns `{"ok":true}`. Every other path
+   answers a bare 404 unless the request carries a valid agent token and signature, so a browser
+   or plain `curl` can't test inference itself; use the agent.
+
+Raise `MIN_AGENT_VERSION` in the file when old agents must stop working (a protocol change or a
+client-side fix). Web and the gateway read the same constant.
 
 ## Production
 
@@ -169,6 +237,13 @@ The same steps with `--environment production`, plus:
 - **`web` healthcheck fails with HTTP 500 and the logs say `Clerk keys are missing`:** set the
   hand-managed Clerk variables (step 4) in that environment. The Clerk middleware runs on
   `/api/health` too, so no request succeeds without them.
+- **`gateway` restarts in a loop and the logs say `Invalid environment configuration`:** set
+  `AGENT_TOKEN_SECRET` and `SECRETS_ENCRYPTION_KEY` on the gateway (see
+  [Inference gateway](#inference-gateway)).
+- **Agents get `upstream_error` or `no_capacity`:** check the gateway logs for
+  `upstream rejected key` (the key was marked invalid; re-activate it in the admin panel once
+  fixed), `upstream rate limited` (add keys or providers) or `cannot open provider key`
+  (`SECRETS_ENCRYPTION_KEY` differs from the one the keys were sealed with).
 - **`railway config plan` wants to create `Bucket` in an environment that already has the
   `${{Bucket.*}}` variables:** the bucket exists in the project but is not deployed to that
   environment. Apply the plan to add it.
@@ -199,6 +274,10 @@ apply and the deploys themselves have not run yet. Things to watch on the first 
 - The standalone bundle includes `pg-boss`, `postgres`, `pino` and `@aws-sdk/client-s3` (they
   are traced from `serverExternalPackages`; a local build includes them).
 - Presigned uploads with the checksum header. If the bucket rejects them, add
-  `S3_PRESIGN_CHECKSUM: "false"` to both services in the file.
+  `S3_PRESIGN_CHECKSUM: "false"` to `web` and `worker` in the file.
 - New buckets use virtual-hosted URLs. If the bucket's Credentials tab says path-style, add
-  `S3_FORCE_PATH_STYLE: "true"` to both services.
+  `S3_FORCE_PATH_STYLE: "true"` to `web` and `worker`.
+- The `gateway` service and its variables have not been through `railway config plan` yet.
+  Check that `GATEWAY_URL` on `web` resolves to the gateway's generated domain, and that
+  Railway's proxy streams SSE responses without buffering (the gateway sends
+  `x-accel-buffering: no`).

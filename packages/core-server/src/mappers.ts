@@ -132,6 +132,8 @@ export function toTraceDetail(v: TraceView): TraceDetail {
     downloadCount: t.downloadCount,
     revision: t.revision,
     isOwner: v.isOwner,
+    // Only the owner learns that an update is waiting for review.
+    pendingRevision: v.isOwner ? (t.pendingRevision ?? null) : null,
   };
 }
 

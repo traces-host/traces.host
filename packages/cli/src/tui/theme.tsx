@@ -25,6 +25,7 @@ export const AGENT_LABEL: Record<AgentId, string> = {
   pi: "pi",
   opencode: "opencode",
   "gemini-cli": "gemini",
+  "traces-code": "traces",
 };
 
 const AGENT_COLOR: Record<AgentId, string> = {
@@ -33,6 +34,7 @@ const AGENT_COLOR: Record<AgentId, string> = {
   pi: "cyan",
   opencode: "blue",
   "gemini-cli": "magenta",
+  "traces-code": "yellow",
 };
 
 export function AgentBadge({ agent, width = 8 }: { agent: AgentId; width?: number }) {

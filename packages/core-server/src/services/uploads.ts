@@ -16,19 +16,27 @@ import type { RateLimitService } from "./rate-limit.js";
 import { loadActiveUser } from "./shared.js";
 
 export interface ClientInfo {
-  /** e.g. "cli/0.3.1" from the x-traces-client header. */
+  /** e.g. "cli/0.3.1" (traces CLI) or "traces-code/0.1.0" (Traces Code) from x-traces-client. */
   clientVersion?: string | null;
   /** e.g. "redact@1.0.0". */
   redactorVersion?: string | null;
 }
 
-/** Parses `x-traces-client: cli/<ver> redact/<ver>`. */
+/** Upload agent id of Traces Code (separate rate-limit bucket). */
+export const TRACES_CODE_AGENT = "traces-code";
+
+/**
+ * Parses `x-traces-client: cli/<ver> redact/<ver>` (traces CLI) or
+ * `traces-code/<ver> redact/<ver>` (Traces Code). The client prefix is kept so the two stay
+ * distinguishable in `uploads.client_version`.
+ */
 export function parseClientHeader(value: string | null | undefined): ClientInfo {
   if (!value) return {};
+  const agent = /\btraces-code\/([\w.+-]+)/.exec(value)?.[1];
   const cli = /\bcli\/([\w.+-]+)/.exec(value)?.[1];
   const redact = /\bredact\/([\w.+-]+)/.exec(value)?.[1];
   return {
-    clientVersion: cli ? `cli/${cli}` : null,
+    clientVersion: agent ? `traces-code/${agent}` : cli ? `cli/${cli}` : null,
     redactorVersion: redact ? `redact@${redact}` : null,
   };
 }
@@ -58,7 +66,9 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
       throw badRequest("sha256 and sourceKeyHash must be lowercase hex sha256");
     }
     const collectionId = req.collectionId ? await checkCollection(userId, req.collectionId) : null;
-    await deps.rateLimit.consumeOrThrow(`upload:${userId}`, 1, RATE_LIMITS.upload);
+    if (req.agent === TRACES_CODE_AGENT)
+      await deps.rateLimit.consumeOrThrow(`upload-agent:${userId}`, 1, RATE_LIMITS.uploadAgent);
+    else await deps.rateLimit.consumeOrThrow(`upload:${userId}`, 1, RATE_LIMITS.upload);
 
     const uploadId = newId("upload");
     const key = blobKeys.incoming(uploadId);

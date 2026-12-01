@@ -11,6 +11,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   upgrade_required: 426,
   rate_limited: 429,
   internal: 500,
+  service_unavailable: 503,
 };
 
 /**

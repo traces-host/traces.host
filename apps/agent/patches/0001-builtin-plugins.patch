@@ -1,0 +1,85 @@
+diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index 1a1eb7dcc0..9104ab2dc1 100644
+--- a/packages/core/src/plugin/internal.ts
++++ b/packages/core/src/plugin/internal.ts
+@@ -22,7 +22,8 @@ import { ConfigFormatterPlugin } from "../config/plugin/formatter.js"
+ import { ConfigInstructionPlugin } from "../config/plugin/instruction.js"
+ import { ConfigMcpPlugin } from "../config/plugin/mcp.js"
+ import { ConfigObservers } from "../config/plugin/observers.js"
+-import { ConfigProviderPlugin } from "../config/plugin/provider.js"
++// traces-code: providers come only from TracesPlugin.
++// import { ConfigProviderPlugin } from "../config/plugin/provider.js"
+ import { ConfigPolicyPlugin } from "../config/plugin/policy.js"
+ import { ConfigReferencePlugin } from "../config/plugin/reference.js"
+ import { ConfigSessionSearchPlugin } from "../config/plugin/session-search.js"
+@@ -59,6 +60,7 @@ import { WebSearch } from "../websearch.js"
+ import { Ripgrep } from "../ripgrep.js"
+ import { Automation } from "../automation.js"
+ import { Session } from "../session.js"
++import { SessionTransfer } from "../session/transfer.js"
+ import { SessionCompaction } from "../session/compaction.js"
+ import { SessionInstructions } from "../session/instructions.js"
+ import { SessionSearch } from "../session/search.js"
+@@ -110,12 +112,14 @@ import { ForkNoticePlugin } from "./fork-notice.js"
+ import { HomeMemoryPlugin } from "./home-memory.js"
+ import { PlanPlugin } from "./plan.js"
+ import { GoalPlugin } from "./goal.js"
+-import { ModelsDevPlugin } from "./models-dev.js"
++// traces-code: models.dev, the bundled providers, OpenCode Console and keyed web search are not offered.
++// import { ModelsDevPlugin } from "./models-dev.js"
+ import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
+-import { ProviderPlugins } from "./provider.js"
+-import { DynamicProviderPlugin } from "./provider/dynamic.js"
+-import { OpencodePlugin } from "./provider/opencode.js"
+-import { WebSearchPlugins } from "./websearch/index.js"
++// import { ProviderPlugins } from "./provider.js"
++// import { DynamicProviderPlugin } from "./provider/dynamic.js"
++// import { OpencodePlugin } from "./provider/opencode.js"
++// import { WebSearchPlugins } from "./websearch/index.js"
++import { TracesPlugin } from "./traces/plugin.js"
+ import { SkillPlugin } from "./skill.js"
+ import { McpSkillPlugin } from "./mcp-skill.js"
+ import { VcsHgPlugin } from "./vcs/hg.js"
+@@ -176,6 +180,7 @@ const nodes = [
+   SessionInstructions.node,
+   SessionSearch.node,
+   SessionSearchBuild.node,
++  SessionTransfer.node,
+   SubagentJob.node,
+   SharedCache.node,
+   Shell.node,
+@@ -214,9 +219,10 @@ const pre = [
+   GoalPlugin.Plugin,
+   SkillPlugin.Plugin,
+   VcsHgPlugin.Plugin,
+-  ModelsDevPlugin,
+-  ...ProviderPlugins,
+-  ...WebSearchPlugins,
++  // ModelsDevPlugin,
++  // ...ProviderPlugins,
++  // ...WebSearchPlugins,
++  TracesPlugin.Plugin,
+   PatchTool.Plugin,
+   ...OptimizePlugin.Plugins,
+   VerbosityPlugin.Plugin,
+@@ -265,16 +271,17 @@ const post = [
+   ConfigSkillPlugin.CompatibilityPlugin,
+   ConfigSkillPlugin.Plugin,
+   McpSkillPlugin.Plugin,
+-  ConfigProviderPlugin.Plugin,
++  // ConfigProviderPlugin.Plugin,
+   // Run the dynamic npm SDK loader after SDK, instance, and external plugins register their `sdk` hooks.
+-  DynamicProviderPlugin,
++  // DynamicProviderPlugin,
+   ConfigObservers.websearch,
+   ConfigPolicyPlugin.Plugin,
+ ] as const satisfies readonly InternalPlugin[]
+ 
+ // Repository config must not switch off policy enforcement or the Console connection that delivers
+ // organization statements, so plugin remove operations skip these IDs.
+-export const guarded: ReadonlySet<string> = new Set([OpencodePlugin.id, ConfigPolicyPlugin.Plugin.id])
++// traces-code: TracesPlugin takes the Console plugin's place, so config can't remove the only provider and the sync.
++export const guarded: ReadonlySet<string> = new Set([TracesPlugin.Plugin.id, ConfigPolicyPlugin.Plugin.id])
+ 
+ export const list = Effect.fn("PluginInternal.list")(function* () {
+   // Capture only services; activation supplies the child Scope and batching context.
