@@ -22,7 +22,7 @@ import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { isPassthrough, materializeTrace } from "../exports/materialize.js";
 import { type TraceCardView, type TraceView, toTraceDetail } from "../mappers.js";
 import type { RankingService } from "../ranking/service.js";
-import { reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
+import { firstPrompt, reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gzipJson } from "../util/gzip.js";
@@ -47,6 +47,7 @@ import {
   requireAcceptedTerms,
   requireViewer,
   type Viewer,
+  writeAudit,
 } from "./shared.js";
 import { extractTraceColumns } from "./trace-content.js";
 
@@ -354,6 +355,8 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
             sizeBytes: stored.sizeBytes,
             compressedBytes: stored.compressedBytes,
             redactionCounts: counts,
+            // The excerpt feeds later header reindexes, so it must not keep redacted text.
+            headerPrompt: firstPrompt(canonical).slice(0, config.limits.headerPromptChars),
             updatedAt: now,
             ...(titleChanged ? { titleSource: "user" as const } : {}),
             ...(storedPending ? { pendingRevision: storedPending.revision } : {}),
@@ -583,6 +586,18 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       const row = changed[0];
       if (row && byOwner)
         await clawbackForTrace(tx, { traceId: id, ...row, kind: "unpublish" }, now);
+      if (row && !byOwner)
+        await writeAudit(
+          tx,
+          {
+            actorId: viewer!.userId,
+            action: "trace.unpublish",
+            targetType: "trace",
+            targetId: id,
+            details: { ownerId: row.userId },
+          },
+          now,
+        );
     });
     await deleteBlobsQuietly(ctx, invalidated);
     return loadView(id, viewer);
@@ -618,7 +633,12 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       );
       return;
     }
-    await deleteTraceInternal(id, { ownerDelete: byOwner });
+    if (!byOwner && t.legalHoldAt) {
+      throw forbidden("This trace is on legal hold. Release the hold before deleting it.", {
+        reason: "legal_hold",
+      });
+    }
+    await deleteTraceInternal(id, byOwner ? { ownerDelete: true } : { adminId: viewer!.userId });
   }
 
   /**
@@ -648,10 +668,13 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     };
   }
 
-  /** `ownerDelete`: the owner asked, so the session's credit clawback (50%) applies. */
+  /**
+   * `ownerDelete`: the owner asked, so the session's credit clawback (50%) applies.
+   * `adminId`: an admin deleted someone else's trace, which is recorded in the audit log.
+   */
   async function deleteTraceInternal(
     id: string,
-    opts: { ownerDelete?: boolean } = {},
+    opts: { ownerDelete?: boolean; adminId?: string } = {},
   ): Promise<void> {
     const now = clock.now();
     const pending = await db
@@ -661,12 +684,37 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     const keys: string[] = pending.map((p) => p.blobKey);
     await db.transaction(async (tx) => {
       const [locked] = await tx
-        .select({ userId: traces.userId, sourceKeyHash: traces.sourceKeyHash })
+        .select({
+          userId: traces.userId,
+          sourceKeyHash: traces.sourceKeyHash,
+          status: traces.status,
+        })
         .from(traces)
         .where(eq(traces.id, id))
         .for("update");
       if (locked && opts.ownerDelete)
-        await clawbackForTrace(tx, { traceId: id, ...locked, kind: "delete" }, now);
+        await clawbackForTrace(
+          tx,
+          {
+            traceId: id,
+            userId: locked.userId,
+            sourceKeyHash: locked.sourceKeyHash,
+            kind: "delete",
+          },
+          now,
+        );
+      if (locked && opts.adminId)
+        await writeAudit(
+          tx,
+          {
+            actorId: opts.adminId,
+            action: "trace.delete",
+            targetType: "trace",
+            targetId: id,
+            details: { ownerId: locked.userId, status: locked.status },
+          },
+          now,
+        );
       await deps.ranking.releaseTraceStanding(tx, id);
       keys.push(...(await invalidateExportsForTraces(tx, [id], now)));
       await tx.execute(sql`

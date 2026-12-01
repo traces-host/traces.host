@@ -179,9 +179,10 @@ export default function PrivacyPage() {
       </h3>
       <p>
         Sign-in is only available with a GitHub account, through Clerk. When you sign in, Clerk
-        receives your GitHub profile (including your email address) and passes us a limited set of
-        fields. We also make one request to GitHub’s public API to read your account’s creation
-        date.
+        receives your GitHub profile (including your email address) and sends us your Clerk profile.
+        We keep only the fields listed below and discard the rest, including your email address. We
+        also ask GitHub’s public API for your account’s creation date (and your username, if Clerk
+        did not provide it), retrying if GitHub is unavailable.
       </p>
       <table>
         <thead>
@@ -215,7 +216,9 @@ export default function PrivacyPage() {
             <td>Until you delete your account</td>
           </tr>
           <tr>
-            <td>GitHub account creation date (from GitHub’s public API)</td>
+            <td>
+              GitHub account creation date (from GitHub’s public API) and when we last checked it
+            </td>
             <td>To check vote eligibility and limit fake-account voting</td>
             <td>Legitimate interests</td>
             <td>Until you delete your account</td>
@@ -261,17 +264,31 @@ export default function PrivacyPage() {
               assistant text
             </td>
             <td>
-              Search and listings. The index is built for drafts too, but search only ever returns
-              published traces
+              Search. The index is built for drafts too, but search only ever returns published
+              traces
             </td>
             <td>Contract</td>
             <td>Same as the trace</td>
           </tr>
           <tr>
-            <td>Earlier revisions of a trace (after a re-upload, edit or manual redaction)</td>
+            <td>
+              Earlier revisions of a trace (after a re-upload, edit, manual redaction or a
+              recalculation of its cost estimate)
+            </td>
             <td>Replaced by the new revision</td>
             <td>Contract</td>
-            <td>Old files are deleted when the new revision is stored</td>
+            <td>
+              Old files are deleted when the new revision is stored, or at the latest by the next
+              hourly cleanup
+            </td>
+          </tr>
+          <tr>
+            <td>
+              Text you remove with <em>Redact selection</em>, stored encrypted
+            </td>
+            <td>So that it is removed again from later uploads of the same session</td>
+            <td>Contract</td>
+            <td>Same as the trace; deleted with the content of a trace removed by a moderator</td>
           </tr>
         </tbody>
       </table>
@@ -319,7 +336,7 @@ export default function PrivacyPage() {
             <td>Contract</td>
             <td>
               The zip file is deleted 24 hours after it is built; the record is kept until you
-              delete your account
+              delete your account. Exports of a collection are deleted with the collection
             </td>
           </tr>
           <tr>
@@ -389,11 +406,11 @@ export default function PrivacyPage() {
         </tbody>
       </table>
       <p>
-        Our application does not itself log request IP addresses or user agents, and it removes URLs
-        and secrets from its logs. The inference gateway logs the usage metadata of each request
-        (see <a href="#inference-data">section 4.6</a>), but not the content of requests or
-        responses. Our hosting provider, Railway, collects these logs and may record request
-        metadata in its own platform logs.
+        Our application does not itself log request IP addresses, user agents or request content,
+        and its logger redacts file-storage links and credentials. The inference gateway logs the
+        usage metadata of each request (see <a href="#inference-data">section 4.6</a>), but not the
+        content of requests or responses. Our hosting provider, Railway, collects these logs and may
+        record request metadata in its own platform logs.
       </p>
 
       <h3 className="scroll-mt-24" id="generated">
@@ -542,8 +559,8 @@ export default function PrivacyPage() {
             </td>
             <td>Contract; legitimate interests</td>
             <td>
-              Until you delete your account. Credit itself expires 30 days after it is granted; the
-              record of it stays
+              Until you delete your account. Credit itself expires 30 days after it is granted (or
+              later, if an admin grants it with a longer expiry); the record of it stays
             </td>
           </tr>
           <tr>
@@ -565,8 +582,10 @@ export default function PrivacyPage() {
       </table>
       <p>
         The <strong>hashed session key</strong> is a one-way SHA-256 hash of the Traces Code session
-        id, computed on your computer. The gateway stores only this hash, never the raw session id.
-        It is the same hash that an upload of that session carries (see the upload metadata in{" "}
+        id, computed on your computer. The gateway stores only this hash. Requests also carry the
+        raw session id and other headers that OpenCode adds, such as a project id; the gateway does
+        not store or log them and does not pass them to model providers. The hash is the same one
+        that an upload of that session carries (see the upload metadata in{" "}
         <a href="#technical">section 4.4</a>), which is how we match a published trace with the
         gateway’s totals for that session.
       </p>
@@ -602,8 +621,9 @@ export default function PrivacyPage() {
         <li>
           <strong>Some content is dropped entirely:</strong> images, vendor system prompts and
           encrypted reasoning. Sensitive files such as <code>.env</code> files, keys and shell
-          history are replaced wholesale. Branch names are dropped, timestamps keep only the day,
-          and very large tool outputs are truncated. The project folder becomes{" "}
+          history are replaced wholesale. Branch names are dropped from the session’s metadata. The
+          start time keeps only the day, and messages keep only their time offset from the start.
+          Very large tool outputs are truncated. The project folder becomes{" "}
           <code>/workspace/project</code> unless you choose to keep its name. Uploaded traces have
           no author, hostname, OS user, working directory or git remote fields.
         </li>
@@ -611,13 +631,15 @@ export default function PrivacyPage() {
           <strong>Local storage.</strong> Your credentials are stored in your operating system’s
           keychain (or, if that is unavailable, in a file readable only by you). The CLI also keeps
           its redaction settings, a record of uploads, whether you accepted the first-run
-          disclaimer, your cached GitHub username and downloaded models in configuration, state and
-          cache folders on your machine. We have no access to any of this.
+          disclaimer, your cached GitHub username, models you declined to download, a cache of
+          redacted session summaries and downloaded models in configuration, state and cache folders
+          on your machine. We have no access to any of this.
         </li>
         <li>
           <strong>No telemetry.</strong> The CLI has no analytics, crash reporting or update checks.
           It only talks to the traces.host API, the short-lived file-storage links the API gives it,
-          Clerk (only if you use the OAuth device-grant sign-in) and, if you agree, Hugging Face.
+          Clerk (only when the Service uses OAuth device-grant sign-in) and, if you agree, Hugging
+          Face.
         </li>
       </ul>
       <h3 className="scroll-mt-24" id="hugging-face">
@@ -634,9 +656,10 @@ export default function PrivacyPage() {
       </p>
       <p>
         When you sign the CLI in, you approve the request in your browser; we then ask Clerk to
-        create an API key for the CLI. If you use the alternative OAuth device-grant mode, the CLI
-        requests the “profile”, “email” and “offline access” scopes from Clerk; Clerk already holds
-        your email address, and we still do not store it.
+        create an API key for the CLI. If the Service uses the alternative OAuth device-grant mode
+        instead, the CLI requests the “profile”, “email” and “offline access” scopes from Clerk and
+        gets short-lived tokens, which <code>traces logout</code> revokes; Clerk already holds your
+        email address, and we still do not store it.
       </p>
       <p>
         Redaction is described in detail in <Link href="/docs/redaction">how redaction works</Link>.
@@ -648,7 +671,7 @@ export default function PrivacyPage() {
       <p>
         Traces Code is an open-source coding agent based on OpenCode. It runs on your computer. You
         sign in with your traces.host account using the same device sign-in as the CLI, which
-        creates an API key named “Traces Code” that you can revoke in{" "}
+        creates an API key named “Traces Code” (followed by the sign-in code) that you can revoke in{" "}
         <Link href="/settings/tokens">Settings → Tokens</Link>. The agent exchanges that key for
         short-lived tokens to use the inference gateway. Model use is free to you; we pay the model
         providers.
@@ -708,6 +731,8 @@ export default function PrivacyPage() {
           <strong>Tools you use.</strong> When you or the agent run commands, fetch web pages or
           connect to MCP servers or other services you configure, those requests go directly from
           your computer to the services involved, not through traces.host, and we do not see them.
+          For example, if you pair a phone for notifications, OpenCode’s notification relay delivers
+          encrypted notifications, which can include text from the session, to that phone.
         </li>
       </ul>
       <h3 className="scroll-mt-24" id="usage-limits">
@@ -742,8 +767,9 @@ export default function PrivacyPage() {
         <li>
           Our system automatically raises a flag when it sees patterns that may indicate abuse, such
           as deleting a credited trace, unpublishing credited traces repeatedly, credit being taken
-          back after it was already spent, and debt that is cleared. Flags contain amounts, counts
-          and ids (such as trace and credit event ids), not trace content.
+          back after it was already spent, and debt that is cleared (debt that stays unchanged for
+          15 days is cleared automatically). Flags contain amounts, counts and ids (such as trace
+          and credit event ids), not trace content.
         </li>
         <li>
           Flags are reviewed by our admins. A flag does not change your access, credit or account by
@@ -778,9 +804,7 @@ export default function PrivacyPage() {
           your username, avatar and reputation.
         </li>
         <li>
-          Your public profile at <code>/u/&lt;username&gt;</code> shows your avatar, display name,
-          username, reputation and tier, join date, published traces, public collections and
-          collections you contribute to.
+          The trace is listed on your public profile at <code>/u/&lt;username&gt;</code>.
         </li>
         <li>Published trace pages can be indexed by search engines.</li>
         <li>
@@ -803,9 +827,12 @@ export default function PrivacyPage() {
         </li>
       </ul>
       <p>
-        Individual votes and likes are not shown publicly. Private collections are visible only to
-        their owner, contributors and admins, and are not indexed. See also the{" "}
-        <Link href="/disclaimer">Disclaimer</Link> and{" "}
+        Every account has a public profile from the time you sign up, even if you never publish. It
+        shows your avatar, display name, username, reputation and tier, join date, published traces,
+        public collections and collections you contribute to, and search engines can index it, as
+        they can public collection pages. Individual votes and likes are not shown publicly. Private
+        collections are visible only to their owner, contributors and admins, and are not indexed.
+        See also the <Link href="/disclaimer">Disclaimer</Link> and{" "}
         <Link href="/terms#copyright">the Terms on content and copyright</Link>.
       </p>
 
@@ -838,8 +865,9 @@ export default function PrivacyPage() {
           <strong>Reporting a leak.</strong> Use the <em>Report</em> button on the trace and choose
           “Personal information leak” or “Secret / credential leak”. A leak report from the trace’s
           owner, or from a user with a reputation of at least 20, hides (quarantines) the trace
-          immediately while it is reviewed. Other reports go to a review queue. You will never lose
-          reputation for reporting a leak in your own trace.
+          immediately while it is reviewed. Other reports go to a review queue. Reporting a leak in
+          your own trace is never treated as spam, though a trace that a moderator removes no longer
+          earns reputation from its votes.
         </li>
         <li>
           If you cannot use the Report button, or your request is about something other than a
@@ -910,8 +938,8 @@ export default function PrivacyPage() {
           reputation of at least 20 hides the trace until it is reviewed.
         </li>
         <li>
-          <strong>Low-quality hiding.</strong> Traces rated below a quality threshold after at least
-          five weighted votes are hidden from default listings.
+          <strong>Low-quality hiding.</strong> Traces rated below a quality threshold, once their
+          votes reach a combined weight of at least five, are hidden from default listings.
         </li>
         <li>
           <strong>Rate limits</strong> temporarily refuse requests above set limits.
@@ -1071,11 +1099,11 @@ export default function PrivacyPage() {
               GitHub
             </ExternalLink>
           </strong>{" "}
-          is the identity provider you sign in with. Our server also makes one request to GitHub’s
-          public API with your GitHub numeric id to read your account’s creation date. Your browser
-          loads avatar images from <code>avatars.githubusercontent.com</code> and{" "}
-          <code>img.clerk.com</code>, so those services see your IP address when you view pages with
-          avatars.
+          is the identity provider you sign in with. Our server also asks GitHub’s public API, by
+          your GitHub numeric id, for your account’s creation date (and your username, if Clerk did
+          not provide it). Your browser loads avatar images from{" "}
+          <code>avatars.githubusercontent.com</code> and <code>img.clerk.com</code>, so those
+          services see your IP address when you view pages with avatars.
         </li>
         <li>
           <strong>Hugging Face</strong> receives a download request from your machine if you agree
@@ -1138,8 +1166,17 @@ export default function PrivacyPage() {
             <td>Same as the trace</td>
           </tr>
           <tr>
-            <td>Superseded revisions after a re-upload, edit or manual redaction</td>
-            <td>Old files deleted when the new revision is stored</td>
+            <td>
+              Superseded revisions after a re-upload, edit, manual redaction or cost recalculation
+            </td>
+            <td>
+              Old files deleted when the new revision is stored, or at the latest by the next hourly
+              cleanup
+            </td>
+          </tr>
+          <tr>
+            <td>Text you removed with Redact selection (encrypted)</td>
+            <td>Same as the trace; deleted with a removed trace’s content</td>
           </tr>
           <tr>
             <td>Traces removed by a moderator</td>
@@ -1171,11 +1208,17 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td>Collections, items, members and likes</td>
-            <td>Until deleted, or until you delete your account</td>
+            <td>
+              Until deleted, or until you delete your account. Items you added to other people’s
+              collections stay, without your name
+            </td>
           </tr>
           <tr>
             <td>Votes</td>
-            <td>Until you remove the vote, the trace is deleted, or you delete your account</td>
+            <td>
+              Until you remove the vote, the trace is deleted, or you delete your account. A vote a
+              moderator voided stays until the trace or your account is deleted
+            </td>
           </tr>
           <tr>
             <td>Export zip files</td>
@@ -1183,7 +1226,7 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td>Export records (requester, filters, manifest of trace ids)</td>
-            <td>Until you delete your account</td>
+            <td>Until you delete your account, or the exported collection is deleted</td>
           </tr>
           <tr>
             <td>Single-trace download links</td>
@@ -1229,15 +1272,16 @@ export default function PrivacyPage() {
             </td>
             <td>
               Until you delete your account, then deleted with it. Credit expires 30 days after it
-              is granted, but the record of it stays. Admin reviews of flags follow the audit log
-              rule below
+              is granted (or later, if an admin grants it with a longer expiry), but the record of
+              it stays. Admin reviews of flags follow the audit log rule below
             </td>
           </tr>
           <tr>
             <td>Reports, the admin audit log and other users’ reputation entries</td>
             <td>
               Indefinitely, for moderation, abuse prevention and legal records. When you delete your
-              account, links to you are removed but report text and log details remain
+              account, links to your account and identifying details such as your GitHub id are
+              removed, but report text and other log details remain
             </td>
           </tr>
           <tr>
@@ -1265,15 +1309,18 @@ export default function PrivacyPage() {
       </h3>
       <p>
         Deleting your account in <Link href="/settings/account">Settings → Account</Link> is
-        immediate and permanent; there is no grace period. We delete your profile, all your traces
-        in any state and their files, the votes you cast (affected traces are re-scored), your
-        exports and exports of your collections, your collections with their items, members and
-        likes, your memberships and likes, your upload and CLI and Traces Code sign-in records, your
-        reputation events, and your Traces Code usage records, session totals, routing records,
-        usage windows and limits, credit, debt, credit history and credit flags. Unused credit is
-        lost. Exports that contain your traces stop working. We then delete your Clerk account,
-        which ends your API keys, including the one Traces Code uses. If your Clerk account is
-        deleted another way, the same deletion happens on traces.host.
+        immediate and permanent; there is no grace period. The only exception is a trace on legal
+        hold: while one of your traces is on hold, Settings → Account cannot delete your account,
+        and you can ask us about it through the <a href="#contact">contact route</a>. Otherwise we
+        delete your profile, all your traces in any state and their files, the votes you cast
+        (affected traces are re-scored), your exports and exports of your collections, your
+        collections with their items, members and likes, your memberships and likes, your upload and
+        CLI and Traces Code sign-in records, your reputation events, and your Traces Code usage
+        records, session totals, routing records, usage windows and limits, credit, debt, credit
+        history and credit flags. Unused credit is lost. Exports that contain your traces stop
+        working. We then delete your Clerk account, which ends your API keys, including the one
+        Traces Code uses. If your Clerk account is deleted another way, the same deletion happens on
+        traces.host, including traces on legal hold.
       </p>
       <p>What remains, without a link to you:</p>
       <ul>
@@ -1285,8 +1332,8 @@ export default function PrivacyPage() {
       <p>
         If your account was banned when you deleted it, we also keep your GitHub numeric id, the ban
         reason and the ban date, so that signing up again with the same GitHub account creates a
-        banned account. An admin can lift the ban, which deletes this record. Banned users can still
-        delete their account in Settings → Account.
+        banned account. If you sign up again, an admin can lift the ban, which deletes this record.
+        Banned users can still delete their account in Settings → Account.
       </p>
       <p>
         Report details and log entries can still contain information that identifies you, for
@@ -1325,8 +1372,13 @@ export default function PrivacyPage() {
           HTTPS everywhere, with HTTP Strict Transport Security, a strict Content Security Policy
           and other protective browser headers.
         </li>
-        <li>Rate limits on sign-in and write actions.</li>
-        <li>Application logs that strip URLs and secrets.</li>
+        <li>
+          Rate limits on CLI sign-in and on actions such as uploads, votes, reports and exports.
+        </li>
+        <li>
+          Application logs that leave out request content and IP addresses, and redact file-storage
+          links and credentials.
+        </li>
         <li>Redaction on your machine before anything is uploaded.</li>
       </ul>
       <p>

@@ -106,6 +106,40 @@ describe("cleanup", () => {
       code: "not_found",
     });
   });
+
+  it("fails uploads whose processing job was lost, so their file and records are cleaned up", async () => {
+    const u = await createUser(t, "stuck");
+    const { body, sha256 } = gzipTrace(makeTrace());
+    const up = await t.services.uploads.createUpload(u.id, {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("stuck"),
+      sizeBytes: body.length,
+      sha256,
+      publish: false,
+    });
+    await t.blobs.put(blobKeys.incoming(up.uploadId), body);
+    // Completed, but the job never ran.
+    await t.db
+      .update(schema.uploads)
+      .set({ status: "processing" })
+      .where(eq(schema.uploads.id, up.uploadId));
+
+    t.clock.advanceHours(1);
+    expect((await t.services.cleanup.run()).stuckUploads).toBe(0);
+    expect(t.blobs.keys()).toContain(blobKeys.incoming(up.uploadId));
+
+    t.clock.advanceHours(25);
+    expect((await t.services.cleanup.run()).stuckUploads).toBe(1);
+    expect(t.blobs.keys()).not.toContain(blobKeys.incoming(up.uploadId));
+    const [row] = await t.db
+      .select()
+      .from(schema.uploads)
+      .where(eq(schema.uploads.id, up.uploadId));
+    // Failed, then expired in the same run (both are terminal and kept 30 days).
+    expect(row?.status).toBe("expired");
+    const [trace] = await t.db.select().from(schema.traces).where(eq(schema.traces.id, up.traceId));
+    expect(trace?.status).toBe("failed");
+  });
 });
 
 describe("storage", () => {
