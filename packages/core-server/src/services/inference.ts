@@ -42,7 +42,7 @@ import { AppError, badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import type { SecretBox } from "../util/secret-box.js";
 import { creditBalance, creditState, spendCredit } from "./credit.js";
-import { requireAdmin, type Viewer, writeAudit } from "./shared.js";
+import { requireAdmin, sqlNow, type Viewer, writeAudit } from "./shared.js";
 
 export const WINDOW_KINDS: readonly UsageWindowKind[] = ["5h", "week"];
 const MAX_USD = 1_000_000;
@@ -436,7 +436,10 @@ export function createInferenceRuntimeService(
       }
       if (charged > 0) {
         for (const kind of WINDOW_KINDS) {
-          const cutoff = new Date(input.startedAt.getTime() - WINDOW_DURATION_MS[kind]);
+          // Dates inside sql`` have no column to encode them, and drizzle's postgres-js driver
+          // passes them through raw (which fails), so they go in as timestamptz literals.
+          const cutoff = sqlNow(new Date(input.startedAt.getTime() - WINDOW_DURATION_MS[kind]));
+          const restart = sqlNow(input.startedAt);
           await tx
             .insert(inferenceUsageWindows)
             .values({
@@ -448,7 +451,7 @@ export function createInferenceRuntimeService(
             .onConflictDoUpdate({
               target: [inferenceUsageWindows.userId, inferenceUsageWindows.kind],
               set: {
-                startedAt: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${input.startedAt} else ${inferenceUsageWindows.startedAt} end`,
+                startedAt: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${restart} else ${inferenceUsageWindows.startedAt} end`,
                 spentMicros: sql`case when ${inferenceUsageWindows.startedAt} <= ${cutoff} then ${charged} else ${inferenceUsageWindows.spentMicros} + ${charged} end`,
               },
             });

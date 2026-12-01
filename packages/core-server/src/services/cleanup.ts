@@ -6,6 +6,7 @@ import { DEVICE_FLOW } from "./device.js";
 import { createInferenceRuntimeService } from "./inference.js";
 import type { ProcessingService } from "./processing.js";
 import { purgeRemovedTraceContent } from "./removed-content.js";
+import { sqlNow } from "./shared.js";
 
 export interface CleanupReport {
   expiredExports: number;
@@ -175,7 +176,7 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
           eq(traces.status, "removed"),
           isNull(traces.legalHoldAt),
           isNull(traces.contentPurgedAt),
-          lt(sql`coalesce(${traces.removedAt}, ${traces.updatedAt})`, removedCutoff),
+          lt(sql`coalesce(${traces.removedAt}, ${traces.updatedAt})`, sqlNow(removedCutoff)),
         ),
       )
       .limit(500);
