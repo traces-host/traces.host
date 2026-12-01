@@ -17,7 +17,7 @@ Everything else is a bare 404 with no CORS headers.
 
 ## Request path (`/tc/1/infer`)
 
-1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it), body (32 MB
+1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it; prerelease tags ignored, as on web), body (32 MB
    cap), HMAC signature over method, path, session and body.
 2. Model enabled, inference enabled, user not banned or blocked, concurrency cap, then each
    spend window. Errors use the Anthropic envelope plus `tc.code`.

@@ -207,8 +207,11 @@ describe("auth", () => {
     const body = await errorBody(old);
     expect(body.tc).toEqual({ code: "client_outdated", minVersion: MIN_VERSION });
 
-    const pre = await h.call("/tc/1/catalog", { clientVersion: "1.0.0-beta.1" });
-    expect(pre.status).toBe(426);
+    const oldPre = await h.call("/tc/1/catalog", { clientVersion: "0.9.9-beta.1" });
+    expect(oldPre.status).toBe(426);
+
+    const malformed = await h.call("/tc/1/catalog", { clientVersion: "local" });
+    expect(malformed.status).toBe(426);
 
     const missing = await h.call("/tc/1/catalog", { clientVersion: null });
     expect(missing.status).toBe(426);
@@ -219,6 +222,16 @@ describe("auth", () => {
     expect(other.status).toBe(426);
 
     expect((await h.call("/tc/1/catalog", { clientVersion: MIN_VERSION })).status).toBe(200);
+  });
+
+  it("treats prerelease and development builds of the minimum as that version", async () => {
+    for (const clientVersion of [
+      `${MIN_VERSION}-beta.1`,
+      `${MIN_VERSION}-local`,
+      `${MIN_VERSION}+abc`,
+    ]) {
+      expect((await h.call("/tc/1/catalog", { clientVersion })).status).toBe(200);
+    }
   });
 
   it("rejects malformed session headers and oversized bodies", async () => {

@@ -131,6 +131,33 @@ describe("Traces Code version gate", () => {
     expect(r.status).toBe(200);
   });
 
+  it("treats prerelease and development builds as their release, like the gateway", async () => {
+    vi.stubEnv("MIN_AGENT_VERSION", "0.3.0");
+    await userAndSignIn(t, "octocat", "api_key");
+    for (const v of ["0.3.0-local", "0.3.0-beta.1", "0.3.0+abc"]) {
+      const r = await call(me, "/api/v1/me", {
+        headers: { "x-traces-client": `traces-code/${v}` },
+      });
+      expect(r.status).toBe(200);
+    }
+    const older = await call(me, "/api/v1/me", {
+      headers: { "x-traces-client": "traces-code/0.2.9-local" },
+    });
+    expect(older.status).toBe(426);
+    const malformed = await call(me, "/api/v1/me", {
+      headers: { "x-traces-client": "traces-code/local" },
+    });
+    expect(malformed.status).toBe(426);
+  });
+
+  it("lets source runs (0.0.0-local) through the default minimum", async () => {
+    await userAndSignIn(t, "octocat", "api_key");
+    const r = await call(me, "/api/v1/me", {
+      headers: { "x-traces-client": "traces-code/0.0.0-local" },
+    });
+    expect(r.status).toBe(200);
+  });
+
   it("defaults MIN_AGENT_VERSION to 0.0.0", async () => {
     await userAndSignIn(t, "octocat", "api_key");
     const r = await call(me, "/api/v1/me", { headers: { "x-traces-client": "traces-code/0.0.1" } });

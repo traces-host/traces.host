@@ -36,6 +36,7 @@ const SHARED_WATCH = [
 /**
  * Oldest Traces Code agent web (token mint) and the gateway accept; both must agree. Raise it
  * when an agent release changes the wire protocol or fixes something old clients must not do.
+ * Prerelease tags are ignored (`meetsMinimumVersion`): `0.3.0-beta.1` meets `0.3.0`.
  */
 const MIN_AGENT_VERSION = "0.0.0";
 

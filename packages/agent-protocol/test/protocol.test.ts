@@ -114,6 +114,9 @@ describe("signatures", () => {
     expect(h["x-tc-client"]).toBe("traces-code/0.1.0");
     expect(parseAgentClient(h["x-tc-client"])).toBe("0.1.0");
     expect(parseAgentClient("curl/8.0")).toBeNull();
+    expect(parseAgentClient("traces-code/0.0.0-local")).toBe("0.0.0-local");
+    expect(parseAgentClient("traces-code/1.2.3-beta.1+abc")).toBe("1.2.3-beta.1+abc");
+    expect(parseAgentClient("traces-code/local")).toBeNull();
   });
 
   it("derives the session key like sourceKeyHash", async () => {

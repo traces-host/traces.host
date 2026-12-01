@@ -4,9 +4,9 @@
  * blocked users are caught later by the limits lookup.
  */
 import {
-  compareSemver,
   deriveSigningSecret,
   HEADERS,
+  meetsMinimumVersion,
   parseAgentClient,
   verifySignature,
   verifyToken,
@@ -52,7 +52,7 @@ export async function authenticate(
 
   // Checked before the signature: a client too old to sign correctly should hear "update".
   const clientVersion = parseAgentClient(request.headers.get(HEADERS.client));
-  if (!clientVersion || compareSemver(clientVersion, config.minAgentVersion) < 0) {
+  if (!clientVersion || !meetsMinimumVersion(clientVersion, config.minAgentVersion)) {
     return fail(
       errorResponse(
         "client_outdated",
