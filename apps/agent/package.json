@@ -4,10 +4,12 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Traces Code: the OpenCode fork's pin, patches, overlay and tooling",
+  "description": "Traces Code: the OpenCode fork's pin, patches, overlay and tooling. Published to npm as @traces-host/code by scripts/release.mjs",
   "scripts": {
     "prepare-tree": "node scripts/prepare.mjs",
     "check": "node scripts/check.mjs",
-    "update-upstream": "node scripts/update-upstream.mjs"
+    "update-upstream": "node scripts/update-upstream.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "release": "node scripts/release.mjs"
   }
 }

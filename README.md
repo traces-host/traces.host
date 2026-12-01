@@ -13,7 +13,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
 | `apps/worker` | pg-boss jobs: trace processing (validation, indexing; no redaction), exports, reputation, cleanup |
 | `apps/gateway` | Inference gateway for Traces Code: signed requests, usage limits and credit, routing to admin-configured providers |
-| `apps/agent` | Traces Code, our OpenCode fork: upstream pin, patches and overlay ([README](apps/agent/README.md)) |
+| `apps/agent` | Traces Code, our OpenCode fork: upstream pin, patches and overlay ([README](apps/agent/README.md)); published to npm as `@traces-host/code` |
 | `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
 | `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli, traces-code |
 | `packages/redact` | Redaction engine: identity hints, secret rules (betterleaks port), entropy, PII, paths, NER hook, verification |
@@ -37,6 +37,15 @@ pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.e
 ```
 
 Requires Node ≥ 22 (servers use Node 24) and pnpm 10.
+
+## Releasing
+
+```sh
+pnpm --filter @traces-host/cli release [patch|minor|major|x.y.z] [--dry-run]     # the traces CLI (@traces-host/cli)
+pnpm --filter @traces-host/agent release [patch|minor|major|x.y.z] [--dry-run]   # Traces Code (@traces-host/code), needs bun
+```
+
+Users install Traces Code with `npm install -g @traces-host/code` and run `traces-code`.
 
 ## License
 
