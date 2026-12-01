@@ -92,6 +92,41 @@ export function touchedPackages() {
   return [...packages].sort();
 }
 
+/**
+ * TypeScript looks up `/// <reference types>` in every ancestor's node_modules/@types before the referencing package's
+ * own dependencies. .upstream sits inside this pnpm workspace, so our root @types (e.g. a newer @types/node, which
+ * dropped exports upstream imports) would win over the versions upstream installed. Linking upstream's hoisted copies
+ * (Bun's node_modules/.bun/node_modules) into .upstream/node_modules/@types keeps the lookup inside the upstream tree.
+ * Works on a `bun install` and on a `prepare.mjs --deps` mirror alike; `bun install` leaves the links in place.
+ * Returns the names it linked.
+ */
+export function shadowWorkspaceTypes(dir = upstreamDir) {
+  const types = path.join(dir, "node_modules", "@types");
+  const hoisted = path.join(dir, "node_modules", ".bun", "node_modules", "@types");
+  if (!fs.existsSync(hoisted)) return [];
+  const names = new Set();
+  for (let parent = path.dirname(dir); ; parent = path.dirname(parent)) {
+    const ancestor = path.join(parent, "node_modules", "@types");
+    if (fs.existsSync(ancestor)) for (const name of fs.readdirSync(ancestor)) names.add(name);
+    if (path.dirname(parent) === parent) break;
+  }
+  const linked = [];
+  for (const name of [...names].sort()) {
+    if (!fs.existsSync(path.join(hoisted, name))) continue;
+    const link = path.join(types, name);
+    const existing = fs.lstatSync(link, { throwIfNoEntry: false });
+    if (existing) {
+      // Upstream depends on it directly, or an earlier run linked it.
+      if (!existing.isSymbolicLink() || fs.existsSync(link)) continue;
+      fs.unlinkSync(link); // dangling
+    }
+    fs.mkdirSync(types, { recursive: true });
+    fs.symlinkSync(path.join("..", ".bun", "node_modules", "@types", name), link);
+    linked.push(name);
+  }
+  return linked;
+}
+
 export function resolveBun() {
   if (process.env.BUN) return process.env.BUN;
   const found = run(process.platform === "win32" ? "where" : "which", ["bun"]);

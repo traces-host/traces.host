@@ -13,6 +13,7 @@ import {
   readUpstream,
   resolveBun,
   run,
+  shadowWorkspaceTypes,
   touchedPackages,
   upstreamDir,
   vendorDir,
@@ -28,6 +29,9 @@ if (!fs.existsSync(path.join(upstreamDir, "node_modules")))
   fail(
     "no node_modules in .upstream; run prepare.mjs with --deps <installed checkout>, or `bun install` there",
   );
+// Needed after a plain `bun install` too, which prepare.mjs never sees (lib.mjs explains why).
+for (const name of shadowWorkspaceTypes())
+  console.log(`linked upstream's @types/${name} over the workspace's`);
 
 const head = git(["rev-parse", "HEAD"]).stdout.trim();
 const ref = readUpstream().ref;

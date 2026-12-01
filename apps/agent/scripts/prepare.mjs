@@ -18,6 +18,7 @@ import {
   readUpstream,
   repoRoot,
   run,
+  shadowWorkspaceTypes,
   upstreamDir,
   vendorDir,
 } from "./lib.mjs";
@@ -182,36 +183,9 @@ export function linkDependencies(source) {
     fs.writeFileSync(path.join(target, mirrorMarker), `${dir}\n`);
     linked++;
   }
-  shadowAncestorTypes(root);
   console.log(`linked ${linked} node_modules directories from ${root}`);
-}
-
-/**
- * TypeScript looks up `/// <reference types>` in every ancestor's node_modules/@types before the referencing package's
- * own dependencies. .upstream sits inside this pnpm workspace, so our root @types (e.g. a newer @types/node) would win
- * over the versions upstream installed. Linking upstream's hoisted copies into .upstream/node_modules/@types keeps
- * the lookup inside the upstream tree.
- */
-function shadowAncestorTypes(root) {
-  const types = path.join(upstreamDir, "node_modules", "@types");
-  const hoisted = path.join(root, "node_modules", ".bun", "node_modules", "@types");
-  if (
-    !fs.existsSync(path.join(upstreamDir, "node_modules", mirrorMarker)) ||
-    !fs.existsSync(hoisted)
-  )
-    return;
-  const names = new Set();
-  for (let dir = path.dirname(upstreamDir); ; dir = path.dirname(dir)) {
-    const ancestor = path.join(dir, "node_modules", "@types");
-    if (fs.existsSync(ancestor)) for (const name of fs.readdirSync(ancestor)) names.add(name);
-    if (path.dirname(dir) === dir) break;
-  }
-  for (const name of names) {
-    if (fs.existsSync(path.join(types, name)) || !fs.existsSync(path.join(hoisted, name))) continue;
-    fs.mkdirSync(types, { recursive: true });
-    fs.symlinkSync(path.join(hoisted, name), path.join(types, name));
+  for (const name of shadowWorkspaceTypes())
     console.log(`linked upstream's @types/${name} over the workspace's`);
-  }
 }
 
 export function prepare(input = {}) {
