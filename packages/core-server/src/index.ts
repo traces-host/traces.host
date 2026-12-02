@@ -82,7 +82,14 @@ export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
 export { hasAcceptedTerms, TERMS_VERSION } from "./legal.js";
 export { DEFAULT_LIMITS, type Limits } from "./limits.js";
-export { createLogger, type Logger, silentLogger } from "./logger.js";
+export {
+  type CreateLoggerOptions,
+  createLogger,
+  type Logger,
+  safeError,
+  scrubErrorMessage,
+  silentLogger,
+} from "./logger.js";
 // api-contract mappers
 export * from "./mappers.js";
 export * from "./queue/index.js";

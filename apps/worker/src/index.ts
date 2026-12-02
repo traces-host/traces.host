@@ -11,6 +11,7 @@ import {
   loadConfig,
   PgBossJobQueue,
   S3BlobStore,
+  safeError,
   systemClock,
 } from "@traces-host/core-server";
 import { registerConsumers } from "./consumers.js";
@@ -68,6 +69,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error("worker failed to start:", err);
+  console.error("worker failed to start:", safeError(err));
   process.exit(1);
 });
