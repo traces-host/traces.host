@@ -13,8 +13,10 @@ import {
   discover,
   fetchMe,
   mapPool,
+  NerRequiredForPublishError,
   NotLoggedInError,
   needsTermsAcceptance,
+  nerRequiredForPublish,
   type PreparedTrace,
   prepareTrace,
   resolveSession,
@@ -39,6 +41,8 @@ export interface UploadOptions {
   title?: string;
   agent?: AgentId;
   ner: boolean;
+  /** Download missing NER models without asking (accepts the download under --yes). */
+  downloadNer?: boolean;
   strength?: Strength;
   json?: boolean;
   force?: boolean;
@@ -181,6 +185,8 @@ export async function runUpload(
     ner: opts.ner,
     strength: opts.strength,
     allowDownloadPrompt: !opts.yes && !opts.json,
+    downloadNer: opts.downloadNer,
+    askEvenIfDeclined: Boolean(opts.publish),
     fetchGithub: true,
     me,
   });
@@ -241,6 +247,10 @@ export async function runUpload(
     ready.push(p);
   }
 
+  // Publishing without name detection is refused unless the user turned it off on purpose
+  // (uploadPrepared enforces it too); say so before the Terms and the CC0 confirmation.
+  const withoutNer = opts.publish ? ready.find((p) => nerRequiredForPublish(p)) : undefined;
+  if (withoutNer) throw new NerRequiredForPublishError(withoutNer);
   if (ready.length > 0 && opts.publish) await ensureTermsForPublish(ctx, me, opts.yes, opts.json);
   if (ready.length > 0 && opts.publish && !opts.yes) {
     if (!isInteractive())

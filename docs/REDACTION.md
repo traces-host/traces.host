@@ -159,12 +159,13 @@ Alongside the redacted trace, the CLI uploads risk flags: notes about what deser
 | `many_secrets` | high | 10 or more secrets were redacted. |
 | `private_key` | high | A private key block was redacted. |
 | `verification_failed` | high | Something that looks like a secret survived redaction. The upload is blocked. |
+| `ner_not_run` | high | NER didn't run (its model isn't downloaded, you declined the download, or it can't run on your computer), so names of people and organizations may remain. The trace can only be uploaded as a draft, and publishing it on the website asks you to confirm you checked it for names. |
+| `ner_failed` | high | The NER model failed while redacting. Treated like `ner_not_run`. |
 | `secrets_found` | warn | 1 to 9 secrets were redacted. |
 | `high_entropy_near_keyword` | warn | A random-looking value next to a word like "token" was redacted. |
 | `ner_persons` | warn | NER found names of people. |
-| `ner_failed` | warn | The NER model failed to run. |
 | `identity_hints_missing` | warn | The CLI couldn't collect your identity details, so usernames and paths may be missed. |
-| `ner_disabled` | info | NER didn't run, so names of people and organizations may remain. |
+| `ner_disabled` | info | You turned NER off (`--no-ner` or `ner = false`), so names of people and organizations may remain. |
 | `ner_budget_exceeded` | info | The trace had more text than NER scans (about 2 MB), so some text was checked by rules only. |
 | `deny_terms` | info | Terms from your deny list were redacted. |
 | `tool_results_truncated` | info | Some tool output was longer than 64 KB and was cut. |

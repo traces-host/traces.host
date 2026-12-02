@@ -143,7 +143,8 @@ Each argument can be:
 | `--force` | Upload even if the session hasn't changed since its last upload. |
 | `--json` | Print one JSON result per session instead of text. |
 | `--agent <agent>` | Only match sessions from this agent when resolving ids. |
-| `--no-ner` | Skip the local name detector for this run. |
+| `--no-ner` | Skip the local name detector for this run. This is also how you publish without it. |
+| `--download-ner` | Download the name detector if it's missing, without asking, even with `--yes` or `--json`. |
 | `--strength <low\|high>` | Use this redaction strength for this run. |
 
 ### Unchanged sessions
@@ -300,7 +301,14 @@ Models are downloaded once, after asking, into `~/.cache/traces/models`, and che
 
 If you decline a download, the CLI stops asking for that strength. To be asked again, run `traces config set ner true`, set the strength again with `traces config set strength …`, or pass `--strength` on the command line.
 
-Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model. They run NER only if every model the strength needs is already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model unless you pass `--download-ner`. They run NER only if every model the strength needs is already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+
+**Publishing needs NER.** A trace redacted without it (the models aren't downloaded, you declined the download, NER can't run on your computer, or it failed) can only be uploaded as a private draft, which you review on traces.host before publishing. `traces upload --publish` stops before uploading anything and says why. To publish anyway:
+
+- pass `--download-ner` (or run the command in a terminal, which asks again even if you declined before), or
+- pass `--no-ner`, or set `ner = false`, to publish without name detection on purpose.
+
+The same rule applies in the picker (Publish is unavailable, with the reason) and in Traces Code (`/traces publish` asks what to do). Publishing a draft that was redacted without NER from the website asks you to confirm you checked it for names.
 
 Older versions of the CLI had a `ner_model` setting instead. `ner_model = "small"` is read as `strength = "low"` and `ner_model = "large"` as `strength = "high"`. The next time the CLI saves the file, it writes `strength`.
 
@@ -382,6 +390,8 @@ Through it, a program can check the sign-in and start one, find a session, redac
 **"BLOCKED: verification found N value(s) that survived redaction."** After redacting, the CLI checks the result again, and something that looks like a real secret was still there. The session was not uploaded. If the value is sensitive, add it to your deny list with `traces config add deny "<value>"` and try again. If you believe the redactor should have caught it, please report it as a redaction bug.
 
 **"The interactive picker needs a terminal."** You ran `traces` from a script or a pipe. Use `traces list` to find sessions and `traces upload <session…> --yes` to upload them.
+
+**"Not publishing …: … name detector … isn't downloaded".** Publishing needs the name detector. Pass `--download-ner`, upload a draft instead, or pass `--no-ner` to publish without it. See [Redaction strength](#redaction-strength).
 
 **"--publish needs --yes when not running interactively."** There's no terminal to ask for confirmation. Add `--yes` if you really mean to publish.
 

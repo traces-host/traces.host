@@ -13,7 +13,7 @@ import type { ApiClient } from "../api/client.js";
 import { NetworkError, TracesError } from "../api/errors.js";
 import { sha256Hex } from "../util/hash.js";
 import { debug } from "../util/log.js";
-import type { PreparedTrace } from "./redaction.js";
+import { nerRequiredForPublish, type PreparedTrace, strengthInfo } from "./redaction.js";
 import type { LocalState, StateStore, UploadRecord } from "./state.js";
 
 const gzip = promisify(gzipCb);
@@ -59,6 +59,41 @@ export class BlockedTraceError extends TracesError {
     super(
       `Refusing to upload ${sessionKey}: redaction verification found values that could not be removed.`,
     );
+  }
+}
+
+/**
+ * Publishing was refused because name detection (NER) didn't run on the trace and the user didn't
+ * turn it off on purpose (decision 4 in docs/plans/BETA_READINESS_PLAN.md). Drafts are allowed.
+ */
+export class NerRequiredForPublishError extends TracesError {
+  override name = "NerRequiredForPublishError";
+  readonly sessionKey: string;
+  readonly nerStatus: PreparedTrace["nerStatus"] | "failed";
+  constructor(p: Pick<PreparedTrace, "sessionKey" | "nerStatus" | "nerStrength" | "report">) {
+    const failed = p.nerStatus === "loaded";
+    const info = strengthInfo(p.nerStrength);
+    const models = info.models.map((m) => `${m.name} (~${m.approxMb} MB)`).join(" and ");
+    const what =
+      p.nerStatus === "unavailable"
+        ? "local name detection can't run on this computer (see `traces doctor`)"
+        : failed
+          ? "name detection failed while redacting it"
+          : p.nerStatus === "declined"
+            ? `you declined downloading the ${info.strength}-strength name detector, ${models}`
+            : p.nerStatus === "disabled"
+              ? "name detection was skipped"
+              : `the ${info.strength}-strength name detector, ${models}, isn't downloaded`;
+    const fix =
+      p.nerStatus === "unavailable" || failed
+        ? "Upload it as a private draft and review it on traces.host, or pass --no-ner to publish without name detection."
+        : "Pass --download-ner (or run the command in a terminal) to download it, upload a private draft instead, " +
+          "or pass --no-ner to publish without name detection.";
+    super(
+      `Not publishing ${p.sessionKey}: ${what}, so names of people and organizations may remain. ${fix}`,
+    );
+    this.sessionKey = p.sessionKey;
+    this.nerStatus = failed ? "failed" : p.nerStatus;
   }
 }
 
@@ -173,6 +208,7 @@ async function putPresigned(
  */
 export async function uploadPrepared(p: PreparedTrace, deps: UploadDeps): Promise<UploadResult> {
   if (p.blocked) throw new BlockedTraceError(p.sessionKey);
+  if (deps.publish && nerRequiredForPublish(p)) throw new NerRequiredForPublishError(p);
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = deps.now ?? Date.now;
   const report = (phase: UploadPhase, within = 0, extra: Partial<UploadProgress> = {}) =>

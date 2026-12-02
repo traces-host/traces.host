@@ -202,7 +202,8 @@ describe("traces rpc: methods", () => {
     expect(p).toMatchObject({
       sessionKey: `claude-code:${SID}`,
       blocked: false,
-      ner: { status: "disabled", backend: null },
+      ner: { status: "disabled", backend: null, optOut: true },
+      nerRequiredForPublish: false,
       previous: null,
     });
     expect(p.prepareId).toBeTruthy();
@@ -256,6 +257,38 @@ describe("traces rpc: methods", () => {
     await c.result("consent.acceptTerms", { version: "v2" });
     const accept = c.srv.calls.find((r) => r.url.endsWith("/me/terms"));
     expect(JSON.parse(accept!.body!.toString("utf8"))).toEqual({ version: "v2" });
+    c.input.end();
+    await c.done;
+  });
+
+  it("refuses to publish without name detection (nerRequired) until the client opts out", async () => {
+    const c = await cliServer({ me: { termsAccepted: true, termsVersion: "v1" } });
+    await c.result("initialize", init);
+    await c.result("consent.acceptDisclaimer");
+    // The model isn't downloaded and prepare never downloads: NER doesn't run.
+    const p = await c.result<PrepareResult>("prepare", { session: SID });
+    expect(p.ner).toMatchObject({ status: "not-downloaded", backend: null, optOut: false });
+    expect(p.nerRequiredForPublish).toBe(true);
+    expect(p.riskFlags).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "ner_not_run", severity: "high" })]),
+    );
+    const refused = await c.call("upload", { prepareId: p.prepareId, publish: true });
+    expect(refused).toMatchObject({
+      error: {
+        code: RPC_ERROR.nerRequired,
+        data: { name: "NerRequiredForPublishError", nerStatus: "not-downloaded" },
+      },
+    });
+    expect(c.srv.calls.some((r) => r.method === "PUT")).toBe(false);
+
+    // Publishing without name detection is an explicit choice: prepare again with ner: false.
+    const optedOut = await c.result<PrepareResult>("prepare", { session: SID, ner: false });
+    expect(optedOut.nerRequiredForPublish).toBe(false);
+    const up = await c.result<{ traceId: string }>("upload", {
+      prepareId: optedOut.prepareId,
+      publish: true,
+    });
+    expect(up.traceId).toBe("t_1");
     c.input.end();
     await c.done;
   });

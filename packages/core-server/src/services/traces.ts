@@ -4,6 +4,7 @@ import type {
   TraceStatus,
   UpdateTraceRequest,
 } from "@traces-host/api-contract";
+import { needsNerAcknowledgement } from "@traces-host/api-contract";
 import { type ExportFormat, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates } from "@traces-host/pricing";
 import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
@@ -54,7 +55,7 @@ import {
   type Viewer,
   writeAudit,
 } from "./shared.js";
-import { extractTraceColumns } from "./trace-content.js";
+import { clientRiskFlags, extractTraceColumns } from "./trace-content.js";
 
 /** Statuses visible only to the owner (and admins). */
 const PRIVATE_STATUSES: TraceStatus[] = [
@@ -139,6 +140,21 @@ function convertedVariant(
 }
 
 export type TraceService = ReturnType<typeof createTraceService>;
+
+/**
+ * Publishing a trace redacted without name detection (`ner_not_run`, `ner_failed`) needs the
+ * owner's explicit acknowledgement that they checked it for names themselves.
+ */
+function requireNerAcknowledgement(
+  flags: readonly { code: string }[],
+  acknowledged: boolean | undefined,
+): void {
+  if (acknowledged === true || !needsNerAcknowledgement(flags)) return;
+  throw badRequest(
+    "Name detection didn't run on this trace when it was redacted, so names of people and organizations may remain. Check it, then confirm (acknowledgeNerNotRun: true) to publish.",
+    { reason: "ner_not_run" },
+  );
+}
 
 export function createTraceService(
   ctx: ServiceContext,
@@ -555,7 +571,11 @@ export function createTraceService(
    * search index, ranking, exports), and supersedes the previous live revision. The status is
    * unchanged: a published trace stays published with the new content.
    */
-  async function publishPendingRevision(id: string, viewer: Viewer): Promise<TraceView> {
+  async function publishPendingRevision(
+    id: string,
+    viewer: Viewer,
+    req: { acknowledgeNerNotRun?: boolean } = {},
+  ): Promise<TraceView> {
     const t = await loadOwned(id, viewer);
     const owner = await loadActiveUser(db, t.userId);
     if (t.pendingRevision === null) throw conflict("There is no pending update to publish");
@@ -566,7 +586,9 @@ export function createTraceService(
     if (t.status !== "published" && t.status !== "draft")
       throw conflict(`Cannot publish an update while the trace is ${t.status}`);
     const { row } = await loadPending(id, viewer);
-    await withSyncParse(row.sizeBytes, () => applyPendingRevision(t, row));
+    await withSyncParse(row.sizeBytes, () =>
+      applyPendingRevision(t, row, req.acknowledgeNerNotRun === true),
+    );
     await purgeSupersededBlobs(ctx, id);
     return loadView(id, viewer);
   }
@@ -575,9 +597,13 @@ export function createTraceService(
   async function applyPendingRevision(
     t: TraceRow,
     row: NonNullable<Awaited<ReturnType<typeof loadRevisionRow>>>,
+    acknowledgeNerNotRun: boolean,
   ): Promise<void> {
     const id = t.id;
     const canonical = await readCanonical(row);
+    // Making a pending update public needs the same acknowledgement as publishing a draft.
+    if (t.status === "published")
+      requireNerAcknowledgement(clientRiskFlags(canonical.redaction), acknowledgeNerNotRun);
     const pricing = applyCostEstimates(canonical);
     const compressedBytes = (await ctx.blobs.head(row.blobKey))?.size ?? 0;
     const now = clock.now();
@@ -644,7 +670,7 @@ export function createTraceService(
   async function publish(
     id: string,
     viewer: Viewer,
-    req: { acceptCc0: boolean },
+    req: { acceptCc0: boolean; acknowledgeNerNotRun?: boolean },
   ): Promise<TraceView> {
     if (req.acceptCc0 !== true)
       throw badRequest("You must accept the CC0-1.0 dedication to publish");
@@ -656,6 +682,7 @@ export function createTraceService(
     if (t.blocked)
       throw forbidden("Server verification failed for this trace", { reason: "blocked" });
     if (t.status !== "draft") throw conflict(`Cannot publish a trace that is ${t.status}`);
+    requireNerAcknowledgement(t.riskFlags, req.acknowledgeNerNotRun);
     const now = clock.now();
     await db.transaction(async (tx) => {
       const changed = await tx

@@ -1,3 +1,4 @@
+import { needsNerAcknowledgement } from "@traces-host/api-contract";
 import type { Trace } from "@traces-host/format";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -104,6 +105,7 @@ export default async function DraftPage({ params }: Props) {
               disabled={Boolean(publishBlock)}
               disabledReason={publishBlock}
               credit={{ micros: credit.publishMicros, repayMicros: credit.publishRepayMicros }}
+              nerNotRun={needsNerAcknowledgement(detail.riskFlags)}
             />
           </div>
         </div>

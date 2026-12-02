@@ -103,6 +103,37 @@ describe("traces upload (non-interactive)", () => {
     );
   });
 
+  it("refuses --publish --yes without the name detector unless --no-ner; drafts still upload", async () => {
+    const { root } = await stageFixture("claude-code", "claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", root);
+    const srv = server({}, { me: { tosAcceptedAt: "2026-11-01T00:00:00Z" } });
+    const ctx = await testContext({ fetch: srv.fetch, env: { TRACES_TOKEN: "tok" } });
+    const base = { yes: true, json: true, agent: "claude-code" as const };
+
+    // No model in the cache and no way to ask: NER doesn't run, so publishing is refused.
+    const err = await runUpload(ctx, [SID], { ...base, ner: true, publish: true }).catch(
+      (e: unknown) => e,
+    );
+    expect((err as Error).name).toBe("NerRequiredForPublishError");
+    expect((err as Error).message).toMatch(/bert-base-NER \(~110 MB\), isn't downloaded/);
+    expect((err as Error).message).toMatch(/--download-ner/);
+    expect((err as Error).message).toMatch(/--no-ner/);
+    expect(srv.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+
+    // The same session as a draft uploads, flagged ner_not_run.
+    expect(await runUpload(ctx, [SID], { ...base, ner: true })).toBe(0);
+    const put = srv.calls.find((c) => c.method === "PUT")!;
+    expect(put).toBeTruthy();
+    expect(JSON.parse(stdout)[0]).toMatchObject({ status: "uploaded" });
+
+    // --no-ner is a deliberate choice: publishing goes ahead.
+    stdout = "";
+    expect(await runUpload(ctx, [SID], { ...base, ner: false, publish: true, force: true })).toBe(
+      0,
+    );
+    expect(srv.calls.filter((c) => c.method === "PUT")).toHaveLength(2);
+  });
+
   it("rejects --title with several sessions", async () => {
     const ctx = await testContext({ env: { TRACES_TOKEN: "tok" } });
     await expect(runUpload(ctx, ["a", "b"], { title: "x", ner: false })).rejects.toThrow(

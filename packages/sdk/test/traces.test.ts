@@ -134,7 +134,9 @@ describe("Traces", () => {
       agents: ["claude-code"],
     });
     ref = refs.find((r) => r.sessionId === SID)!;
-    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, stubCollectHints as never);
+    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, {
+      collect: stubCollectHints as never,
+    });
     prepared = await prepareTrace(ref, rctx);
   });
 
@@ -171,5 +173,29 @@ describe("Traces", () => {
       nerEnabled: false,
       declined: false,
     });
+  });
+
+  it("tells a declined download apart from a deliberate --no-ner", async () => {
+    const ctx = await testContext();
+    await ctx.state.update((s) => {
+      s.nerDeclined = ["low"];
+    });
+    const traces = new Traces(ctx);
+    const warnings: string[] = [];
+    const declined = await traces.redactionContext(await traces.redactionSettings(), {
+      warn: (m) => warnings.push(m),
+    });
+    expect(declined.ner).toBe("declined");
+    expect(declined.context.nerStatus).toBe("declined");
+    expect(declined.context.nerOptOut).toBe(false);
+    expect(warnings.join("\n")).toMatch(/declined downloading the low-strength name detector/);
+
+    const optedOut = await traces.redactionContext(await traces.redactionSettings({ ner: false }));
+    expect(optedOut.ner).toBe("disabled");
+    expect(optedOut.context.nerOptOut).toBe(true);
+
+    await saveRedactConfig(ctx.paths.redactConfig, { ...DEFAULT_CONFIG, ner: false });
+    const viaConfig = await traces.redactionContext(await traces.redactionSettings());
+    expect(viaConfig.context.nerOptOut).toBe(true);
   });
 });

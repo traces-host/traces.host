@@ -81,6 +81,10 @@ export function reviewLines(p: PrepareResult, ctx: ReviewContext): string[] {
       ? `Names checked locally with ${p.ner.backend}.`
       : "Names were not checked with the local name detector.",
   );
+  if (p.nerRequiredForPublish)
+    lines.push(
+      "Publishing needs the name detector: you'll be asked to download it or to publish without it. Drafts upload either way.",
+    );
   for (const w of p.warnings) lines.push(w);
   if (ctx.running)
     lines.push("The session is still running: it uploads as of its last finished step.");
@@ -145,6 +149,66 @@ export function downloadQuestion(s: RedactionStatusResult): string | null {
     ...notes,
     "Without it, names are only caught by your details and your deny list.",
   ].join(" ");
+}
+
+export interface NerChoice {
+  value: "download" | "without" | "draft";
+  label: string;
+  description: string;
+}
+
+/**
+ * The question asked when the user chose to publish but name detection didn't run on the prepared
+ * trace (`PrepareResult.nerRequiredForPublish`, or an upload refused with `RPC_ERROR.nerRequired`):
+ * download the models and redact again, publish without name detection (prepare again with
+ * `ner: false`), or upload a private draft. Downloading is offered only when it can help.
+ */
+export function nerRequiredForm(
+  p: PrepareResult,
+  s: RedactionStatusResult,
+): { title: string; message: string; options: NerChoice[]; defaultChoice: NerChoice["value"] } {
+  const why =
+    p.ner.status === "not-downloaded"
+      ? "the name detector isn't downloaded"
+      : p.ner.status === "declined"
+        ? "you declined downloading the name detector"
+        : p.ner.status === "unavailable"
+          ? "it can't run on this computer (run `traces doctor`)"
+          : p.ner.status === "loaded"
+            ? "it failed while redacting"
+            : "it was skipped";
+  const missing = s.models.filter((m) => !m.cached);
+  const canDownload = s.available && missing.length > 0;
+  const size = missing.reduce((n, m) => n + m.approxMb, 0);
+  const options: NerChoice[] = [];
+  if (canDownload)
+    options.push({
+      value: "download",
+      label: "Download the name detector, then publish",
+      description: `${missing.map((m) => m.name).join(" and ")}, about ${size} MB, once. The session is redacted again with it.`,
+    });
+  options.push(
+    {
+      value: "without",
+      label: "Publish without name detection",
+      description: "Names are caught only by your details and your deny list.",
+    },
+    {
+      value: "draft",
+      label: "Upload a private draft instead",
+      description: "Only you can see it. Review it on traces.host, then publish it there.",
+    },
+  );
+  return {
+    title: "Publish without name detection?",
+    message: [
+      `Name detection didn't run on this session: ${why}.`,
+      "Names of people and organizations may remain, and published traces are public and permanent.",
+      `With the name detector, the CLI also finds ${s.detects}.`,
+    ].join(" "),
+    options,
+    defaultChoice: canDownload ? "download" : "draft",
+  };
 }
 
 /** The final message after an upload. */

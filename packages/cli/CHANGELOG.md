@@ -12,6 +12,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   (90 days unless the server says otherwise).
 - Published from GitHub Actions with npm provenance (trusted publishing), so npm shows which commit and
   workflow built each release.
+- **Breaking for scripts:** `upload --publish --yes` now requires the name-detection model, or `--no-ner` to publish without it. Publishing a trace redacted without name detection (models not downloaded, download declined, NER unavailable or failed) is refused before anything is uploaded; drafts still upload. New `--download-ner` downloads missing models without a prompt, also under `--yes`, and interactive `--publish` runs ask again even after an earlier decline. The picker disables Publish with the reason, and `traces rpc` answers such an upload with the new `nerRequired` error.
+- A trace redacted without name detection is flagged `ner_not_run` (high) instead of `ner_disabled` (info), which now means you turned NER off on purpose. `ner_failed` is high.
 - Session files larger than `TRACES_MAX_SESSION_MB` (default and maximum about 512 MB, the most Node.js can hold as one string) fail with a clear error instead of crashing; compressed Codex rollouts are read up to the limit with a warning.
 - `--api` and `TRACES_API_URL` accept plain `http://` only for `localhost`, `*.localhost`, `127.0.0.0/8` and `[::1]`, so your token is never sent unencrypted; set `TRACES_ALLOW_INSECURE_HTTP=1` to override.
 

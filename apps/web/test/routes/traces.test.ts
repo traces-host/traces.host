@@ -1,5 +1,10 @@
 import { type BucketSpec, blobKeys } from "@traces-host/core-server";
-import { gzipTrace, sourceKey, type TestContext } from "@traces-host/core-server/testing";
+import {
+  gzipTrace,
+  sourceKey,
+  type TestContext,
+  uploadTrace,
+} from "@traces-host/core-server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
@@ -429,6 +434,35 @@ describe("trace visibility and downloads", () => {
 });
 
 describe("owner actions", () => {
+  it("needs acknowledgeNerNotRun to publish a draft redacted without name detection", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_not_run", severity: "high" as const, message: "NER did not run" },
+        ],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace);
+    const refused = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_not_run" });
+    const ok = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true, acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe("published");
+  });
+
   it("requires the CC0 acceptance to publish", async () => {
     const owner = await userAndSignIn(t, "owner");
     const id = await seedTrace(t, owner.id);

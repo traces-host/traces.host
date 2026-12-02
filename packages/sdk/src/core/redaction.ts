@@ -136,6 +136,26 @@ export interface PreparedTrace {
   /** sha256 of the unredacted canonical JSON (local change detection only). */
   sourceSha256: string;
   warnings: string[];
+  /** How NER loaded for this run (see RedactionContext). */
+  nerStatus: NerStatus;
+  /** The user turned NER off on purpose (see RedactionContext). */
+  nerOptOut: boolean;
+  /** The redaction strength this run used (names the models in "NER required" messages). */
+  nerStrength: Strength;
+}
+
+export interface RedactionContextOptions {
+  /** How NER loaded for this run. Default: "loaded" with a backend, else "disabled". */
+  nerStatus?: NerStatus;
+  /**
+   * The user turned NER off on purpose: `--no-ner`, RPC `ner: false` or redact.toml
+   * `ner = false`. Only then may a trace redacted without NER be published. Default false.
+   */
+  nerOptOut?: boolean;
+  /** The strength this run uses (default: the config's). */
+  strength?: Strength;
+  /** Test hook. */
+  collect?: CollectHints;
 }
 
 export type CollectHints = typeof collectIdentityHints;
@@ -143,13 +163,22 @@ export type CollectHints = typeof collectIdentityHints;
 /** Shared redaction inputs for one CLI run: config, identity hints (cached per project), NER. */
 export class RedactionContext {
   #hints = new Map<string, Promise<IdentityHints>>();
+  readonly nerStatus: NerStatus;
+  readonly nerOptOut: boolean;
+  readonly strength: Strength;
+  private readonly collect: CollectHints;
 
   constructor(
     readonly config: RedactConfig,
     readonly githubUsername: string | null,
     readonly ner: NerBackend | null,
-    private readonly collect: CollectHints = collectIdentityHints,
-  ) {}
+    opts: RedactionContextOptions = {},
+  ) {
+    this.nerStatus = ner ? "loaded" : (opts.nerStatus ?? "disabled");
+    this.nerOptOut = !ner && (opts.nerOptOut ?? false);
+    this.strength = opts.strength ?? config.strength;
+    this.collect = opts.collect ?? collectIdentityHints;
+  }
 
   hints(projectRoot: string | null): Promise<IdentityHints> {
     const key = projectRoot ?? "";
@@ -193,6 +222,7 @@ export async function prepareTrace(
     hints,
     keepProjectName: ctx.config.keep_project_name,
     ner: ctx.ner,
+    nerOptOut: ctx.nerOptOut,
     mode: "client",
   });
   const json = JSON.stringify(result.trace);
@@ -207,7 +237,23 @@ export async function prepareTrace(
     contentSha256: sha256Hex(json),
     sourceSha256,
     warnings: parsed.warnings,
+    nerStatus: ctx.nerStatus,
+    nerOptOut: ctx.nerOptOut,
+    nerStrength: ctx.strength,
   };
+}
+
+/**
+ * Publishing this trace needs name detection it didn't get: NER didn't load (missing, declined,
+ * unavailable) or failed while redacting, and the user didn't turn it off on purpose. Drafts are
+ * always allowed: they are reviewed on traces.host before anyone else can see them.
+ */
+export function nerRequiredForPublish(
+  p: Pick<PreparedTrace, "nerStatus" | "nerOptOut" | "report">,
+): boolean {
+  if (p.nerOptOut) return false;
+  if (p.nerStatus !== "loaded") return true;
+  return p.report.riskFlags.some((f) => f.code === "ner_failed");
 }
 
 export interface NerLoadOptions {
@@ -281,7 +327,8 @@ function notDownloaded(info: StrengthInfo, missing: NerModelInfo[]): string {
  * Loads the local NER backend for a redaction strength. Every model the strength uses must be
  * downloaded and load, or NER doesn't run at all. Any failure (missing optional deps,
  * unsupported platform, download error) produces a warning and `null`; redaction continues
- * without NER and the trace carries a `ner_disabled` risk flag.
+ * without NER, the trace carries a `ner_not_run` risk flag and it can't be published (see
+ * `nerRequiredForPublish`) unless the user turns NER off on purpose.
  */
 export async function loadNer(
   opts: NerLoadOptions,
@@ -306,8 +353,9 @@ export async function loadNer(
   }
   const warnNotDownloaded = (models: NerModelInfo[]) =>
     opts.warn(
-      `${notDownloaded(info, models)}, so ${WITHOUT_NER}. Run \`traces\` or \`traces preview\` ` +
-        `interactively once to download ${models.length === 1 ? "it" : "them"}, or pass --no-ner to silence this.`,
+      `${notDownloaded(info, models)}, so ${WITHOUT_NER}, and the trace can only be uploaded as a draft. ` +
+        `Run \`traces\` interactively or pass --download-ner to download ${models.length === 1 ? "it" : "them"}, ` +
+        "or pass --no-ner to go without name detection.",
     );
   if (missing.length > 0 && !opts.confirmDownload) {
     warnNotDownloaded(missing);

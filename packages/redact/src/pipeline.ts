@@ -282,7 +282,7 @@ class Redactor {
     } catch (e) {
       flags.push({
         code: "ner_failed",
-        severity: "warn",
+        severity: "high",
         message: `NER failed and was skipped: ${(e as Error).message}`.slice(0, 200),
       });
     }
@@ -416,11 +416,18 @@ function riskFlags(
       severity: "warn",
       message: `NER found ${r.nerPersons} person name${r.nerPersons === 1 ? "" : "s"}`,
     });
-  if (!opts.ner)
+  if (!opts.ner && opts.nerOptOut)
     flags.push({
       code: "ner_disabled",
       severity: "info",
       message: "NER did not run; names of people/organizations may remain",
+    });
+  else if (!opts.ner)
+    flags.push({
+      code: "ner_not_run",
+      severity: "high",
+      message:
+        "Name detection (NER) did not run (its model is missing or could not load); names of people/organizations may remain",
     });
   if (nerStats.skippedBytes > 0)
     flags.push({

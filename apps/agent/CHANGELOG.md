@@ -7,6 +7,7 @@ moves it into a dated version section (see [AGENTS.md](../../AGENTS.md#5-version
 
 - Published from GitHub Actions with npm provenance (trusted publishing), so npm shows which commit and
   workflow built each package.
+- `/traces publish` asks what to do when the name detector didn't run on the session: download it and redact again, publish without name detection, or upload a private draft. Needs a traces CLI that enforces name detection for publishing; older CLIs publish as before.
 
 ## 0.1.1
 

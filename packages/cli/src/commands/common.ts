@@ -28,6 +28,10 @@ export interface RedactionSetupOptions {
   strength?: Strength;
   /** Ask before downloading NER models (interactive runs without --yes). */
   allowDownloadPrompt: boolean;
+  /** --download-ner: download missing models without asking (also under --yes and --json). */
+  downloadNer?: boolean;
+  /** Ask again even if this strength's download was declined before (`upload --publish`). */
+  askEvenIfDeclined?: boolean;
   /** Fetch the GitHub username from /me (network). Otherwise use the cached one. */
   fetchGithub: boolean;
   /** A /me response the caller already fetched (used instead of fetching it again). */
@@ -49,36 +53,55 @@ export async function setupRedaction(
   }
   const strength = opts.strength ?? config.strength;
   const info = strengthInfo(strength);
-  // Naming the strength on the command line is an explicit ask, so it is offered even if declined before.
-  const declined = state.nerDeclined.includes(strength) && opts.strength === undefined;
+  // --no-ner or redact.toml `ner = false`: the only ways to publish without name detection.
+  const nerOptOut = !(config.ner && opts.ner);
+  // Naming the strength on the command line is an explicit ask, so it is offered even if declined
+  // before; so is publishing, which needs NER.
+  const declined =
+    state.nerDeclined.includes(strength) &&
+    opts.strength === undefined &&
+    !opts.askEvenIfDeclined &&
+    !opts.downloadNer;
   const canPrompt = opts.allowDownloadPrompt && isInteractive() && !declined;
   const status = new StatusLine();
-  const { backend } = await loadNer({
-    enabled: config.ner && opts.ner,
+  const loaded = await loadNer({
+    enabled: !nerOptOut,
     strength,
     modelsDir: ctx.paths.modelsDir,
     warn: declined && opts.allowDownloadPrompt ? () => {} : warn,
-    confirmDownload: canPrompt
-      ? async (missing, total) => {
-          const ok = await confirm(
-            downloadQuestion(info, missing, total, ctx.paths.modelsDir),
-            true,
-          );
+    confirmDownload: opts.downloadNer
+      ? async () => {
           await ctx.state.update((s) => {
-            s.nerDeclined = ok
-              ? s.nerDeclined.filter((v) => v !== strength)
-              : [...new Set([...s.nerDeclined, strength])];
+            s.nerDeclined = s.nerDeclined.filter((v) => v !== strength);
           });
-          return ok;
+          return true;
         }
-      : undefined,
+      : canPrompt
+        ? async (missing, total) => {
+            const ok = await confirm(
+              downloadQuestion(info, missing, total, ctx.paths.modelsDir),
+              true,
+            );
+            await ctx.state.update((s) => {
+              s.nerDeclined = ok
+                ? s.nerDeclined.filter((v) => v !== strength)
+                : [...new Set([...s.nerDeclined, strength])];
+            });
+            return ok;
+          }
+        : undefined,
     onProgress: (done, total) =>
       status.update(
         `Downloading NER ${info.models.length === 1 ? "model" : "models"} ${formatBytes(done)}${total ? ` / ${formatBytes(total)}` : ""}`,
       ),
   });
   status.stop();
-  return new RedactionContext(config, githubUsername, backend);
+  return new RedactionContext(config, githubUsername, loaded.backend, {
+    // A download declined earlier isn't an opt-out: report it so publishing can be refused.
+    nerStatus: declined && loaded.status === "not-downloaded" ? "declined" : loaded.status,
+    nerOptOut,
+    strength,
+  });
 }
 
 /** The y/n question asked once before downloading a strength's missing NER models. */

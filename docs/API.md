@@ -183,7 +183,7 @@ Every option except `format=canonical&replacements=placeholders` is a conversion
 
 It returns the updated `TraceDetail`. Changing the title or redacting saves a new revision, and redacting deletes the older revisions; see [Redacting what was missed](REVIEWING.md#redacting-what-was-missed). If there's a pending update, it's redacted too. Returns `409` while the trace is uploading, processing or failed.
 
-**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
+**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. If the trace's risk flags include `ner_not_run` or `ner_failed` (name detection didn't run when it was redacted), the body also needs `"acknowledgeNerNotRun": true`, confirming you checked it for names; without it the response is `400` with `details.reason: "ner_not_run"`. It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
 
 **`POST /traces/:id/unpublish`** turns a published trace back into a draft.
 
@@ -193,7 +193,7 @@ It returns the updated `TraceDetail`. Changing the title or redacting saves a ne
 
 When you re-upload a published trace without publishing, the new version waits as a pending update. See [Re-uploads](#re-uploads).
 
-**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms. Returns `409` if nothing is pending or another upload is still processing.
+**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms, and, when the update was redacted without name detection, the body `{ "acknowledgeNerNotRun": true }` (as for publishing a draft). Returns `409` if nothing is pending or another upload is still processing.
 
 **`DELETE /traces/:id/pending`** discards the pending update and returns the `TraceDetail`. It succeeds when nothing is pending. Returns `409` while an upload is processing.
 

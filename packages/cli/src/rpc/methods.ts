@@ -17,6 +17,7 @@ import {
   DISCLAIMER_TEXT,
   describeResult,
   type NerStatus,
+  nerRequiredForPublish,
   type PreparedTrace,
   type RedactionContext,
   type RedactionSettings,
@@ -240,7 +241,12 @@ export function createRpcMethods(opts: RpcMethodsOptions): {
           field: f.field,
           preview: f.preview,
         })),
-        ner: { status: loaded.ner, backend: trace.report.ner.backend },
+        ner: {
+          status: loaded.ner,
+          backend: trace.report.ner.backend,
+          optOut: trace.nerOptOut,
+        },
+        nerRequiredForPublish: nerRequiredForPublish(trace),
         warnings: [...loaded.warnings, ...trace.warnings.slice(0, 5)],
         previous: previous
           ? {

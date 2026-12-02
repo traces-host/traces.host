@@ -110,8 +110,10 @@ export async function createTuiDeps(
     },
     async initRedaction(allowDownload, onProgress) {
       await mePromise;
+      // A declined download isn't asked again (models already downloaded still load) and isn't an
+      // opt-out: the status stays "declined", so Publish is unavailable for these traces.
       const { backend, status } = await loadNer({
-        enabled: nerEnabled && (allowDownload || !declined()),
+        enabled: nerEnabled,
         strength,
         modelsDir: ctx.paths.modelsDir,
         warn: (m) => warnings.push(m),
@@ -126,10 +128,18 @@ export async function createTuiDeps(
               : s.nerDeclined.filter((v) => v !== strength);
         });
       }
-      rctx = new RedactionContext(config, githubUsername, backend);
+      rctx = new RedactionContext(config, githubUsername, backend, {
+        nerStatus: status,
+        nerOptOut: !nerEnabled,
+        strength,
+      });
     },
     async prepare(ref) {
-      if (!rctx) rctx = new RedactionContext(config, githubUsername, null);
+      if (!rctx)
+        rctx = new RedactionContext(config, githubUsername, null, {
+          nerOptOut: !nerEnabled,
+          strength,
+        });
       return prepareTrace(ref, rctx);
     },
     isLoggedIn: async () => Boolean(await ctx.auth.getToken().catch(() => null)),

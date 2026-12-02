@@ -45,8 +45,21 @@ describe("redactTrace", () => {
     });
     expect(r.report.shapes).toEqual(r.trace.redaction?.shapes);
     expect(r.report.riskFlags.map((f) => f.code)).toEqual(
-      expect.arrayContaining(["secrets_found", "ner_disabled"]),
+      expect.arrayContaining(["secrets_found", "ner_not_run"]),
     );
+  });
+
+  it("flags a run without NER as ner_not_run (high) unless the user opted out", async () => {
+    const t = trace([user("hello there")]);
+    const missing = await redactTrace(t, { hints: H, mode: "client" });
+    const flag = (r: typeof missing, code: string) =>
+      r.report.riskFlags.find((f) => f.code === code);
+    expect(flag(missing, "ner_not_run")).toMatchObject({ severity: "high" });
+    expect(flag(missing, "ner_disabled")).toBeUndefined();
+    expect(missing.trace.redaction?.risk_flags?.map((f) => f.code)).toContain("ner_not_run");
+    const optedOut = await redactTrace(t, { hints: H, mode: "client", nerOptOut: true });
+    expect(flag(optedOut, "ner_disabled")).toMatchObject({ severity: "info" });
+    expect(flag(optedOut, "ner_not_run")).toBeUndefined();
   });
 
   it("merges prior counts and appends passes (server re-scan) without placeholder collisions", async () => {

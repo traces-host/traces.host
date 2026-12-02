@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   CliExitedError,
   CliOutdatedError,
+  isNerRequiredError,
   LineQueue,
   type LineTransport,
   TracesCli,
@@ -14,6 +15,7 @@ import {
   downloadQuestion,
   formatCounts,
   isUnchanged,
+  nerRequiredForm,
   parseTracesCommand,
   progressMessage,
   resultMessage,
@@ -218,7 +220,7 @@ const prepared: PrepareResult = {
   title: "Fix the retry loop",
   messageCount: 12,
   counts: { path: 3, secret: 1, email: 0 },
-  riskFlags: [{ code: "ner_disabled", severity: "warn", message: "NER did not run." }],
+  riskFlags: [{ code: "ner_not_run", severity: "high", message: "NER did not run." }],
   blocked: false,
   findings: [],
   ner: { status: "not-downloaded", backend: null },
@@ -255,7 +257,7 @@ describe("describe helpers", () => {
       expect.arrayContaining([
         '"Fix the retry loop" (12 messages)',
         "Redacted: 3 path, 1 secret.",
-        "Warning: NER did not run.",
+        "High risk: NER did not run.",
         "Names were not checked with the local name detector.",
         "The session is still running: it uploads as of its last finished step.",
       ]),
@@ -271,6 +273,55 @@ describe("describe helpers", () => {
     });
     expect(msg).toContain("1 value(s)");
     expect(msg).toContain("secret in messages[3]: AKIA…(20)");
+  });
+
+  it("asks how to publish when name detection didn't run", () => {
+    const status = {
+      strength: "low" as const,
+      nerEnabled: true,
+      declined: false,
+      available: true,
+      detects: "person, organization and location names",
+      models: [{ name: "bert-base-NER", approxMb: 110, cached: false, note: null }],
+    };
+    const p = { ...prepared, nerRequiredForPublish: true };
+    expect(reviewLines(p, { running: false, accountMismatch: null }).join("\n")).toContain(
+      "Publishing needs the name detector",
+    );
+    expect(
+      reviewLines(prepared, { running: false, accountMismatch: null }).join("\n"),
+    ).not.toContain("Publishing needs the name detector");
+    const form = nerRequiredForm(p, status);
+    expect(form.message).toContain("the name detector isn't downloaded");
+    expect(form.options.map((o) => o.value)).toEqual(["download", "without", "draft"]);
+    expect(form.options[0]!.description).toContain("bert-base-NER, about 110 MB");
+    expect(form.defaultChoice).toBe("download");
+    // Nothing to download (unavailable here, or a failure with the models present): no download.
+    const unavailable = nerRequiredForm(
+      { ...p, ner: { status: "unavailable", backend: null } },
+      { ...status, available: false },
+    );
+    expect(unavailable.message).toContain("can't run on this computer");
+    expect(unavailable.options.map((o) => o.value)).toEqual(["without", "draft"]);
+    expect(unavailable.defaultChoice).toBe("draft");
+    const failed = nerRequiredForm(
+      { ...p, ner: { status: "loaded", backend: "bert-base-NER" } },
+      { ...status, models: status.models.map((m) => ({ ...m, cached: true })) },
+    );
+    expect(failed.message).toContain("failed while redacting");
+    expect(failed.options.map((o) => o.value)).toEqual(["without", "draft"]);
+  });
+
+  it("recognises a refused publish", () => {
+    expect(
+      isNerRequiredError(
+        new TracesCliError("no NER", "NerRequiredForPublishError", RPC_ERROR.nerRequired),
+      ),
+    ).toBe(true);
+    expect(isNerRequiredError(new TracesCliError("x", "TracesError", RPC_ERROR.failed))).toBe(
+      false,
+    );
+    expect(isNerRequiredError(new Error("x"))).toBe(false);
   });
 
   it("asks before downloading only the missing models", () => {

@@ -74,7 +74,10 @@ TRACES_TOKEN=… npx @traces-host/cli upload 0199ab12 --yes
     URLs, dates and secrets. Both models must be downloaded; otherwise the run has no NER.
 
   Choose with `strength` in `redact.toml` or `--strength low|high`; skip with `--no-ner` or
-  `ner = false`.
+  `ner = false`. **Publishing needs NER:** a trace redacted without it (models missing, download
+  declined, NER unavailable or failed) uploads only as a private draft. `upload --publish`
+  refuses it; pass `--download-ner` to fetch the models without a prompt (also under `--yes`),
+  or `--no-ner` to publish without name detection on purpose.
 - A verification pass re-scans the output. If anything high-confidence survives, the trace is
   **blocked** and never uploaded.
 - **This is the only redaction pass.** The server stores the trace as uploaded and does not

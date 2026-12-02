@@ -107,6 +107,38 @@ describe("pending revisions over REST", () => {
     expect(again.status).toBe(409);
   });
 
+  it("forwards acknowledgeNerNotRun for an update redacted without name detection", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace({ reply: "live" }), {
+      key: "ner",
+      publish: true,
+    });
+    const base = makeTrace({ reply: "no ner" });
+    const flagged = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_not_run", severity: "high" as const, message: "NER did not run" },
+        ],
+      },
+    };
+    await uploadTrace(t, owner.id, flagged, { key: "ner" });
+    const refused = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_not_run" });
+    const ok = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+      body: { acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ status: "published", pendingRevision: null });
+  });
+
   it("discards the pending revision", async () => {
     const owner = await userAndSignIn(t, "owner");
     const id = await publishedWithPending(owner.id);

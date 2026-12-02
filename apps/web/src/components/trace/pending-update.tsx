@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { PublishCredit } from "@/components/trace/trace-actions";
+import { NerAcknowledgement, PublishCredit } from "@/components/trace/trace-actions";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Dialog } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { api, errorMessage } from "@/lib/api-client";
+import { ApiClientError, api, errorMessage } from "@/lib/api-client";
 
 /** Owner page path for a trace: published traces live under /t, the rest under /drafts. */
 const ownerHref = (traceId: string, published: boolean) =>
@@ -91,15 +91,21 @@ function PublishPendingDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [accepted, setAccepted] = useState(false);
+  // Set when the server says the update was redacted without name detection.
+  const [nerNotRun, setNerNotRun] = useState(false);
+  const [nerAck, setNerAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
-  const needsConsent = published && !accepted;
+  const needsConsent = (published && !accepted) || (nerNotRun && !nerAck);
 
   async function publish() {
     setBusy(true);
     try {
-      await api(`/traces/${encodeURIComponent(traceId)}/pending/publish`, { method: "POST" });
+      await api(`/traces/${encodeURIComponent(traceId)}/pending/publish`, {
+        method: "POST",
+        ...(nerAck ? { body: { acknowledgeNerNotRun: true } } : {}),
+      });
       toast({
         title: published ? "Update published" : "Update applied",
         description: published ? "The public trace now shows the newer version." : undefined,
@@ -109,6 +115,13 @@ function PublishPendingDialog({
       router.push(ownerHref(traceId, published));
       router.refresh();
     } catch (err) {
+      if (
+        err instanceof ApiClientError &&
+        (err.details as { reason?: unknown } | undefined)?.reason === "ner_not_run"
+      ) {
+        setNerNotRun(true);
+        return;
+      }
       toast({
         title: "Could not publish the update",
         description: errorMessage(err),
@@ -144,6 +157,9 @@ function PublishPendingDialog({
         <div className="grid gap-4">
           {credit && credit.micros > 0 ? (
             <PublishCredit {...credit} verb="Publishing this update" />
+          ) : null}
+          {nerNotRun ? (
+            <NerAcknowledgement checked={nerAck} onChange={setNerAck} what="this update" />
           ) : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox

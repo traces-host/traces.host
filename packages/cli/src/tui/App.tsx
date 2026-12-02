@@ -4,6 +4,7 @@ import {
   approxMb,
   type DisplaySummary,
   mapPool,
+  nerRequiredForPublish,
   type PreparedTrace,
   STRENGTH_INFO,
   sessionKey,
@@ -33,6 +34,30 @@ interface PagerState {
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Why Publish is unavailable for these traces, or null: name detection didn't run (or failed) on
+ * one of them and the user didn't turn it off on purpose. Drafts stay available.
+ */
+export function publishBlockReason(items: PreparedTrace[]): string | null {
+  const p = items.find((it) => nerRequiredForPublish(it));
+  if (!p) return null;
+  const why =
+    p.nerStatus === "loaded"
+      ? "it failed while redacting"
+      : p.nerStatus === "declined"
+        ? "you declined downloading it"
+        : p.nerStatus === "not-downloaded"
+          ? "its model isn't downloaded"
+          : p.nerStatus === "unavailable"
+            ? "it can't run on this computer"
+            : "it was skipped";
+  return (
+    `Publish is unavailable: name detection didn't run (${why}), so names may remain. ` +
+    "Upload private drafts and review them on traces.host, or run " +
+    "`traces upload <session> --publish --download-ner` (or --no-ner to publish without it)."
+  );
 }
 
 export function App({ deps }: { deps: TuiDeps }) {
@@ -305,6 +330,14 @@ export function App({ deps }: { deps: TuiDeps }) {
     setCollection(options[(i + 1) % options.length] ?? null);
   };
 
+  const nerBlock = useMemo(
+    () => publishBlockReason(uploadable(reviewItems).flatMap((it) => it.prepared ?? [])),
+    [reviewItems],
+  );
+  useEffect(() => {
+    if (nerBlock && publish && screen === "confirm") setPublish(false);
+  }, [nerBlock, publish, screen]);
+
   const startUpload = () => {
     const ready = uploadable(reviewItems);
     const items: UploadItem[] = ready.map((it) => ({
@@ -344,6 +377,7 @@ export function App({ deps }: { deps: TuiDeps }) {
 
   // Publishing needs the current Terms accepted: check (fresh GET /me) before any upload starts.
   const requestStart = () => {
+    if (publish && nerBlock) return;
     if (!publish || !deps.termsToAccept) {
       startUpload();
       return;
@@ -523,12 +557,14 @@ export function App({ deps }: { deps: TuiDeps }) {
           needsDisclaimer={needsDisclaimer}
           loggedIn={loggedIn}
           login={login}
-          publish={publish}
+          publish={publish && !nerBlock}
+          publishDisabledReason={nerBlock}
           onAcceptDisclaimer={() => {
             void deps.acceptDisclaimer().then(() => setNeedsDisclaimer(false));
           }}
           onLogin={doLogin}
           onTogglePublish={() => {
+            if (nerBlock) return;
             setPublish((p) => !p);
             setTerms(IDLE_TERMS);
           }}
