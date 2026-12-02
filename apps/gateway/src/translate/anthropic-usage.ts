@@ -5,6 +5,7 @@
  */
 import type { TokenCounts } from "@traces-host/core-server";
 import type { SseEvent } from "../sse.js";
+import { OutputMeter } from "./estimate.js";
 import { ZERO_TOKENS } from "./response.js";
 
 interface RawUsage {
@@ -26,6 +27,7 @@ export class AnthropicUsageObserver {
   #stopped = false;
   #errored = false;
   #anomalies = new Set<string>();
+  #meter = new OutputMeter();
 
   get tokens(): TokenCounts {
     return this.#tokens;
@@ -40,6 +42,11 @@ export class AnthropicUsageObserver {
     return this.#errored;
   }
 
+  /** Output tokens estimated from the content seen so far (for when usage never arrives). */
+  get meteredTokens(): number {
+    return this.#meter.tokens;
+  }
+
   /**
    * Billed features the request sanitizer should have made impossible (server tool calls, a
    * non-standard service tier, 1-hour cache writes). Logged as a warning by the gateway; they are
@@ -52,7 +59,12 @@ export class AnthropicUsageObserver {
   /** Feeds one SSE event of the upstream stream. Malformed events are ignored. */
   observe(ev: SseEvent): void {
     if (ev.event === "ping") return;
-    let data: { type?: unknown; message?: { usage?: RawUsage }; usage?: RawUsage };
+    let data: {
+      type?: unknown;
+      message?: { usage?: RawUsage };
+      usage?: RawUsage;
+      delta?: unknown;
+    };
     try {
       data = JSON.parse(ev.data);
     } catch {
@@ -60,6 +72,7 @@ export class AnthropicUsageObserver {
     }
     const type = typeof data?.type === "string" ? data.type : ev.event;
     if (type === "message_start") this.#apply(data.message?.usage);
+    else if (type === "content_block_delta") this.#meter.observeDelta(data.delta);
     else if (type === "message_delta") this.#apply(data.usage);
     else if (type === "message_stop") this.#stopped = true;
     else if (type === "error") this.#errored = true;
@@ -68,8 +81,9 @@ export class AnthropicUsageObserver {
   /** Usage from a non-streaming `message` body. */
   observeMessage(body: unknown): void {
     if (body && typeof body === "object") {
-      const b = body as { type?: unknown; usage?: RawUsage };
+      const b = body as { type?: unknown; usage?: RawUsage; content?: unknown };
       this.#apply(b.usage);
+      this.#meter.observeContent(b.content);
       if (b.type === "message") this.#stopped = true;
       if (b.type === "error") this.#errored = true;
     }

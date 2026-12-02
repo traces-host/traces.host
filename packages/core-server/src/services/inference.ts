@@ -280,6 +280,16 @@ export interface RecordUsageInput extends TokenCounts {
   keyId: string | null;
   sessionKey: string | null;
   costMicros: number;
+  /**
+   * The token counts (and so the cost) include an estimate, because the upstream never reported
+   * usage in full (docs/plans/BETA_READINESS_PLAN.md G2).
+   */
+  estimated?: boolean;
+  /**
+   * What the upstream actually reported, when `estimated`. Credit is earned on served tokens, so
+   * the session totals grow by these counts, never by an estimate.
+   */
+  reported?: { inputTokens: number; outputTokens: number };
   status: InferenceUsageStatus;
   httpStatus: number | null;
   durationMs: number | null;
@@ -384,7 +394,8 @@ export function createInferenceRuntimeService(
   /**
    * Records one request in one transaction: credit is spent first (unexpired lots,
    * soonest-expiring first), the rest is charged to both spend windows, the ledger row records
-   * both parts, and the session's verified token totals grow (`ok` and `aborted` requests). A
+   * both parts, and the session's verified token totals grow by the reported counts (`ok` and
+   * `aborted` requests; an estimate never counts toward earning). A
    * window that has elapsed (or never started) restarts at `startedAt` with the charged amount;
    * requests fully paid from credit (or free) never open a window.
    */
@@ -412,8 +423,9 @@ export function createInferenceRuntimeService(
         createdAt: now,
       });
       if (input.sessionKey && (input.status === "ok" || input.status === "aborted")) {
-        const inputTokens = clampInt(input.inputTokens);
-        const outputTokens = clampInt(input.outputTokens);
+        const served = input.estimated && input.reported ? input.reported : input;
+        const inputTokens = clampInt(served.inputTokens);
+        const outputTokens = clampInt(served.outputTokens);
         await tx
           .insert(inferenceSessionTotals)
           .values({

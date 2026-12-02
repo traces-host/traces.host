@@ -67,6 +67,34 @@ async function seedAnthropic(
   return { provider, keys };
 }
 
+/** OpenAI-compatible provider with one key serving reasoning model `open-x` (1 / 2 / 0.5 / 0 USD). */
+async function seedOpenAI() {
+  const a = h.t.services.inferenceAdmin;
+  await a.updateSettings(h.admin, { enabled: true });
+  const provider = await a.createProvider(h.admin, {
+    name: "OpenAI-ish",
+    format: "openai",
+    baseUrl: "https://oai.test/v1",
+  });
+  await a.addProviderKey(h.admin, provider.id, { apiKey: "sk-openai-key-0" });
+  await a.createModel(h.admin, {
+    id: "open-x",
+    name: "Open X",
+    enabled: true,
+    reasoning: true,
+    priceInput: 1,
+    priceOutput: 2,
+    priceCacheRead: 0.5,
+    priceCacheWrite: 0,
+  });
+  await a.upsertRoute(h.admin, {
+    modelId: "open-x",
+    providerId: provider.id,
+    upstreamModel: "gpt-up",
+  });
+  return provider;
+}
+
 const inferBody = (extra: Record<string, unknown> = {}) => ({
   model: "claude-x",
   max_tokens: 1024,
@@ -434,33 +462,6 @@ describe("anthropic passthrough", () => {
 });
 
 describe("openai translation", () => {
-  async function seedOpenAI() {
-    const a = h.t.services.inferenceAdmin;
-    await a.updateSettings(h.admin, { enabled: true });
-    const provider = await a.createProvider(h.admin, {
-      name: "OpenAI-ish",
-      format: "openai",
-      baseUrl: "https://oai.test/v1",
-    });
-    await a.addProviderKey(h.admin, provider.id, { apiKey: "sk-openai-key-0" });
-    await a.createModel(h.admin, {
-      id: "open-x",
-      name: "Open X",
-      enabled: true,
-      reasoning: true,
-      priceInput: 1,
-      priceOutput: 2,
-      priceCacheRead: 0.5,
-      priceCacheWrite: 0,
-    });
-    await a.upsertRoute(h.admin, {
-      modelId: "open-x",
-      providerId: provider.id,
-      upstreamModel: "gpt-up",
-    });
-    return provider;
-  }
-
   it("translates the request and the SSE stream end to end", async () => {
     await seedOpenAI();
     h.upstream.handler = (c) =>
@@ -1043,6 +1044,190 @@ describe("client abort", () => {
     expect(res.status).toBe(499);
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+  });
+});
+
+describe("estimated billing", () => {
+  const enc = new TextEncoder();
+  const chatChunk = (c: unknown) => `data: ${JSON.stringify(c)}\n\n`;
+  /** 400 characters: an estimated 100 input tokens. */
+  const longPrompt = "x".repeat(400);
+  const openBody = (extra: Record<string, unknown> = {}) => ({
+    model: "open-x",
+    max_tokens: 100,
+    stream: true,
+    messages: [{ role: "user", content: longPrompt }],
+    ...extra,
+  });
+
+  it("bills an aborted OpenAI-compatible stream from estimates, not $0", async () => {
+    await seedOpenAI();
+    h.upstream.handler = (c) =>
+      streamResponse([chatChunk({ choices: [{ index: 0, delta: { content: "a".repeat(30) } }] })], {
+        signal: c.signal,
+        hang: true,
+      });
+    const client = new AbortController();
+    const sess = await session("ses_est");
+    const res = await h.infer(openBody(), { signal: client.signal, session: sess });
+    const reader = res.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("text_delta");
+    client.abort();
+    await reader.cancel();
+    await h.gw.idle();
+
+    const [row] = await h.usageRows();
+    expect(row).toMatchObject({
+      status: "aborted",
+      inputTokens: 100,
+      outputTokens: 10,
+      costMicros: 100 * 1 + 10 * 2,
+    });
+    // Earning counts served tokens only: the upstream reported none.
+    const [totals] = await h.t.db.select().from(schema.inferenceSessionTotals);
+    expect(totals).toMatchObject({ inputTokens: 0, outputTokens: 0, requestCount: 1 });
+  });
+
+  it("bills the relayed output of an Anthropic stream cut before message_delta", async () => {
+    await seedAnthropic(1);
+    h.upstream.handler = (c) =>
+      streamResponse(
+        [
+          anthropicMessageStart(),
+          sseEvent("content_block_start", {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+          sseEvent("content_block_delta", {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "y".repeat(300) },
+          }),
+        ],
+        { signal: c.signal, hang: true },
+      );
+    const client = new AbortController();
+    const sess = await session("ses_cut");
+    const res = await h.infer(inferBody(), { signal: client.signal, session: sess });
+    const reader = res.body!.getReader();
+    let seen = "";
+    while (!seen.includes("text_delta"))
+      seen += new TextDecoder().decode((await reader.read()).value);
+    client.abort();
+    await reader.cancel();
+    await h.gw.idle();
+
+    const [row] = await h.usageRows();
+    // Input and cache counts came from message_start; output is metered (300 bytes ÷ 3).
+    expect(row).toMatchObject({
+      status: "aborted",
+      inputTokens: USAGE.input,
+      outputTokens: 100,
+      cacheReadTokens: USAGE.cacheRead,
+      cacheWriteTokens: USAGE.cacheWrite,
+      costMicros: USAGE.input * 3 + 100 * 15 + USAGE.cacheRead * 0.3 + USAGE.cacheWrite * 3.75,
+    });
+    const [totals] = await h.t.db.select().from(schema.inferenceSessionTotals);
+    expect(totals).toMatchObject({ inputTokens: USAGE.input, outputTokens: 1 });
+  });
+
+  it("bills estimates when the upstream fails mid-stream", async () => {
+    await seedOpenAI();
+    h.upstream.handler = () => {
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (pulls++ === 0) {
+            controller.enqueue(
+              enc.encode(
+                chatChunk({ choices: [{ index: 0, delta: { content: "b".repeat(60) } }] }),
+              ),
+            );
+          } else {
+            controller.error(new Error("connection reset"));
+          }
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    };
+    const res = await h.infer(openBody());
+    const events = parseSse(await res.text());
+    expect(events.at(-1)?.event).toBe("error");
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "error",
+      inputTokens: 100,
+      outputTokens: 20,
+      costMicros: 100 + 20 * 2,
+    });
+  });
+
+  it("estimates an OpenAI-compatible stream that never reports usage (G11)", async () => {
+    await seedOpenAI();
+    h.upstream.handler = (c) =>
+      streamResponse(
+        [
+          chatSse([
+            { choices: [{ index: 0, delta: { content: "Hello!" } }] },
+            { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+          ]),
+        ],
+        { signal: c.signal },
+      );
+    const res = await h.infer(openBody());
+    expect(parseSse(await res.text()).at(-1)?.event).toBe("message_stop");
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "ok",
+      inputTokens: 100,
+      outputTokens: 2,
+      costMicros: 100 + 2 * 2,
+    });
+  });
+
+  it("estimates a non-streaming OpenAI-compatible completion without usage", async () => {
+    await seedOpenAI();
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            { message: { role: "assistant", content: "abcdefghi" }, finish_reason: "stop" },
+          ],
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    await (await h.infer(openBody({ stream: false }))).json();
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "ok",
+      inputTokens: 100,
+      outputTokens: 3,
+      costMicros: 100 + 3 * 2,
+    });
+  });
+
+  it("bills the estimated input of a non-streaming response the client walked away from", async () => {
+    await seedOpenAI();
+    const client = new AbortController();
+    h.upstream.handler = (c) => {
+      const res = streamResponse(["{"], {
+        signal: c.signal,
+        hang: true,
+        contentType: "application/json",
+      });
+      queueMicrotask(() => client.abort());
+      return res;
+    };
+    const res = await h.infer(openBody({ stream: false }), { signal: client.signal });
+    expect(res.status).toBe(499);
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "aborted",
+      inputTokens: 100,
+      outputTokens: 0,
+      costMicros: 100,
+    });
   });
 });
 

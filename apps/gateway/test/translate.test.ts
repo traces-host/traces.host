@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { AnthropicEvent } from "../src/sse.js";
 import { AnthropicUsageObserver } from "../src/translate/anthropic-usage.js";
 import {
+  estimateInputTokens,
+  IMAGE_TOKENS,
+  OutputMeter,
+  settleUsage,
+} from "../src/translate/estimate.js";
+import {
   chatEffort,
   reasoningEffort,
   sanitizeAnthropicRequest,
@@ -1070,5 +1076,118 @@ describe("usage anomalies", () => {
       },
     });
     expect(clean.anomalies).toEqual([]);
+  });
+});
+
+describe("usage estimates", () => {
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+  it("estimates input from text characters ÷ 4 plus a flat count per image", () => {
+    const tool = { name: "read", input_schema: { type: "object" } };
+    const req: AnthropicRequest = {
+      model: "m",
+      system: "s".repeat(40),
+      tools: [tool],
+      messages: [
+        { role: "user", content: "u".repeat(80) },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "t".repeat(20), signature: "sig" },
+            { type: "tool_use", id: "toolu_1", name: "read", input: { path: "a" } },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content: [
+                { type: "text", text: "r".repeat(12) },
+                {
+                  type: "image",
+                  source: { type: "base64", media_type: "image/png", data: "A".repeat(9999) },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const chars =
+      40 + JSON.stringify(tool).length + 80 + 20 + 4 + JSON.stringify({ path: "a" }).length + 12;
+    expect(estimateInputTokens(req)).toBe(Math.ceil(chars / 4) + IMAGE_TOKENS);
+  });
+
+  it("meters output as UTF-8 bytes ÷ 3 over text, thinking and tool input", () => {
+    const m = new OutputMeter();
+    m.observeDelta({ type: "text_delta", text: "abc" });
+    m.observeDelta({ type: "thinking_delta", thinking: "é" }); // 2 bytes
+    m.observeDelta({ type: "input_json_delta", partial_json: '{"a"' }); // 4 bytes
+    m.observeDelta({ type: "signature_delta", signature: "ignored" });
+    expect(m.tokens).toBe(3); // 9 bytes
+    const n = new OutputMeter();
+    n.observeContent([
+      { type: "text", text: "abcdef" },
+      { type: "tool_use", id: "t", name: "x", input: { a: 1 } }, // {"a":1} = 7 bytes
+    ]);
+    expect(n.tokens).toBe(5); // 13 bytes
+  });
+
+  it("bills reported usage for complete responses", () => {
+    const reported = { ...zero, inputTokens: 5, outputTokens: 7 };
+    expect(
+      settleUsage({
+        reported,
+        ok: true,
+        distrustZeroUsage: true,
+        estimateInput: () => 999,
+        meteredOutput: 99,
+      }),
+    ).toEqual({ tokens: reported, estimated: false });
+    // Anthropic: a complete response is trusted even when it reports nothing.
+    expect(
+      settleUsage({
+        reported: zero,
+        ok: true,
+        distrustZeroUsage: false,
+        estimateInput: () => 9,
+        meteredOutput: 9,
+      }),
+    ).toEqual({ tokens: zero, estimated: false });
+  });
+
+  it("raises incomplete usage to estimates, estimating input only when none was reported", () => {
+    expect(
+      settleUsage({
+        reported: zero,
+        ok: true,
+        distrustZeroUsage: true,
+        estimateInput: () => 40,
+        meteredOutput: 6,
+      }),
+    ).toEqual({ tokens: { ...zero, inputTokens: 40, outputTokens: 6 }, estimated: true });
+    // Reported input (mostly cached) stays as reported; output takes the larger count.
+    const started = { inputTokens: 3, outputTokens: 1, cacheReadTokens: 9000, cacheWriteTokens: 0 };
+    expect(
+      settleUsage({
+        reported: started,
+        ok: false,
+        distrustZeroUsage: false,
+        estimateInput: () => 9999,
+        meteredOutput: 50,
+      }),
+    ).toEqual({ tokens: { ...started, outputTokens: 50 }, estimated: true });
+    const later = { ...started, outputTokens: 80 };
+    expect(
+      settleUsage({
+        reported: later,
+        ok: false,
+        distrustZeroUsage: false,
+        estimateInput: () => 9999,
+        meteredOutput: 50,
+      }),
+    ).toEqual({ tokens: later, estimated: false });
   });
 });

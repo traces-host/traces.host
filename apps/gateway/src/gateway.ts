@@ -40,6 +40,7 @@ import {
 } from "./relay.js";
 import { createAttemptPlanner, type Target } from "./routing.js";
 import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
+import { estimateInputTokens, OutputMeter, settleUsage } from "./translate/estimate.js";
 import { sanitizeAnthropicRequest } from "./translate/request.js";
 import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
 import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
@@ -255,7 +256,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
   interface Outcome {
     status: UsageStatus;
     httpStatus: number | null;
+    /** What is billed. */
     tokens: TokenCounts;
+    /** What the upstream reported, when `tokens` holds an estimate. */
+    reported?: TokenCounts;
+    /** `tokens` was raised above what the upstream reported (BETA_READINESS_PLAN.md G2). */
+    estimated?: boolean;
     target: Target | null;
     attempts: number;
     /** Billed features the upstream reported that the sanitizer should have prevented. */
@@ -282,6 +288,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
           attempts: o.attempts,
           durationMs,
           ...o.tokens,
+          estimated: o.estimated ?? false,
           costMicros: cost,
         },
         "infer",
@@ -313,6 +320,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
             sessionKey: r.auth.session || null,
             ...o.tokens,
             costMicros: cost,
+            estimated: o.estimated ?? false,
+            reported: o.estimated ? o.reported : undefined,
             status: o.status,
             httpStatus: o.httpStatus,
             durationMs,
@@ -478,10 +487,32 @@ export function createGateway(deps: GatewayDeps): Gateway {
   }): Promise<Response> {
     const { target, res, call, done, attempts } = a;
     const anthropic = target.provider.format === "anthropic";
+    /**
+     * Records a request whose upstream headers arrived, so it reached the provider: what the
+     * upstream reported, raised to an estimate when the response didn't complete or (OpenAI
+     * format) completed without usage (BETA_READINESS_PLAN.md G2, G11).
+     */
+    const finish = (
+      status: UsageStatus,
+      httpStatus: number | null,
+      reported: TokenCounts,
+      meteredOutput: number,
+      anomalies?: readonly string[],
+    ) => {
+      const { tokens, estimated } = settleUsage({
+        reported,
+        ok: status === "ok",
+        distrustZeroUsage: !anthropic,
+        estimateInput: () => estimateInputTokens(a.body),
+        meteredOutput,
+      });
+      done({ status, httpStatus, tokens, reported, estimated, target, attempts, anomalies });
+    };
+
     const upstreamBody = res.body;
     if (!upstreamBody) {
       call.detach();
-      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      finish("error", 502, ZERO_TOKENS, 0);
       return errorResponse("upstream_error", "The model provider sent an empty response");
     }
 
@@ -498,14 +529,13 @@ export function createGateway(deps: GatewayDeps): Gateway {
           idleTimeoutMs: config.upstreamIdleTimeoutMs,
           onDone: (status) => {
             call.detach();
-            done({
+            finish(
               status,
-              httpStatus: res.status,
-              tokens: transform.tokens,
-              target,
-              attempts,
-              anomalies: transform.anomalies,
-            });
+              res.status,
+              transform.tokens,
+              transform.meteredTokens,
+              transform.anomalies,
+            );
           },
         }),
       );
@@ -517,8 +547,11 @@ export function createGateway(deps: GatewayDeps): Gateway {
     } catch {
       call.abort.abort();
       call.detach();
-      if (a.signal.aborted) return clientGone(done, target, attempts);
-      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      if (a.signal.aborted) {
+        finish("aborted", null, ZERO_TOKENS, 0);
+        return new Response(null, { status: 499 });
+      }
+      finish("error", 502, ZERO_TOKENS, 0);
       return errorResponse("upstream_error", "The model provider's response failed");
     }
     call.detach();
@@ -526,27 +559,28 @@ export function createGateway(deps: GatewayDeps): Gateway {
     try {
       parsed = JSON.parse(new TextDecoder().decode(raw));
     } catch {
-      done({ status: "error", httpStatus: 502, tokens: ZERO_TOKENS, target, attempts });
+      finish("error", 502, ZERO_TOKENS, 0);
       return errorResponse("upstream_error", "The model provider sent an invalid response");
     }
     if (anthropic) {
       const usage = new AnthropicUsageObserver();
       usage.observeMessage(parsed);
-      done({
-        status: usage.completed ? "ok" : "error",
-        httpStatus: res.status,
-        tokens: usage.tokens,
-        target,
-        attempts,
-        anomalies: usage.anomalies,
-      });
+      finish(
+        usage.completed ? "ok" : "error",
+        res.status,
+        usage.tokens,
+        usage.meteredTokens,
+        usage.anomalies,
+      );
       return jsonBytes(200, raw);
     }
     const out = chatCompletionToAnthropic(parsed as ChatCompletion, {
       messageId: newMessageId(),
       model: a.model.id,
     });
-    done({ status: "ok", httpStatus: res.status, tokens: out.tokens, target, attempts });
+    const meter = new OutputMeter();
+    meter.observeContent(out.body.content);
+    finish("ok", res.status, out.tokens, meter.tokens);
     return json(200, out.body);
   }
 

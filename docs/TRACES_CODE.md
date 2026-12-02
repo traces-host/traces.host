@@ -53,6 +53,8 @@ Inference is free, within two usage windows that keep things fair for everyone:
 
 Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have credit. There's also a limit on how many requests can run at once.
 
+A request counts the tokens the provider reports. If it ends before the provider reports them (you stop it mid-answer, the connection drops, or the provider fails partway), traces.host counts an estimate instead: about one token per four characters of the request (images count a fixed amount) and one per three bytes of the answer you received. Reported counts are used wherever the provider sent them. A request that never reached a provider isn't counted.
+
 You can check your usage in two places:
 
 - **`/traces`** inside Traces Code shows who you're signed in as, how much of each window you've used and when it resets, your credit, and how to share the current session.
@@ -73,7 +75,7 @@ A published session earns two amounts, added together:
 - an amount per million **input** tokens (uncached input only), and
 - an amount per million **output** tokens (reasoning included).
 
-Tokens read from or written to the prompt cache don't count. Subagent tokens do. Only tokens that traces.host actually served for that session count: the lower of the trace's own count and traces.host's records is used.
+Tokens read from or written to the prompt cache don't count. Subagent tokens do. Only tokens that traces.host actually served for that session count: the lower of the trace's own count and traces.host's records is used. Estimated tokens (see [Your usage](#your-usage)) never count.
 
 traces.host sets the rates and three limits:
 
