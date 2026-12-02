@@ -194,6 +194,9 @@ importers:
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract
+      '@traces-host/cli-protocol':
+        specifier: workspace:*
+        version: link:../cli-protocol
       '@traces-host/format':
         specifier: workspace:*
         version: link:../format
@@ -228,6 +231,8 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+
+  packages/cli-protocol: {}
 
   packages/core-server:
     dependencies:

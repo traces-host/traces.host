@@ -22,6 +22,7 @@ import { runDoctor } from "./commands/doctor.js";
 import { runList } from "./commands/list.js";
 import { runPreview } from "./commands/preview.js";
 import { runPull } from "./commands/pull.js";
+import { runRpc } from "./commands/rpc.js";
 import { runUpload } from "./commands/upload.js";
 import { CLI_CLIENT, CLI_VERSION } from "./version.js";
 
@@ -254,6 +255,13 @@ export function buildProgram(
     .action(async (target: string, o, cmd: Command) => {
       await runPull(ctxFor(cmd), target, o);
     });
+
+  program
+    .command("rpc")
+    .description(
+      "Serve the traces CLI to other programs (JSON-RPC 2.0 over stdio, as Traces Code uses it)",
+    )
+    .action(async (_o, cmd: Command) => runRpc(ctxFor(cmd)));
 
   return program;
 }
