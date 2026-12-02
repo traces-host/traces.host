@@ -8,6 +8,7 @@ import {
 import { cache } from "react";
 import { getViewerOrNull } from "./auth";
 import { getServices } from "./context";
+import { reportError } from "./error-sink";
 
 /**
  * Per-request memoized loaders shared by `generateMetadata` and the page body (React `cache`
@@ -92,7 +93,7 @@ export async function ownerCreditEstimates(
       deleteMicros: del,
     };
   } catch (err) {
-    console.error("[credit] owner estimates failed", err);
+    reportError(err, { label: "[credit] owner estimates failed" });
     return NO_CREDIT;
   }
 }

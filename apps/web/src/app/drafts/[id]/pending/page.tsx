@@ -9,6 +9,7 @@ import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatInt, formatTokens } from "@/lib/format";
 import { getServices } from "@/server/context";
+import { reportError } from "@/server/error-sink";
 import { loadTrace, ownerCreditEstimates } from "@/server/loaders";
 import { orNotFound, requirePageUser } from "@/server/pages";
 
@@ -41,7 +42,9 @@ export default async function PendingUpdatePage({ params }: Props) {
     pendingTrace = p.content;
     pendingBytes = p.sizeBytes;
   } catch (err) {
-    console.error("[pending page] reading the pending revision failed; client will fetch", err);
+    reportError(err, {
+      label: "[pending page] reading the pending revision failed; client will fetch",
+    });
   }
   const initial = pendingBytes <= INLINE_CONTENT_MAX_BYTES ? pendingTrace : null;
 

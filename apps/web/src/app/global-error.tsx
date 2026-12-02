@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import { reportClientError } from "@/components/error-forwarder";
 import "./globals.css";
 
 /** Last-resort boundary (replaces the root layout when it fails). */
@@ -8,6 +10,8 @@ export default function GlobalError({ error }: { error: unknown }) {
     error instanceof Error && "digest" in error && typeof error.digest === "string"
       ? error.digest
       : null;
+  // Client-side render errors stop at this boundary and never reach window "error".
+  useEffect(() => reportClientError(error), [error]);
   return (
     <html lang="en">
       <body>

@@ -15,6 +15,7 @@ import { VoteButtons } from "@/components/trace/vote-buttons";
 import { Callout } from "@/components/ui/callout";
 import { formatDate, formatTokens, pluralize } from "@/lib/format";
 import { getServices } from "@/server/context";
+import { reportError } from "@/server/error-sink";
 import {
   loadRemovedForOwner,
   loadTrace,
@@ -87,7 +88,7 @@ export default async function TracePage({ params }: Props) {
     try {
       initial = await (await getServices()).traces.readCanonical(view.trace);
     } catch (err) {
-      console.error("[trace page] inline content failed; client will fetch", err);
+      reportError(err, { label: "[trace page] inline content failed; client will fetch" });
     }
   }
 
@@ -108,7 +109,9 @@ export default async function TracePage({ params }: Props) {
         .content;
       pendingUsage = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
     } catch (err) {
-      console.error("[trace page] reading the pending update for its credit estimate failed", err);
+      reportError(err, {
+        label: "[trace page] reading the pending update for its credit estimate failed",
+      });
     }
   }
   // What the owner's publish of that update would earn and unpublish / delete would take back

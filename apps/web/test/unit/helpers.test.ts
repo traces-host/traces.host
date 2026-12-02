@@ -1,5 +1,6 @@
+import { badRequest, notFound as notFoundError, rateLimited } from "@traces-host/core-server";
 import type { Message, Subagent } from "@traces-host/format";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { moveItem } from "@/components/collection-editor";
 import { normalizeSelection, parseTags } from "@/components/drafts/draft-review";
 import { nextVoteState } from "@/components/trace/vote-buttons";
@@ -26,6 +27,7 @@ import {
   segmentTokens,
   splitPlaceholders,
 } from "@/lib/placeholders";
+import { requestIdFor } from "@/lib/request-id";
 import {
   activeFilterCount,
   daysAgo,
@@ -42,6 +44,9 @@ import {
   computeWindow,
   indexAt,
 } from "@/lib/windowing";
+import { reportError, setErrorReportersForTesting } from "@/server/error-sink";
+import { errorResponse, route } from "@/server/http";
+import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
 
 describe("placeholder chips", () => {
   it("splits text into plain runs and placeholders", () => {
@@ -395,5 +400,59 @@ describe("docs helpers", () => {
       { depth: 3, text: "traces login", id: "traces-login" },
     ]);
     expect(slugify("Redaction settings!")).toBe("redaction-settings");
+  });
+});
+
+describe("errorResponse reporting (docs/plans/BETA_READINESS_PLAN.md I3)", () => {
+  let server: RecordingReporter;
+  beforeEach(() => {
+    server = recordingReporter();
+    setErrorReportersForTesting({ server, client: recordingReporter() });
+  });
+  afterEach(() => setErrorReportersForTesting(null));
+
+  it("reports an unexpected error once, with the request's method, path and id", async () => {
+    const handler = route(async () => {
+      throw new Error("kaboom");
+    });
+    const res = await handler(
+      new Request("https://traces.test/api/v1/things?secret=1", {
+        method: "POST",
+        headers: { "x-request-id": "req-abc-123" },
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(res.status).toBe(500);
+    expect(server.logs).toHaveLength(1);
+    expect(server.logs[0]).toMatchObject({
+      level: "error",
+      msg: "[api] unhandled error",
+      fields: { method: "POST", path: "/api/v1/things", reqId: "req-abc-123" },
+    });
+    expect(server.logs[0]?.err).toMatchObject({ message: "kaboom" });
+  });
+
+  it("does not report expected AppErrors", async () => {
+    for (const err of [badRequest("nope"), notFoundError("Trace"), rateLimited(1000)]) {
+      const res = errorResponse(err);
+      expect(res.status).toBeLessThan(500);
+    }
+    expect(server.logs).toHaveLength(0);
+  });
+
+  it("reportError reports unexpected errors and only logs AppErrors", () => {
+    reportError(notFoundError("Trace"), { label: "[x] lookup failed" });
+    expect(server.logs).toHaveLength(0);
+    reportError(new Error("db down"), { label: "[x] lookup failed" });
+    expect(server.logs.map((l) => l.msg)).toEqual(["[x] lookup failed"]);
+  });
+});
+
+describe("request ids", () => {
+  it("reuses a well-formed incoming id and replaces anything else", () => {
+    expect(requestIdFor("abc-123_4.5:6")).toBe("abc-123_4.5:6");
+    for (const bad of [null, "", "short", "has space here", "x".repeat(129), "<script>xx"]) {
+      expect(requestIdFor(bad)).toMatch(/^[0-9a-f-]{36}$/);
+    }
   });
 });

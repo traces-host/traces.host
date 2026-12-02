@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import type { ReactNode } from "react";
+import { ErrorForwarder } from "@/components/error-forwarder";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import type { ThemeChoice } from "@/components/theme-toggle";
 import { Toaster } from "@/components/ui/toast";
@@ -41,6 +42,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               {children}
             </main>
             <SiteFooter />
+            <ErrorForwarder />
           </Toaster>
         </ClerkProvider>
       </body>

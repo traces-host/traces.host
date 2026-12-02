@@ -17,6 +17,7 @@ import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { formatRelative } from "@/lib/format";
 import { getServices } from "@/server/context";
+import { reportError } from "@/server/error-sink";
 import { loadTrace, ownerCreditEstimates } from "@/server/loaders";
 import { orNotFound, requirePageUser } from "@/server/pages";
 
@@ -39,7 +40,7 @@ export default async function DraftPage({ params }: Props) {
     try {
       initial = await services.traces.readCanonical(view.trace);
     } catch (err) {
-      console.error("[draft page] inline content failed; client will fetch", err);
+      reportError(err, { label: "[draft page] inline content failed; client will fetch" });
     }
   }
 

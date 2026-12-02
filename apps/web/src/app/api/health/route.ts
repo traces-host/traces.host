@@ -1,5 +1,6 @@
 import { getServices } from "@/server/context";
 import { webEnv } from "@/server/env";
+import { reportError } from "@/server/error-sink";
 import { json } from "@/server/http";
 
 /**
@@ -13,7 +14,7 @@ export async function GET(): Promise<Response> {
     await getServices();
     return json({ ok: true });
   } catch (err) {
-    console.error("[health] configuration error", err);
+    reportError(err, { label: "[health] configuration error" });
     return json({ ok: false }, { status: 503 });
   }
 }

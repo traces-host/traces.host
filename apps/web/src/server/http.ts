@@ -11,6 +11,7 @@ import {
 } from "@traces-host/core-server";
 import type { z } from "zod";
 import { webEnv } from "./env";
+import { type ErrorContext, reportError } from "./error-sink";
 
 export const NO_STORE = { "cache-control": "private, no-store" } as const;
 
@@ -24,8 +25,11 @@ export function noContent(): Response {
   return new Response(null, { status: 204, headers: NO_STORE });
 }
 
-/** `{ error: { code, message, details? } }` with the right status (+ Retry-After for 429). */
-export function errorResponse(err: unknown): Response {
+/**
+ * `{ error: { code, message, details? } }` with the right status (+ Retry-After for 429).
+ * Unexpected errors (500s that aren't AppErrors) are logged and reported once, with `ctx`.
+ */
+export function errorResponse(err: unknown, ctx: ErrorContext = {}): Response {
   const { status, body } = toApiError(err);
   const headers = new Headers(NO_STORE);
   if (status === 429) {
@@ -34,7 +38,7 @@ export function errorResponse(err: unknown): Response {
       headers.set("retry-after", String(Math.max(1, Math.ceil(ms / 1000))));
   }
   if (status >= 500 && !(err instanceof AppError)) {
-    console.error("[api] unhandled error", err);
+    reportError(err, { label: "[api] unhandled error", ...ctx });
   }
   return Response.json(body, { status, headers });
 }
@@ -102,8 +106,17 @@ export function route<P = Record<string, never>>(
       if (!opts.skipVersionCheck) checkClientVersion(req);
       return await fn(req, ctx);
     } catch (err) {
-      return errorResponse(err);
+      return errorResponse(err, requestContext(req));
     }
+  };
+}
+
+/** Method, path and request id (set by proxy.ts) for logs and error reports. */
+export function requestContext(req: Request): ErrorContext {
+  return {
+    method: req.method,
+    path: new URL(req.url).pathname,
+    reqId: req.headers.get("x-request-id"),
   };
 }
 

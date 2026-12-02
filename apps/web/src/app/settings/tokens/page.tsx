@@ -4,6 +4,7 @@ import { ApiKeyList, type ApiKeyRow, CreateApiKeyForm } from "@/components/setti
 import { SettingsSection } from "@/components/settings/section";
 import { Callout } from "@/components/ui/callout";
 import { ChevronRightIcon } from "@/components/ui/icons";
+import { reportError } from "@/server/error-sink";
 import { requirePageUser } from "@/server/pages";
 
 async function listKeys(clerkUserId: string): Promise<{ keys: ApiKeyRow[]; error: string | null }> {
@@ -28,7 +29,7 @@ async function listKeys(clerkUserId: string): Promise<{ keys: ApiKeyRow[]; error
       error: null,
     };
   } catch (err) {
-    console.error("[settings/tokens] listing API keys failed", err);
+    reportError(err, { label: "[settings/tokens] listing API keys failed" });
     return { keys: [], error: "Could not load your API keys from Clerk. Try again in a moment." };
   }
 }

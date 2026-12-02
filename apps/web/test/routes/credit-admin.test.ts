@@ -7,9 +7,11 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { revalidatePath } from "next/cache";
 import { inferenceAction } from "@/app/admin/inference/actions";
 import { IDLE } from "@/server/actions";
+import { setErrorReportersForTesting } from "@/server/error-sink";
 import { ownerCreditEstimates } from "@/server/loaders";
 import { createUser, makeTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk } from "../mocks/clerk-server";
+import { recordingReporter } from "../mocks/reporter";
 
 /**
  * Admin → Inference credit ops (settings, grant, revoke, clear debt, flag review) and the owner
@@ -405,8 +407,9 @@ describe("owner credit estimates (publish / unpublish / delete dialogs)", () => 
         all,
       ),
     ).toEqual(zero);
-    // The service refuses (not the owner): logged, and the dialogs show nothing.
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The service refuses (not the owner): the dialogs show nothing.
+    const reporter = recordingReporter();
+    setErrorReportersForTesting({ server: reporter, client: recordingReporter() });
     expect(
       await ownerCreditEstimates(
         { id, agent: "traces-code", isOwner: true },
@@ -414,7 +417,8 @@ describe("owner credit estimates (publish / unpublish / delete dialogs)", () => 
         all,
       ),
     ).toEqual(zero);
-    expect(log).toHaveBeenCalled();
-    log.mockRestore();
+    // An AppError (expected refusal) is logged at warn but never reported to the tracker.
+    expect(reporter.logs).toEqual([]);
+    setErrorReportersForTesting(null);
   });
 });

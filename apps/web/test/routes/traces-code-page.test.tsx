@@ -1,10 +1,12 @@
 import type { TestContext } from "@traces-host/core-server/testing";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import TracesCodePage from "@/app/code/page";
 import { setServicesForTesting } from "@/server/context";
+import { setErrorReportersForTesting } from "@/server/error-sink";
 import { createUser, setup, teardown } from "../helpers";
+import { recordingReporter } from "../mocks/reporter";
 
 /** Server-render tests of /code, with the earn rates read from an in-memory database. */
 
@@ -125,7 +127,8 @@ describe("/code", () => {
   });
 
   it("still renders the page when the rates can't be read", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reporter = recordingReporter();
+    setErrorReportersForTesting({ server: reporter, client: recordingReporter() });
     setServicesForTesting({
       ...t.services,
       credit: {
@@ -140,7 +143,9 @@ describe("/code", () => {
     const section = earnSection(html);
     expect(section).toContain("The current rates can&#x27;t be shown right now");
     expect(section).not.toContain("<table");
-    expect(error).toHaveBeenCalledWith("[code] earn terms lookup failed", expect.any(Error));
-    error.mockRestore();
+    expect(reporter.logs).toHaveLength(1);
+    expect(reporter.logs[0]).toMatchObject({ msg: "[code] earn terms lookup failed" });
+    expect(reporter.logs[0]?.err).toMatchObject({ message: "db down" });
+    setErrorReportersForTesting(null);
   });
 });

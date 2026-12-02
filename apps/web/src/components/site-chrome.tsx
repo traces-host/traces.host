@@ -3,6 +3,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { GitHubIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { getViewer } from "@/server/auth";
+import { reportError } from "@/server/error-sink";
 import { CreateMenu } from "./create-menu";
 import { NavLink } from "./nav-link";
 import { type ThemeChoice, ThemeToggle } from "./theme-toggle";
@@ -47,7 +48,7 @@ export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
     viewer = await getViewer();
   } catch (err) {
     // Header must render even if the DB is briefly unavailable.
-    console.error("[header] viewer lookup failed", err);
+    reportError(err, { label: "[header] viewer lookup failed" });
   }
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-header backdrop-blur-md">

@@ -1,7 +1,7 @@
 import { verifyWebhook } from "@clerk/nextjs/webhooks";
 import type { NextRequest } from "next/server";
 import { getServices } from "@/server/context";
-import { errorResponse, json } from "@/server/http";
+import { errorResponse, json, requestContext } from "@/server/http";
 
 /** Clerk → users sync (user.created / user.updated / user.deleted), Svix-signed. */
 export async function POST(req: NextRequest): Promise<Response> {
@@ -23,6 +23,6 @@ export async function POST(req: NextRequest): Promise<Response> {
     return json({ ok: true, action: r.action });
   } catch (err) {
     // 5xx → Svix retries with backoff.
-    return errorResponse(err);
+    return errorResponse(err, requestContext(req));
   }
 }

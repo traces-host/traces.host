@@ -1,7 +1,6 @@
 import "server-only";
 import {
   createDb,
-  createLogger,
   createServices,
   defaultRedactDeps,
   type JobName,
@@ -16,6 +15,7 @@ import {
   systemClock,
 } from "@traces-host/core-server";
 import { PgBoss } from "pg-boss";
+import { webLogger } from "./logger";
 
 /**
  * pg-boss in send-only mode: the web service only enqueues jobs. The worker owns the pg-boss
@@ -79,7 +79,8 @@ let override: Services | null = null;
 
 async function build(): Promise<Services> {
   const config = loadConfig(process.env);
-  const logger = createLogger({ level: config.logLevel, name: "web" });
+  // LOG_LEVEL, as config.logLevel; one logger for the process (it reports error lines).
+  const logger = webLogger();
   const { db } = createDb(config.databaseUrl, {
     max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10) || 10,
   });

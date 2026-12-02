@@ -9,6 +9,7 @@ import { ArrowRightIcon, ExternalIcon, GitHubIcon } from "@/components/ui/icons"
 import { SectionHeader } from "@/components/ui/page-header";
 import { formatExactMicros } from "@/lib/format";
 import { getServices } from "@/server/context";
+import { reportError } from "@/server/error-sink";
 
 export const metadata: Metadata = {
   title: "Traces Code",
@@ -136,7 +137,7 @@ async function loadEarnTerms(): Promise<CreditEarnTerms | null> {
   try {
     return await (await getServices()).credit.earnTerms();
   } catch (err) {
-    console.error("[code] earn terms lookup failed", err);
+    reportError(err, { label: "[code] earn terms lookup failed" });
     return null;
   }
 }
