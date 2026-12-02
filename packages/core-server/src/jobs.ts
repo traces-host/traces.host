@@ -15,7 +15,10 @@ export type JobRunner = {
 export function createJobRunner(s: Services): JobRunner {
   return {
     "trace.process": (d, r) =>
-      s.processing.processTrace(d.uploadId, { finalAttempt: r.finalAttempt }),
+      s.processing.processTrace(d.uploadId, {
+        finalAttempt: r.finalAttempt,
+        minRedactorVersion: d.minRedactorVersion,
+      }),
     "export.build": (d, r) => s.exports.buildExport(d.exportId, { finalAttempt: r.finalAttempt }),
     "reputation.recompute": (d) => s.ranking.recomputeAll({ reweight: d.reweight ?? true }),
     "ranking.hot-refresh": () => s.ranking.refreshHotScores(),

@@ -316,18 +316,21 @@ Uploads take four steps, because the trace goes straight to object storage inste
 3. **Send the trace.** `PUT` the gzipped bytes to `putUrl` with exactly the headers in `putHeaders`. The URL is valid for 15 minutes.
 4. **Finish.** `POST /uploads/:uploadId/complete`, which returns `{ traceId, status }`. Then poll `GET /traces/:traceId` until processing is done.
 
-The trace must already be redacted, in the [traces.host/v1 format](FORMAT.md), with a `redaction` summary and at least one user message and one assistant message. **The server doesn't redact anything.** If processing fails, `lastError` on the trace says why. A new trace lands as a private draft (or published, with `publish: true`). Review drafts at `/drafts/<traceId>`.
+Both upload endpoints need the traces CLI's `X-Traces-Client: cli/<version> redact/<version>` header (see [Client versions](#client-versions)); without it they return `426 upgrade_required`.
+
+The trace must already be redacted, in the [traces.host/v1 format](FORMAT.md), with a `redaction` summary and at least one user message and one assistant message. Its `redaction.redactor_version` must be `redact@<version>` at or above the server's minimum redactor version, or processing fails. **The server doesn't redact anything.** If processing fails, `lastError` on the trace says why. A new trace lands as a private draft (or published, with `publish: true`). Review drafts at `/drafts/<traceId>`.
 
 ```sh
-# Steps 2–4, given trace.json.gz and SESSION_KEY_HASH
+# Steps 2–4, given trace.json.gz, SESSION_KEY_HASH, CLI_VERSION and REDACTOR_VERSION
 SIZE=$(wc -c < trace.json.gz | tr -d ' ')
 SHA=$(shasum -a 256 trace.json.gz | cut -d' ' -f1)
+CLIENT="X-Traces-Client: cli/$CLI_VERSION redact/$REDACTOR_VERSION"  # what produced the trace
 curl -s -X POST https://traces.host/api/v1/uploads \
-  -H "Authorization: Bearer $TRACES_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TRACES_TOKEN" -H "$CLIENT" -H 'Content-Type: application/json' \
   -d "{\"agent\":\"claude-code\",\"sourceKeyHash\":\"$SESSION_KEY_HASH\",\"sizeBytes\":$SIZE,\"sha256\":\"$SHA\"}"
 # → PUT trace.json.gz to putUrl with putHeaders, then:
 curl -s -X POST https://traces.host/api/v1/uploads/$UPLOAD_ID/complete \
-  -H "Authorization: Bearer $TRACES_TOKEN"
+  -H "Authorization: Bearer $TRACES_TOKEN" -H "$CLIENT"
 ```
 
 ### Re-uploads
@@ -346,7 +349,7 @@ A trace that a moderator removed can't be uploaded again.
 
 ## Client versions
 
-Clients identify themselves with the `X-Traces-Client` header: `cli/<version> redact/<version>` for the traces CLI, `traces-code/<version>` for Traces Code. If the version is below the server's minimum, every API endpoint except `GET /cli/config` returns `426 upgrade_required`, with the minimum versions in `details`. Requests without the header aren't version-checked.
+Clients identify themselves with the `X-Traces-Client` header: `cli/<version> redact/<version>` for the traces CLI, `traces-code/<version>` for Traces Code. If the version is below the server's minimum, every API endpoint except `GET /cli/config` returns `426 upgrade_required`, with the minimum versions in `details`. Requests without the header aren't version-checked, except the upload endpoints (`POST /uploads` and `POST /uploads/:uploadId/complete`), which require a `cli/<version> redact/<version>` header and return `426` (with `details.reason: "client_required"`) without one.
 
 ## Rate limits
 

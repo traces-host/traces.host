@@ -92,19 +92,37 @@ export function checkClientVersion(req: Request): void {
   );
 }
 
+/**
+ * Upload endpoints accept only the traces CLI (or a program built on its SDK), which redacts on the
+ * user's machine and says so in `x-traces-client: cli/<ver> redact/<ver>`. Anything else gets 426
+ * so a script calling the API directly can't skip the version gate by leaving the header out. The
+ * header can still be forged; processing also checks the trace's own redactor version.
+ */
+export function requireClientHeader(req: Request): void {
+  const info = parseClientHeader(req.headers.get(CLIENT_HEADER));
+  if (info.clientVersion?.startsWith("cli/") && info.redactorVersion) return;
+  throw new AppError(
+    "upgrade_required",
+    "Uploads must come from the traces CLI (npm i -g @traces-host/cli@latest), which redacts traces on your machine",
+    { details: { reason: "client_required", header: CLIENT_HEADER } },
+  );
+}
+
 type RouteContext<P> = { params: Promise<P> };
 type Handler<P> = (req: Request, ctx: RouteContext<P>) => Promise<Response>;
 
 /**
  * Wraps a route handler: client-version gate (426), AppError → JSON error, unknown → 500.
- * `skipVersionCheck` keeps bootstrap endpoints (cli/config) reachable by outdated clients.
+ * `skipVersionCheck` keeps bootstrap endpoints (cli/config) reachable by outdated clients;
+ * `requireClient` answers 426 to requests without a traces CLI `x-traces-client` header.
  */
 export function route<P = Record<string, never>>(
   fn: Handler<P>,
-  opts: { skipVersionCheck?: boolean } = {},
+  opts: { skipVersionCheck?: boolean; requireClient?: boolean } = {},
 ): Handler<P> {
   return async (req, ctx) => {
     try {
+      if (opts.requireClient) requireClientHeader(req);
       if (!opts.skipVersionCheck) checkClientVersion(req);
       return await fn(req, ctx);
     } catch (err) {

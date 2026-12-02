@@ -340,6 +340,8 @@ export async function uploadTrace(
     agent?: Trace["source"]["agent"];
     corruptBody?: Buffer;
     collectionId?: string;
+    /** Passed to completeUpload as the web passes MIN_REDACTOR_VERSION. */
+    minRedactorVersion?: string;
   } = {},
 ) {
   const { body, sha256 } = opts.corruptBody
@@ -357,7 +359,11 @@ export async function uploadTrace(
     ...(opts.collectionId ? { collectionId: opts.collectionId } : {}),
   });
   await t.blobs.put(blobKeys.incoming(res.uploadId), body);
-  const completed = await t.services.uploads.completeUpload(userId, res.uploadId);
+  const completed = await t.services.uploads.completeUpload(
+    userId,
+    res.uploadId,
+    opts.minRedactorVersion ? { minRedactorVersion: opts.minRedactorVersion } : {},
+  );
   await t.drain();
   return { ...res, completed };
 }

@@ -14,7 +14,11 @@ export const JOB_NAMES = {
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 export interface JobPayloads {
-  "trace.process": { uploadId: string };
+  /**
+   * minRedactorVersion: the web's MIN_REDACTOR_VERSION when the upload was completed; the trace's
+   * own `redaction.redactor_version` must meet it (absent on jobs queued before the check).
+   */
+  "trace.process": { uploadId: string; minRedactorVersion?: string };
   "export.build": { exportId: string };
   /** reweight: re-derive vote weights from current voter reputation before rebuilding. */
   "reputation.recompute": { reweight?: boolean };

@@ -285,6 +285,65 @@ describe("upload pipeline", () => {
     expect(t.blobs.keys()).toEqual([]);
   });
 
+  it("rejects traces whose own redactor version is below the minimum, whatever the header says", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const withVersion = (v: string) => {
+      const base = makeTrace();
+      return { ...base, redaction: { ...base.redaction!, redactor_version: v } };
+    };
+    // makeTrace's redactor is redact@0.1.0.
+    const old = await uploadTrace(t, jmarlow.id, makeTrace(), {
+      publish: true,
+      minRedactorVersion: "0.2.0",
+    });
+    const oldView = await t.services.traces.get(old.traceId, { userId: jmarlow.id, role: "user" });
+    expect(oldView.trace.status).toBe("failed");
+    expect(oldView.trace.lastError).toMatch(
+      /redact@0\.1\.0, older than the minimum redact@0\.2\.0/,
+    );
+
+    for (const forged of ["mock", "manual", "redact@", "cli/9.9.9", "redact@9.9"]) {
+      const r = await uploadTrace(t, jmarlow.id, withVersion(forged), {
+        minRedactorVersion: "0.2.0",
+      });
+      const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+      expect(v.trace.status, forged).toBe("failed");
+      expect(v.trace.lastError, forged).toMatch(/not redacted by a recognised traces redactor/);
+    }
+
+    for (const ok of ["redact@0.2.0", "redact@0.3.0", "redact@1.0.0-beta.1"]) {
+      const r = await uploadTrace(t, jmarlow.id, withVersion(ok), { minRedactorVersion: "0.2.0" });
+      const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+      expect(v.trace.status, ok).toBe("draft");
+    }
+
+    // No minimum (jobs queued before the check, or MIN_REDACTOR_VERSION unset): unchanged.
+    for (const min of [undefined, "0.0.0"]) {
+      const r = await uploadTrace(t, jmarlow.id, withVersion("mock"), { minRedactorVersion: min });
+      const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+      expect(v.trace.status).toBe("draft");
+    }
+  });
+
+  it("completeUpload carries the minimum redactor version in the processing job", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const { body, sha256 } = gzipTrace(makeTrace());
+    const up = await t.services.uploads.createUpload(jmarlow.id, {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("claude-code:min"),
+      sizeBytes: body.length,
+      sha256,
+      publish: false,
+    });
+    await t.blobs.put(blobKeys.incoming(up.uploadId), body);
+    await t.services.uploads.completeUpload(jmarlow.id, up.uploadId, {
+      minRedactorVersion: "0.3.0",
+    });
+    expect(t.queue.take("trace.process").map((j) => j.data)).toEqual([
+      { uploadId: up.uploadId, minRedactorVersion: "0.3.0" },
+    ]);
+  });
+
   it("re-uploading the same session with publish: true replaces the live revision", async () => {
     const jmarlow = await createUser(t, "jmarlow");
     const first = await uploadTrace(t, jmarlow.id, makeTrace({ reply: "first" }), {

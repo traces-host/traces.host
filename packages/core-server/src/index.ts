@@ -242,6 +242,7 @@ export {
 } from "./services/moderation.js";
 export type { PricingService, RecomputeResult } from "./services/pricing.js";
 export {
+  checkTraceRedactorVersion,
   decideStatus,
   ProcessingError,
   type ProcessingService,

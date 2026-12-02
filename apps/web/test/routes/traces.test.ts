@@ -23,6 +23,8 @@ import { IP_RATE_LIMITS, localIpBuckets } from "@/server/http";
 import { call, createUser, makeTrace, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signInAs, signOut } from "../mocks/clerk-server";
 
+const CLI = { "x-traces-client": "cli/0.2.0 redact/0.1.0" };
+
 let t: TestContext;
 beforeEach(async () => {
   resetClerk();
@@ -38,7 +40,7 @@ describe("uploads", () => {
     const { body: gz, sha256 } = gzipTrace(makeTrace({ title: "Retry fix" }));
     const created = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
-      headers: { "x-traces-client": "cli/0.2.0 redact/0.1.0" },
+      headers: CLI,
       body: {
         agent: "claude-code",
         sourceKeyHash: sourceKey("claude-code:s1"),
@@ -53,6 +55,7 @@ describe("uploads", () => {
     await t.blobs.put(blobKeys.incoming(created.body.uploadId), gz);
     const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
       method: "POST",
+      headers: CLI,
       params: { id: created.body.uploadId },
     });
     expect(done.status).toBe(200);
@@ -70,6 +73,7 @@ describe("uploads", () => {
     await userAndSignIn(t, "octocat", "api_key");
     const r = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
+      headers: CLI,
       body: {
         agent: "codex",
         sourceKeyHash: sourceKey("codex:big"),
@@ -85,12 +89,82 @@ describe("uploads", () => {
     await userAndSignIn(t, "octocat", "api_key");
     const r = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
+      headers: CLI,
       body: { agent: "vim" },
     });
     expect(r.status).toBe(400);
     expect(r.body.error.code).toBe("bad_request");
-    const bad = await call(createUpload, "/api/v1/uploads", { method: "POST", body: "{not json" });
+    const bad = await call(createUpload, "/api/v1/uploads", {
+      method: "POST",
+      headers: CLI,
+      body: "{not json",
+    });
     expect(bad.status).toBe(400);
+  });
+
+  it("answers 426 to uploads without a traces CLI x-traces-client header", async () => {
+    await userAndSignIn(t, "octocat", "api_key");
+    const { body: gz, sha256 } = gzipTrace(makeTrace());
+    const body = {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("claude-code:noheader"),
+      sizeBytes: gz.length,
+      sha256,
+    };
+    for (const headers of [
+      {},
+      { "x-traces-client": "" },
+      { "x-traces-client": "traces-code/0.1.1" },
+      { "x-traces-client": "cli/0.2.0" },
+      { "x-traces-client": "curl/8.0" },
+    ] as Record<string, string>[]) {
+      const r = await call(createUpload, "/api/v1/uploads", { method: "POST", headers, body });
+      expect(r.status, JSON.stringify(headers)).toBe(426);
+      expect(r.body.error.code).toBe("upgrade_required");
+      expect(r.body.error.details).toMatchObject({ reason: "client_required" });
+    }
+    const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
+      method: "POST",
+      params: { id: "upload_missing" },
+    });
+    expect(done.status).toBe(426);
+    expect(await t.pg.query("select id from uploads")).toMatchObject({ rows: [] });
+  });
+
+  it("fails processing when the trace's own redactor is below MIN_REDACTOR_VERSION", async () => {
+    vi.stubEnv("MIN_REDACTOR_VERSION", "0.2.0");
+    try {
+      await userAndSignIn(t, "octocat", "oauth_token");
+      // The header claims a new redactor; the trace says redact@0.1.0.
+      const headers = { "x-traces-client": "cli/0.3.0 redact/0.3.0" };
+      const { body: gz, sha256 } = gzipTrace(makeTrace());
+      const created = await call(createUpload, "/api/v1/uploads", {
+        method: "POST",
+        headers,
+        body: {
+          agent: "claude-code",
+          sourceKeyHash: sourceKey("claude-code:forged"),
+          sizeBytes: gz.length,
+          sha256,
+        },
+      });
+      expect(created.status).toBe(201);
+      await t.blobs.put(blobKeys.incoming(created.body.uploadId), gz);
+      const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
+        method: "POST",
+        headers,
+        params: { id: created.body.uploadId },
+      });
+      expect(done.status).toBe(200);
+      await t.drain();
+      const detail = await call(getTrace, "/api/v1/traces/x", {
+        params: { id: created.body.traceId },
+      });
+      expect(detail.body).toMatchObject({ status: "failed" });
+      expect(detail.body.lastError).toMatch(/older than the minimum redact@0\.2\.0/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
