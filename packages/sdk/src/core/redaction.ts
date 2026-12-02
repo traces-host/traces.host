@@ -276,8 +276,8 @@ export interface RedactionFingerprintInput {
 
 /**
  * sha256 of the redaction inputs other than the session itself: the redactor version, the NER
- * backend (and whether it ran), the strength, `keep_project_name` and the identity hints with
- * the deny/allow lists. Two runs over the same session with the same fingerprint redact it the
+ * backend (and whether it ran), the strength, `keep_project_name` and the identity hints (extra
+ * working directories included) with the deny/allow lists. Two runs over the same session with the same fingerprint redact it the
  * same way, so a re-upload is skipped only when both `sourceSha256` and this match. Lists are
  * sorted so that collection order doesn't count as a change. Hints never leave the machine; this
  * hash is kept only in the local upload state.
@@ -304,6 +304,8 @@ export function redactionFingerprint(input: RedactionFingerprintInput): string {
           gitOwners: list(h.gitOwners),
           githubUsername: h.githubUsername,
           projectRoot: h.projectRoot,
+          // Order kept: it decides which root becomes /workspace/project-2, -3, … (R8).
+          extraRoots: h.extraRoots ?? [],
           deny: list(h.deny),
           allow: list(h.allow),
         }),
