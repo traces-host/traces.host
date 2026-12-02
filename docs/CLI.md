@@ -331,6 +331,7 @@ The CLI also reads these environment variables:
 | `TRACES_CONFIG_DIR` | Where `redact.toml` and the fallback credentials file live. Default `~/.config/traces` (or `$XDG_CONFIG_HOME/traces`). |
 | `TRACES_STATE_DIR` | Where upload history lives. Default `~/.local/state/traces` (or `$XDG_STATE_HOME/traces`). |
 | `TRACES_CACHE_DIR` | Where NER models and cached session summaries live. Default `~/.cache/traces` (or `$XDG_CACHE_HOME/traces`). |
+| `TRACES_MAX_SESSION_MB` | The largest session file the CLI will read, in MB. Larger sessions fail with a clear error instead of running out of memory; compressed Codex rollouts are read up to the limit, with a warning. The default, and the maximum, is about 512 MB, the most Node.js can hold as one string. |
 | `NO_COLOR`, `FORCE_COLOR` | Turn colored output off or on. |
 
 `XDG_*` variables are only used when they hold an absolute path.

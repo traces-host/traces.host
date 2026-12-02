@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { AssistantMessage, ImagePart, Message, TextPart, Usage } from "@traces-host/format";
 import type { DiscoverEnv, ParseResult, SessionRef, SessionSummary } from "../types.js";
@@ -9,6 +8,7 @@ import {
   parseJsonl,
   readDirSafe,
   readHead,
+  readSessionText,
   readTextSafe,
   statSafe,
   str,
@@ -273,7 +273,7 @@ export function convertPi(recs: Rec[], w: Warnings): PiConversation {
 
 async function parse(ref: SessionRef): Promise<ParseResult> {
   const w = new Warnings();
-  const recs = parseJsonl(await readFile(ref.path, "utf8"), w, "session");
+  const recs = parseJsonl(await readSessionText(ref.path), w, "session");
   const header = recs.find((r) => r.type === "session") ?? null;
   if (!header) w.add("missing-header", "pi session header not found");
   const conv = convertPi(recs, w);

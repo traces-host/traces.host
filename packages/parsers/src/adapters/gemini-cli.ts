@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   type AssistantMessage,
@@ -20,6 +19,7 @@ import {
   parseJsonSafe,
   readDirSafe,
   readHead,
+  readSessionText,
   readTextSafe,
   statSafe,
   str,
@@ -131,7 +131,7 @@ export function replayGemini(recs: Rec[], w: Warnings): GeminiConversation {
 
 /** Loads a session file: JSONL (replayed) or legacy single JSON ConversationRecord. */
 export async function loadGeminiFile(path: string, w: Warnings): Promise<GeminiConversation> {
-  const raw = await readFile(path, "utf8");
+  const raw = await readSessionText(path);
   if (path.endsWith(".json")) {
     const v = parseJsonSafe(raw);
     if (!isRecord(v)) {

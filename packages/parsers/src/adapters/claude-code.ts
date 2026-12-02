@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   type AssistantMessage,
@@ -20,6 +19,7 @@ import {
   parseJsonSafe,
   readDirSafe,
   readHead,
+  readSessionText,
   readTextSafe,
   statSafe,
   str,
@@ -634,7 +634,7 @@ async function parseSubagents(
 
 export async function parseClaudeSession(ref: SessionRef): Promise<ParseResult> {
   const w = new Warnings();
-  const raw = await readFile(ref.path, "utf8");
+  const raw = await readSessionText(ref.path);
   const recs = parseJsonl(raw, w, "session");
   const sessionDir =
     typeof ref.extra?.sessionDir === "string"

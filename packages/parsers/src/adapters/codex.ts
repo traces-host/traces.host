@@ -247,8 +247,13 @@ function homeFromPath(path: string): string {
 }
 
 async function readRecords(path: string, w: Warnings): Promise<Rec[]> {
-  const { text: raw, complete } = await readMaybeZstd(path);
-  if (!complete) w.add("partial-file", "codex rollout is truncated (still being written?)");
+  const { text: raw, complete, truncated } = await readMaybeZstd(path);
+  if (truncated)
+    w.add(
+      "partial-file",
+      "codex rollout is larger than the session size limit (TRACES_MAX_SESSION_MB); only its beginning was read",
+    );
+  else if (!complete) w.add("partial-file", "codex rollout is truncated (still being written?)");
   return parseJsonl(raw, w, "rollout");
 }
 

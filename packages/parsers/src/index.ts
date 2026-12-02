@@ -18,6 +18,11 @@ import type {
 import { statSafe } from "./util/fs.js";
 
 export * from "./types.js";
+export {
+  maxSessionBytes,
+  SESSION_BYTES_CEILING,
+  SessionTooLargeError,
+} from "./util/fs.js";
 export { PARSER_VERSION } from "./version.js";
 
 const impls: Record<LocalAgentId, AdapterImpl> = {
