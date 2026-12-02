@@ -290,6 +290,32 @@ describe("redactTrace", () => {
     ]);
   });
 
+  it("keeps agent_version and image types only in their expected shape, and scans them", async () => {
+    const withMeta = (agentVersion: string, mime: string) => {
+      const t = trace([user("hi")], { agentVersion });
+      const m = t.messages[0]!;
+      if (m.role === "user") m.content.push({ type: "image", omitted: true, mime });
+      return t;
+    };
+    const a = await redactTrace(withMeta("2.3.1 (jmarlow's build)", "image/png; name=a"), {
+      hints: H,
+      mode: "client",
+    });
+    expect(a.trace.source.agent_version).toBeNull();
+    expect(a.trace.messages[0]!.content[1]).toEqual({ type: "image", omitted: true, mime: null });
+    const b = await redactTrace(withMeta("2.3.1-jmarlow.4", "image/PNG"), {
+      hints: H,
+      mode: "client",
+    });
+    expect(b.trace.source.agent_version).toBe("2.3.1-[REDACTED_USERNAME_1].4");
+    expect(b.trace.messages[0]!.content[1]).toEqual({
+      type: "image",
+      omitted: true,
+      mime: "image/png",
+    });
+    expect(b.blocked).toBe(false);
+  });
+
   it("emits only placeholders matched by PLACEHOLDER_RE", async () => {
     const t = trace([
       user(`a ${ghToken()} b maria@fastmail.com`),

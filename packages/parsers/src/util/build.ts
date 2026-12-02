@@ -1,6 +1,8 @@
 import {
   type AgentId,
   buildTrace,
+  cleanAgentVersion,
+  cleanImageMime,
   emptyUsage,
   type ImagePart,
   type Message,
@@ -65,7 +67,11 @@ export function totalTokens(u: Usage | null): number | null {
 }
 
 export const text = (t: string): TextPart => ({ type: "text", text: t });
-export const image = (mime: string | null): ImagePart => ({ type: "image", omitted: true, mime });
+export const image = (mime: string | null): ImagePart => ({
+  type: "image",
+  omitted: true,
+  mime: cleanImageMime(mime),
+});
 
 /** Extracts a mime type from a `data:` URL. */
 export function mimeFromDataUrl(url: unknown): string | null {
@@ -109,7 +115,8 @@ export function finalizeTrace(input: FinalizeInput): Trace {
 
   let trace = buildTrace({
     agent: input.agent,
-    agentVersion: input.agentVersion,
+    // A free string from the session file: kept only when it looks like a version.
+    agentVersion: cleanAgentVersion(input.agentVersion),
     parserVersion: PARSER_VERSION,
     messages: input.messages,
     subagents,

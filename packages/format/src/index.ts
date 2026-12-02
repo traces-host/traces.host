@@ -3,6 +3,7 @@ import { Trace } from "./schema.js";
 
 export * from "./convert/openai-chat.js";
 export * from "./derive.js";
+export * from "./sanitize.js";
 export * from "./schema.js";
 export * from "./shapes.js";
 export * from "./walk.js";

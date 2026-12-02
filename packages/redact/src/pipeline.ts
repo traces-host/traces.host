@@ -1,4 +1,6 @@
 import {
+  cleanAgentVersion,
+  cleanImageMime,
   DEFAULT_MAX_TOOL_RESULT_BYTES,
   forEachTraceString,
   type Message,
@@ -51,7 +53,6 @@ const NATURAL_FIELDS = new Set<StringContext["field"]>([
   "title",
 ]);
 const HINTS_ONLY_FIELDS = new Set<StringContext["field"]>(["model", "tool_name"]);
-const SKIP_FIELDS = new Set<StringContext["field"]>(["agent_version"]);
 const LONG_SHA_RE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g;
 const DEFAULT_MAX_NER_BYTES = 2 * 1024 * 1024;
 const NER_BATCH_TEXTS = 32;
@@ -66,7 +67,6 @@ interface Item {
   dets: Detection[];
   /** Whole-string replacement (sensitive file content). */
   replaceWith?: string;
-  skip?: boolean;
 }
 
 /** Extracts the shell command text from a tool call, if any. */
@@ -169,10 +169,6 @@ class Redactor {
   prepare(value: string, ctx: StringContext): Item {
     const call = ctx.toolCall;
     const item: Item = { value, ctx, scan: {}, dets: [] };
-    if (SKIP_FIELDS.has(ctx.field)) {
-      item.skip = true;
-      return item;
-    }
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args")) {
       const access = this.access(call);
       // Keys and numbers are scanned like any value but never replaced as file content.
@@ -221,7 +217,6 @@ class Redactor {
 
   /** Applies an item's detections, rescanning when overlap resolution dropped something. */
   apply(item: Item, value: string): string {
-    if (item.skip) return value;
     if (item.replaceWith !== undefined) {
       if (value !== item.replaceWith) bump(this.counts, "file_content");
       return item.replaceWith;
@@ -278,11 +273,11 @@ class Redactor {
       jobs.push({ item, offset, text, bytes });
     };
     items.forEach((it, i) => {
-      if (!it.skip && it.replaceWith === undefined && NATURAL_FIELDS.has(it.ctx.field))
+      if (it.replaceWith === undefined && NATURAL_FIELDS.has(it.ctx.field))
         consider(i, 0, it.value);
     });
     items.forEach((it, i) => {
-      if (it.skip || it.replaceWith !== undefined) return;
+      if (it.replaceWith !== undefined) return;
       if (it.ctx.field !== "tool_result" && it.ctx.field !== "tool_args") return;
       if (it.ctx.numeric || it.value.length < 20) return;
       for (const span of commentSpans(it.value))
@@ -327,6 +322,33 @@ class Redactor {
     }
     return { bytesScanned: used, skippedBytes: skipped };
   }
+}
+
+/**
+ * Free-form session metadata that is only kept in its expected shape: `agent_version` must
+ * look like a version and image media types like `image/png`; anything else becomes null.
+ * (Valid values are still scanned like any other string.)
+ */
+function sanitizeMetadata(trace: Trace): Trace {
+  const mapMessages = (messages: Message[]): Message[] =>
+    messages.map((m) =>
+      m.content.some((p) => p.type === "image")
+        ? ({
+            ...m,
+            content: m.content.map((p) =>
+              p.type === "image" ? { ...p, mime: cleanImageMime(p.mime) } : p,
+            ),
+          } as Message)
+        : m,
+    );
+  const mapSubs = (subs: Subagent[]): Subagent[] =>
+    subs.map((s) => ({ ...s, messages: mapMessages(s.messages), subagents: mapSubs(s.subagents) }));
+  return {
+    ...trace,
+    source: { ...trace.source, agent_version: cleanAgentVersion(trace.source.agent_version) },
+    messages: mapMessages(trace.messages),
+    subagents: mapSubs(trace.subagents),
+  };
 }
 
 /** Re-keys tool-call and subagent ids and redacts tool names (identity hints only). */
@@ -397,7 +419,6 @@ function verify(trace: Trace, r: Redactor): VerificationFinding[] {
     }
   };
   forEachTraceString(trace, (value, ctx) => {
-    if (SKIP_FIELDS.has(ctx.field)) return;
     const call = ctx.toolCall;
     const scan: ScanContext = { hintsOnly: HINTS_ONLY_FIELDS.has(ctx.field) };
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args"))
@@ -563,7 +584,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       if (c.field === "tool_result" && before[i++] !== v) truncated++;
     });
   }
-  let trace = refreshDerived(truncatedTrace);
+  let trace = refreshDerived(sanitizeMetadata(truncatedTrace));
   const r = new Redactor(opts);
   r.trustPriorPass(trace);
   const extraFlags: RiskFlag[] = [];

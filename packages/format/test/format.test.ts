@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   addUsage,
   buildTrace,
+  cleanAgentVersion,
+  cleanImageMime,
   collectSearchText,
   emptyUsage,
   MAX_SHAPES,
@@ -262,6 +264,23 @@ describe("walkers", () => {
     expect(s.prompts).toHaveLength(1);
     expect(s.assistant.join(" ")).toContain("timer race");
     expect(s.assistant.join(" ")).not.toContain("xxxx");
+  });
+});
+
+describe("metadata validators", () => {
+  it("keeps version-shaped agent versions only", () => {
+    for (const v of ["2.3.1", "0.46.0-alpha.3", "1.0.128+build.5", "1.2.3.4"])
+      expect(cleanAgentVersion(v)).toBe(v);
+    for (const v of ["2", "v2.3.1", "2.3.1 (jdoe's build)", "2.3.1/Users/jdoe", "", null])
+      expect(cleanAgentVersion(v)).toBeNull();
+    expect(cleanAgentVersion(`1.2.3-${"a".repeat(33)}`)).toBeNull();
+  });
+
+  it("keeps plain media types only", () => {
+    expect(cleanImageMime("image/PNG")).toBe("image/png");
+    expect(cleanImageMime("image/svg+xml")).toBe("image/svg+xml");
+    for (const v of ["image/png; name=/Users/jdoe/a.png", "png", "image/", null])
+      expect(cleanImageMime(v)).toBeNull();
   });
 });
 

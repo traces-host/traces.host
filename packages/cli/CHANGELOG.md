@@ -27,6 +27,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   survive anywhere in the trace, using a plain-text search independent of the detectors.
 - Redaction: names in git output (`Author:` lines, `Co-authored-by:` and other trailers,
   `git blame`, `git shortlog`, `user.name=`) are redacted.
+- Redaction: the agent version recorded in a trace is kept only when it looks like a version
+  number (and is scanned); image media types only as `type/subtype`.
 
 ## 0.3.0
 

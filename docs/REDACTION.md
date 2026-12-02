@@ -95,6 +95,7 @@ High strength runs both models and redacts what either one finds. It needs both 
 
 - Session, request and message ids are not kept. Tool call ids become `call_1`, `call_2`…, and subagent ids `agent_1`, `agent_2`…
 - Timestamps keep only the day the session started. Message times become offsets from the start.
+- The agent's version is kept only when it looks like a version number (`2.3.1`, `0.46.0-alpha.3`), and an image's media type only in `image/png` form; anything else becomes empty. A kept version is scanned like any other text.
 - Git branch names are never read into the trace. (A branch name you typed in a prompt is just text, and is redacted only if a detector matches it.)
 
 ## Placeholders
