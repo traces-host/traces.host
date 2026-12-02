@@ -33,7 +33,7 @@ Send credentials in the `Authorization` header as `Bearer <token>`. The API acce
 
 | Credential | Where it comes from |
 | --- | --- |
-| API key | Created at [Settings → CLI & API tokens](/settings/tokens), with an expiry of 30, 90 or 365 days, or none. `traces login` also creates one when the server uses the traces.host device page. Use these for scripts and CI. |
+| API key | Created at [Settings → CLI & API tokens](/settings/tokens), with an expiry of 30, 90 or 365 days, or none. `traces login` also creates one when the server uses the traces.host device page; it expires after 90 days unless the server sets another lifetime. Use these for scripts and CI. |
 | OAuth access token | `traces login`, when the server uses Clerk's OAuth device flow. |
 | Session token | The website's own sign-in cookie. |
 

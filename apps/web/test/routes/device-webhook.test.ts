@@ -11,8 +11,9 @@ import { POST as start } from "@/app/api/v1/cli/device/start/route";
 import { POST as webhook } from "@/app/api/webhooks/clerk/route";
 import { decideDeviceAction } from "@/app/cli/device/actions";
 import { GET as jsonSchema } from "@/app/schema/v1.json/route";
+import { clerkMintApiKey } from "@/server/context";
 import { BASE, call, createUser, setup, teardown, userAndSignIn } from "../helpers";
-import { resetClerk, signInAs } from "../mocks/clerk-server";
+import { apiKeys, resetClerk, signInAs } from "../mocks/clerk-server";
 import { verifyWebhook } from "../mocks/clerk-webhooks";
 
 let t: TestContext;
@@ -55,6 +56,28 @@ const pollOnce = (deviceCode: string) =>
   call(poll, "/api/v1/cli/device/poll", { method: "POST", body: { deviceCode } });
 
 describe("fallback device flow", () => {
+  it("mints API keys that expire after DEVICE_API_KEY_TTL_DAYS (90 by default)", async () => {
+    const user = await createUser(t, "octocat");
+    const saved = process.env.DEVICE_API_KEY_TTL_DAYS;
+    try {
+      delete process.env.DEVICE_API_KEY_TTL_DAYS;
+      await clerkMintApiKey({ user, name: "traces CLI (ABCD-EFGH)", description: "test" });
+      process.env.DEVICE_API_KEY_TTL_DAYS = "30";
+      await clerkMintApiKey({ user, name: "traces CLI (ABCD-EFGH)", description: "test" });
+      process.env.DEVICE_API_KEY_TTL_DAYS = "0";
+      await expect(
+        clerkMintApiKey({ user, name: "traces CLI (ABCD-EFGH)", description: "test" }),
+      ).rejects.toThrow(/DEVICE_API_KEY_TTL_DAYS/);
+    } finally {
+      if (saved === undefined) delete process.env.DEVICE_API_KEY_TTL_DAYS;
+      else process.env.DEVICE_API_KEY_TTL_DAYS = saved;
+    }
+    expect(apiKeys.create.mock.calls.map(([p]) => p)).toEqual([
+      expect.objectContaining({ subject: user.clerkUserId, secondsUntilExpiration: 90 * 86_400 }),
+      expect.objectContaining({ subject: user.clerkUserId, secondsUntilExpiration: 30 * 86_400 }),
+    ]);
+  });
+
   it("runs end to end: start → pending → slow_down → approve → API key once → expired", async () => {
     const flow = await startFlow();
     expect(flow.userCode).toMatch(/^[A-Z]{4}-[A-Z]{4}$/);

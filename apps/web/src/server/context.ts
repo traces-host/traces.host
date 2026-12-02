@@ -16,6 +16,7 @@ import {
   systemClock,
 } from "@traces-host/core-server";
 import { PgBoss } from "pg-boss";
+import { webEnv } from "./env";
 import { webLogger } from "./logger";
 
 /**
@@ -60,7 +61,10 @@ class SendOnlyQueue implements JobQueue {
   }
 }
 
-/** Clerk user API key minting for the fallback device flow (core-server stays Clerk-free). */
+/**
+ * Clerk user API key minting for the fallback device flow (core-server stays Clerk-free). Keys
+ * expire after DEVICE_API_KEY_TTL_DAYS; keys minted before that setting existed don't.
+ */
 export const clerkMintApiKey: MintApiKey = async ({ user, name, description }) => {
   const { clerkClient } = await import("@clerk/nextjs/server");
   const client = await clerkClient();
@@ -69,7 +73,7 @@ export const clerkMintApiKey: MintApiKey = async ({ user, name, description }) =
     subject: user.clerkUserId,
     description,
     createdBy: user.clerkUserId,
-    secondsUntilExpiration: null,
+    secondsUntilExpiration: webEnv().DEVICE_API_KEY_TTL_DAYS * 86_400,
   });
   if (!key.secret) throw new Error("Clerk did not return the API key secret");
   return { id: key.id, secret: key.secret };

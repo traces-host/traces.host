@@ -19,6 +19,8 @@ export interface TokenProvider {
   getToken(): Promise<string | null>;
   /** Called once after a 401. Returns a fresh token, or null when refreshing isn't possible. */
   refreshAfterUnauthorized(): Promise<string | null>;
+  /** True when the token comes from TRACES_TOKEN (so the 401 hint can say so). */
+  usesEnvToken?(): boolean;
 }
 
 export interface RequestOptions<T> {
@@ -154,7 +156,8 @@ export class ApiClient {
       const details = parsed.success ? parsed.data.error.details : undefined;
       if (res.status === 426 || code === "upgrade_required")
         throw new UpgradeRequiredError(new URL(this.baseUrl).host, this.client, msg, details);
-      if (res.status === 401) throw new UnauthorizedError(msg);
+      if (res.status === 401)
+        throw new UnauthorizedError(msg, { fromEnv: this.tokens?.usesEnvToken?.() ?? false });
       if (res.status === 403 && errorReason(details) === "terms_required")
         throw new TermsRequiredError(this.origin, details);
       throw new ApiRequestError(

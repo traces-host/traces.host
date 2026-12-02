@@ -21,6 +21,14 @@ const WebEnv = z.object({
   CLERK_FRONTEND_API: z.string().default(""),
   /** Public client id of the `traces-cli` Clerk OAuth application. */
   CLERK_OAUTH_CLIENT_ID: z.string().default(""),
+  /**
+   * Lifetime in days of the API key the fallback device flow mints at `traces login`. Owner-set;
+   * the default matches the settings page's default expiry (docs/plans/BETA_READINESS_PLAN.md W5).
+   */
+  DEVICE_API_KEY_TTL_DAYS: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().positive().default(90),
+  ),
   /** true → CLI uses Clerk's RFC 8628 device grant; false → the traces.host fallback flow. */
   CLERK_DEVICE_GRANT: bool.default(false),
   MIN_CLI_VERSION: z.string().default("0.0.0"),

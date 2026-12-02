@@ -60,6 +60,10 @@ export class AuthManager implements TokenProvider {
     return t ? t : null;
   }
 
+  usesEnvToken(): boolean {
+    return this.envToken() !== null;
+  }
+
   async status(): Promise<AuthStatus> {
     if (this.envToken()) return { loggedIn: true, source: "env", kind: "env", expiresAt: null };
     const loaded = await this.store.load(this.origin);

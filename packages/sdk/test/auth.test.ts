@@ -365,7 +365,15 @@ describe("token refresh and API errors", () => {
     await s.save(API, { kind: "api_key", apiKey: "ak" });
     const err = (await client.get("/me").catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(UnauthorizedError);
-    expect(err.message).toMatch(/traces login/);
+    expect(err.message).toMatch(/Run `traces login` again/);
+
+    // With TRACES_TOKEN, `traces login` wouldn't help: the hint says to replace the key.
+    const envAuth = new AuthManager(API, s, { env: { TRACES_TOKEN: "ak_env" }, fetch });
+    const envClient = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: envAuth });
+    const envErr = (await envClient.get("/me").catch((e: unknown) => e)) as Error;
+    expect(envErr).toBeInstanceOf(UnauthorizedError);
+    expect(envErr.message).toMatch(/TRACES_TOKEN/);
+    expect(envErr.message).not.toMatch(/traces login/);
   });
 
   it("explains 426 upgrade_required", async () => {
