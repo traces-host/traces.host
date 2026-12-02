@@ -95,6 +95,7 @@ packages are released like this:
 - Migrations only add things. A drop, rename, type change or `SET NOT NULL` ships one release
   after the code stops using the column, in a file marked `-- contract: <reason>`.
 - If `main` gains a migration first, rebase and regenerate yours so the journal stays in order.
+- How migrations run, roll back and split into expand/contract: [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
 ## 7. Redaction
 

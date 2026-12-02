@@ -42,6 +42,7 @@ reverted on the next apply). Always run `plan` before `apply`.
     `.next/static` into the standalone bundle.
   - Pre-deploy: `node packages/core-server/scripts/migrate.ts` applies the Drizzle migrations.
     If it fails, the deploy stops and the previous version keeps serving.
+    Lock timeout, retries, rollback and expand/contract: [MIGRATIONS.md](MIGRATIONS.md).
   - Start: [`scripts/start-standalone.mjs`](../apps/web/scripts/start-standalone.mjs) starts the
     standalone server on `$PORT`, listening on `::` (IPv4 and IPv6).
   - Healthcheck: `GET /api/health` (120 s timeout) returns 200 once the server is up and its
@@ -139,6 +140,12 @@ that redeploy is what picks them up.
 
 To add a new variable to the app: add it to the file (a literal, a reference or `preserve()`),
 then plan and apply. A variable that exists on Railway but not in the file is removed on apply.
+
+**Database timeouts (optional, per service).** `DB_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`,
+`DB_IDLE_IN_TX_TIMEOUT_MS` and `DB_QUEUE_TIMEOUT_SEC` set web's, the worker's and the gateway's
+session timeouts (`packages/core-server/src/db/profiles.ts`). Unset means no timeout. Set them as
+literals in each service's `env` in the file, so apply keeps them; `scripts/migrate.ts` ignores
+them. After a change, watch the logs for `57014` (statement cancelled) and `55P03` (lock timeout).
 
 ## First-time setup
 

@@ -1,8 +1,10 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { applyManualRedactions } from "@traces-host/redact";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { schema, toTraceDetail } from "../src/index.js";
+import { MIGRATIONS_FOLDER, schema, toTraceDetail } from "../src/index.js";
 import { blobKeys } from "../src/storage/blob-store.js";
 import {
   createTestContext,
@@ -53,7 +55,100 @@ describe("schema", () => {
     );
     expect(idx.rows[0]?.indexdef).toContain("gin_trgm_ops");
   });
+
+  // Migration lint (docs/plans/BETA_READINESS_PLAN.md C6, docs/MIGRATIONS.md).
+  const journal = (
+    JSON.parse(readFileSync(join(MIGRATIONS_FOLDER, "meta/_journal.json"), "utf8")) as {
+      entries: { idx: number; when: number; tag: string }[];
+    }
+  ).entries;
+
+  it("journal: idx runs 0..n-1 and `when` strictly increases", () => {
+    // Drizzle skips an entry whose `when` is older than the last applied one, silently.
+    expect(journal.map((e) => e.idx)).toEqual(journal.map((_, i) => i));
+    for (let i = 1; i < journal.length; i++) {
+      const [prev, cur] = [journal[i - 1], journal[i]];
+      expect(
+        cur && prev && cur.when > prev.when,
+        `${cur?.tag} (when ${cur?.when}) must be newer than ${prev?.tag} (when ${prev?.when}); ` +
+          "regenerate it on top of main",
+      ).toBe(true);
+    }
+  });
+
+  it("journal: tags match the migration files", () => {
+    const files = readdirSync(MIGRATIONS_FOLDER)
+      .filter((f) => f.endsWith(".sql"))
+      .map((f) => f.slice(0, -4))
+      .sort();
+    expect(journal.map((e) => e.tag).sort()).toEqual(files);
+    for (const e of journal)
+      expect(e.tag).toMatch(new RegExp(`^${String(e.idx).padStart(4, "0")}_`));
+  });
+
+  it("migrations after 0009 contain no destructive statement without `-- contract:`", () => {
+    const offenders = journal
+      .filter((e) => e.idx > LAST_GRANDFATHERED_MIGRATION)
+      .map((e) => ({
+        tag: e.tag,
+        sql: readFileSync(join(MIGRATIONS_FOLDER, `${e.tag}.sql`), "utf8"),
+      }))
+      .filter(({ sql }) => !hasContractMarker(sql))
+      .flatMap(({ tag, sql }) => destructiveStatements(sql).map((s) => `${tag}: ${s}`));
+    expect(offenders, "add `-- contract: <reason>` once the code no longer uses it").toEqual([]);
+  });
+
+  it("migration lint catches each destructive form and honours the contract marker", () => {
+    const flagged = [
+      'ALTER TABLE "users" DROP COLUMN "bio";',
+      "drop table old_things;",
+      'ALTER TABLE "users" RENAME COLUMN "a" TO "b";',
+      'ALTER TABLE "users" RENAME TO "people";',
+      'ALTER TABLE "users" ALTER COLUMN "age" TYPE bigint;',
+      'ALTER TABLE "users" ALTER COLUMN "age" SET DATA TYPE bigint;',
+      'ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL;',
+      "TRUNCATE rate_limits;",
+    ];
+    for (const sql of flagged) expect(destructiveStatements(sql), sql).toHaveLength(1);
+    const allowed = [
+      'ALTER TABLE "users" ADD COLUMN "bio" text;',
+      'CREATE INDEX IF NOT EXISTS "x" ON "users" ("dropped_at");',
+      "-- DROP TABLE mentioned in a comment only",
+      'ALTER TABLE "users" ALTER COLUMN "bio" DROP NOT NULL;',
+    ];
+    for (const sql of allowed) expect(destructiveStatements(sql), sql).toEqual([]);
+    expect(hasContractMarker("-- contract: users.bio unused since 0.4.0\nALTER TABLE ...")).toBe(
+      true,
+    );
+    expect(hasContractMarker("-- contract:\nALTER TABLE ...")).toBe(false);
+    expect(hasContractMarker("ALTER TABLE ...")).toBe(false);
+  });
 });
+
+/** 0000–0009 predate the lint; 0005 and 0009 drop columns. */
+const LAST_GRANDFATHERED_MIGRATION = 9;
+
+const DESTRUCTIVE = [
+  /\bDROP\s+COLUMN\b/i,
+  /\bDROP\s+TABLE\b/i,
+  /\bRENAME\b/i,
+  /\bALTER\s+COLUMN\s+(?:"[^"]+"|\w+)\s+(?:SET\s+DATA\s+)?TYPE\b/i,
+  /\bSET\s+NOT\s+NULL\b/i,
+  /\bTRUNCATE\b/i,
+];
+
+/** Statements (comments stripped) matching a destructive form. */
+function destructiveStatements(sql: string): string[] {
+  return sql
+    .replace(/--[^\n]*/g, "")
+    .split(/;|--> statement-breakpoint/)
+    .map((s) => s.trim().replace(/\s+/g, " "))
+    .filter((s) => DESTRUCTIVE.some((re) => re.test(s)));
+}
+
+function hasContractMarker(sql: string): boolean {
+  return /^\s*--\s*contract:[ \t]*\S/im.test(sql);
+}
 
 describe("upload pipeline", () => {
   it("upload → complete → process → draft → publish", async () => {
