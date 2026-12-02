@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
 
+import { GET as searchCollections } from "@/app/api/v1/collections/search/route";
 import { GET as getContent } from "@/app/api/v1/traces/[id]/content/route";
 import { GET as download } from "@/app/api/v1/traces/[id]/download/route";
 import { POST as publish } from "@/app/api/v1/traces/[id]/publish/route";
@@ -18,7 +19,7 @@ import { DELETE as unvote, PUT as vote } from "@/app/api/v1/traces/[id]/vote/rou
 import { GET as search } from "@/app/api/v1/traces/route";
 import { POST as completeUpload } from "@/app/api/v1/uploads/[id]/complete/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
-import { IP_RATE_LIMITS } from "@/server/http";
+import { IP_RATE_LIMITS, localIpBuckets } from "@/server/http";
 import { call, createUser, makeTrace, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signInAs, signOut } from "../mocks/clerk-server";
 
@@ -131,6 +132,75 @@ describe("search", () => {
     signInAs("clerk_alice");
     const r = await call(search, "/api/v1/traces?sort=new");
     expect(r.body.items).toEqual([]);
+  });
+});
+
+describe("anonymous read limits", () => {
+  type Limits = Record<"search" | "collectionSearch" | "content", unknown>;
+  const limits = IP_RATE_LIMITS as unknown as Limits;
+  let saved: Limits;
+  beforeEach(() => {
+    saved = { ...limits };
+    localIpBuckets.clear();
+  });
+  afterEach(() => {
+    Object.assign(limits, saved);
+    localIpBuckets.clear();
+  });
+  const fromIp = (ip: string) => ({ headers: { "x-forwarded-for": ip } });
+
+  it("are off until the owner sets them", async () => {
+    expect([limits.search, limits.collectionSearch, limits.content]).toEqual([null, null, null]);
+    for (let i = 0; i < 5; i++)
+      expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+  });
+
+  it("limit searches per IP with 429 and retry-after", async () => {
+    limits.search = { capacity: 2, refillPerSec: 1 / 60 };
+    limits.collectionSearch = { capacity: 1, refillPerSec: 1 / 60 };
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+    const limited = await call(search, "/api/v1/traces", fromIp("203.0.113.1"));
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe("rate_limited");
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.2"))).status).toBe(200);
+
+    const path = "/api/v1/collections/search";
+    expect((await call(searchCollections, path, fromIp("203.0.113.1"))).status).toBe(200);
+    expect((await call(searchCollections, path, fromIp("203.0.113.1"))).status).toBe(429);
+  });
+
+  it("weight content requests by the size of the trace sent", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    const {
+      rows: [row],
+    } = await t.pg.query<{ compressed_bytes: number }>(
+      "select compressed_bytes from traces where id = $1",
+      [id],
+    );
+    const size = Number(row!.compressed_bytes);
+    // Each 200 costs 1 + floor(4.5) = 5 tokens: two fit in 10, the third has to wait a second.
+    limits.content = { capacity: 10, refillPerSec: 1, bytesPerToken: size / 4.5 };
+    const opts = { params: { id }, ...fromIp("203.0.113.1") };
+    const first = await call(getContent, "/api/v1/traces/x/content", opts);
+    expect(first.status).toBe(200);
+    expect((await call(getContent, "/api/v1/traces/x/content", opts)).status).toBe(200);
+    const limited = await call(getContent, "/api/v1/traces/x/content", opts);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("1");
+    // A 304 costs only the request.
+    localIpBuckets.clear();
+    const etag = first.headers.get("etag")!;
+    for (let i = 0; i < 10; i++) {
+      const r = await call(getContent, "/api/v1/traces/x/content", {
+        params: { id },
+        headers: { "x-forwarded-for": "203.0.113.1", "if-none-match": etag },
+      });
+      expect(r.status).toBe(304);
+    }
   });
 });
 

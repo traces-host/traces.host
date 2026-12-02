@@ -362,7 +362,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
 
-Download conversions (per IP address) and title changes and redactions (per user) can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

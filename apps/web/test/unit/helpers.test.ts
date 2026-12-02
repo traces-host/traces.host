@@ -47,6 +47,7 @@ import {
 import { acceptsGzip } from "@/server/content";
 import { reportError, setErrorReportersForTesting } from "@/server/error-sink";
 import { errorResponse, route } from "@/server/http";
+import { LocalTokenBuckets } from "@/server/local-rate-limit";
 import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
 
 describe("placeholder chips", () => {
@@ -469,5 +470,53 @@ describe("content negotiation", () => {
     expect(acceptsGzip("gzip;q=0")).toBe(false);
     expect(acceptsGzip("*, gzip;q=0")).toBe(false);
     expect(acceptsGzip("br, *;q=0")).toBe(false);
+  });
+});
+
+describe("in-process rate limiting", () => {
+  const spec = { capacity: 3, refillPerSec: 1 };
+
+  it("refills over time and reports when to retry", () => {
+    let now = 0;
+    const b = new LocalTokenBuckets(100, () => now);
+    for (let i = 0; i < 3; i++) expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    const denied = b.consume("ip", 1, spec);
+    expect(denied).toMatchObject({ allowed: false, retryAfterMs: 1000 });
+    now = 500;
+    expect(b.consume("ip", 1, spec)).toMatchObject({ allowed: false, retryAfterMs: 500 });
+    now = 1000;
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    // Never refills past the capacity.
+    now = 60_000;
+    expect(b.consume("ip", 1, spec).remaining).toBe(2);
+    // Other keys have their own bucket.
+    expect(b.consume("other", 1, spec).remaining).toBe(2);
+  });
+
+  it("caps a cost above the capacity so it can still go through", () => {
+    const b = new LocalTokenBuckets(100, () => 0);
+    expect(b.consume("ip", 10, spec)).toMatchObject({ allowed: true, remaining: 0 });
+    expect(b.consume("ip", 1, spec).allowed).toBe(false);
+  });
+
+  it("charges size costs as debt, down to minus the capacity", () => {
+    let now = 0;
+    const b = new LocalTokenBuckets(100, () => now);
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    b.charge("ip", 100, spec);
+    expect(b.consume("ip", 1, spec)).toMatchObject({ allowed: false, retryAfterMs: 4000 });
+    now = 4000;
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+  });
+
+  it("forgets the least recently used keys past maxKeys", () => {
+    const b = new LocalTokenBuckets(2, () => 0);
+    b.consume("a", 3, spec);
+    b.consume("b", 3, spec);
+    b.consume("a", 0, spec); // touch a, so b is the oldest
+    b.consume("c", 3, spec);
+    expect(b.size).toBe(2);
+    expect(b.consume("a", 1, spec).allowed).toBe(false);
+    expect(b.consume("b", 1, spec).allowed).toBe(true); // forgotten: starts full
   });
 });

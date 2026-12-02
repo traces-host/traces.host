@@ -3,15 +3,17 @@ import type { StoredBlob } from "@traces-host/core-server";
 import { getViewerOrNull } from "@/server/auth";
 import { contentResponse } from "@/server/content";
 import { getServices } from "@/server/context";
-import { parseQuery, route } from "@/server/http";
+import { chargeIpLocal, IP_RATE_LIMITS, limitByIpLocal, parseQuery, route } from "@/server/http";
 
 /**
  * Canonical traces.host/v1 JSON for the viewer (owners also get their drafts).
  * `?revision=pending` returns the pending revision instead (owner only; 404 when there is none).
- * The stored blob is streamed, never parsed (see `contentResponse`).
+ * The stored blob is streamed, never parsed (see `contentResponse`). Rate-limited per IP in
+ * process, weighted by the size sent.
  */
 export const GET = route<{ id: string }>(async (req, { params }) => {
   const { id } = await params;
+  limitByIpLocal(req, "content");
   const { revision } = parseQuery(new URL(req.url), TraceContentQuery);
   const services = await getServices();
   const viewer = await getViewerOrNull();
@@ -34,5 +36,9 @@ export const GET = route<{ id: string }>(async (req, { params }) => {
   });
   if (req.headers.get("if-none-match") === etag)
     return new Response(null, { status: 304, headers });
-  return contentResponse(req, await open(), headers);
+  const blob = await open();
+  const bytesPerToken = IP_RATE_LIMITS.content?.bytesPerToken;
+  if (bytesPerToken)
+    chargeIpLocal(req, "content", Math.floor(blob.compressedBytes / bytesPerToken));
+  return contentResponse(req, blob, headers);
 });
