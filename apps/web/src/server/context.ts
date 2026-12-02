@@ -2,6 +2,7 @@ import "server-only";
 import {
   createDb,
   createServices,
+  dbProfileOptions,
   defaultRedactDeps,
   type JobName,
   type JobPayloads,
@@ -82,6 +83,7 @@ async function build(): Promise<Services> {
   // LOG_LEVEL, as config.logLevel; one logger for the process (it reports error lines).
   const logger = webLogger();
   const { db } = createDb(config.databaseUrl, {
+    ...dbProfileOptions("web"),
     max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10) || 10,
   });
   const blobs = new S3BlobStore(config.s3);

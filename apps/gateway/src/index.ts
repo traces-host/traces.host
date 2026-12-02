@@ -8,6 +8,7 @@ import {
   createDb,
   createInferenceRuntimeService,
   createLogger,
+  dbProfileOptions,
   errorReporterFromEnv,
   safeError,
   serviceConfig,
@@ -29,7 +30,10 @@ async function main(): Promise<void> {
   const env = loadGatewayEnv();
   // error and fatal lines are reported to the error tracker too.
   const log = createLogger({ level: env.logLevel, name: "gateway", onError: reporter.captureLog });
-  const { db, close: closeDb } = createDb(env.databaseUrl, { max: 10 });
+  const { db, close: closeDb } = createDb(env.databaseUrl, {
+    ...dbProfileOptions("gateway"),
+    max: 10,
+  });
   const runtime = createInferenceRuntimeService({
     db,
     clock: systemClock,

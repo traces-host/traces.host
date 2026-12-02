@@ -22,12 +22,20 @@ export {
   type CreateDbOptions,
   createDb,
   type Database,
+  type DbTimeouts,
   type Executor,
   pingDb,
   type Schema,
   type Transaction,
 } from "./db/client.js";
 export { MIGRATIONS_FOLDER } from "./db/migrations.js";
+export {
+  DB_PROFILES,
+  DB_TIMEOUT_ENV,
+  type DbProfile,
+  type DbProfileName,
+  dbProfileOptions,
+} from "./db/profiles.js";
 export type {
   AuditRow,
   CollectionRow,

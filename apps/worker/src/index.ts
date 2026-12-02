@@ -7,6 +7,7 @@ import {
   createJobRunner,
   createLogger,
   createServices,
+  dbProfileOptions,
   defaultRedactDeps,
   errorReporterFromEnv,
   loadConfig,
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
     onError: reporter.captureLog,
   });
   const { db, close: closeDb } = createDb(config.databaseUrl, {
+    ...dbProfileOptions("worker"),
     max: config.workerConcurrency * 2 + 2,
   });
   const blobs = new S3BlobStore(config.s3);
