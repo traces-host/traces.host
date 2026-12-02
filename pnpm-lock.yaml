@@ -29,6 +29,34 @@ importers:
 
   apps/agent: {}
 
+  apps/errors:
+    dependencies:
+      '@traces-host/core-server':
+        specifier: workspace:*
+        version: link:../../packages/core-server
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(pg@8.23.1)(postgres@4.1.1)
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+      postgres:
+        specifier: 4.1.1
+        version: 4.1.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.1
+        version: 0.6.1
+      drizzle-kit:
+        specifier: 0.31.11
+        version: 0.31.11
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
   apps/gateway:
     dependencies:
       '@traces-host/agent-protocol':
