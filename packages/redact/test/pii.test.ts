@@ -145,3 +145,43 @@ describe("server and mount roots", () => {
     expect(cats("deployed to /srv/clientco/releases/42")).toContain("path");
   });
 });
+
+describe("bare hex keys", () => {
+  const hex = (n: number, seed: number) => {
+    let s = "";
+    for (let i = 0; s.length < n; i++)
+      s += ((seed * 31 + i * 17 + ((i * i) % 13)) % 16).toString(16);
+    return /\d/.test(s) && /[a-f]/.test(s) ? s : `a1${s.slice(2)}`;
+  };
+  const rules = (text: string) => scanText(text).map((f) => f.rule);
+
+  it.each([
+    [`curl "https://api.weatherly.io/v2?q=x&key=`, hex(32, 1), `"`],
+    ["X-Api: ", hex(32, 2), ""],
+    [`client = Client("`, hex(48, 3), `")`],
+    ["export WEATHER=", hex(64, 4), ""],
+  ])("redacts %s<hex>", (head, value, tail) => {
+    const text = `${head}${value}${tail}`;
+    const covered = scanText(text).some(
+      (f) => f.start <= head.length && f.end >= head.length + value.length,
+    );
+    expect(covered).toBe(true);
+    expect(rules(`note: ${value}`)).toContain("entropy-hex");
+  });
+
+  it.each([
+    `MD5 (a.tar) = ${hex(32, 5)}`,
+    `ETag: "${hex(32, 6)}"`,
+    `{"_id": "${hex(32, 7)}"}`,
+    `"requestId": "${hex(32, 8)}"`,
+    `"uuid": "${hex(32, 9)}"`,
+    `${hex(64, 10)}  dist/app.js`,
+    `x=${hex(40, 11)}`,
+    `value ${hex(32, 12)}`,
+    `digest: ${hex(64, 13)}`,
+    `objectId: "${hex(32, 14)}"`,
+    `cache-key=${hex(36, 15)}`,
+  ])("keeps %s", (text) => {
+    expect(rules(text)).not.toContain("entropy-hex");
+  });
+});

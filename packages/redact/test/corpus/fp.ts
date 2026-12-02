@@ -245,6 +245,27 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       [`${r.int(2000, 2030)}-11-20`]: "release",
     },
   }),
+  hex_digests: (r) => ({
+    name: "hex digests, etags and object ids",
+    text: r.pick([
+      `MD5 (release.tar.gz) = ${r.hex(32)}`,
+      `md5: ${r.hex(32)}`,
+      `ETag: "${r.hex(32)}"`,
+      `etag = "${r.hex(32)}"`,
+      `{"_id": "${r.hex(24)}", "ownerId": "${r.hex(32)}"}`,
+      `ObjectId("${r.hex(24)}")`,
+      `${r.hex(64)}  dist/app.tar.gz`,
+      `${r.hex(32)}  ./build/index.js`,
+      `"requestId": "${r.hex(32)}"`,
+      `trace_id=${r.hex(32)} span_id=${r.hex(16)}`,
+      `sha256: ${r.hex(64)}`,
+      `"checksum": "${r.hex(64)}"`,
+      `commit: ${r.hex(40)}`,
+      `"uuid": "${r.hex(32)}"`,
+    ]),
+    // A 40-character hex after "commit" is a git SHA by design (replaced by a fake SHA).
+    allow: ["git_sha"],
+  }),
   system_paths: (r) => ({
     name: "system and toolchain paths",
     text: r.pick([

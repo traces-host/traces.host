@@ -57,6 +57,8 @@ Values that only look like secrets are left alone: `true`, `null`, `$VARIABLES`,
 
 Secrets without a known format are caught by how random they look (their entropy). A long, mixed string of letters, digits and symbols is redacted. The bar is lower next to words like `token`, `secret` or `password` on the same line. UUIDs, lockfile integrity hashes, Docker image digests, Go module sums, data URIs and asset file hashes are recognized and kept.
 
+Plain hexadecimal strings look less random, so they get their own rule: 32 or 48+ hex characters standing as a value (after `=`, `:`, `Bearer` or an opening quote, as in `?key=…` or `X-Api: …`) are redacted, unless the line just before names a hash or an id (`sha`, `md5`, `hash`, `digest`, `checksum`, `commit`, `etag`, `integrity`, `object`, `uuid`, `guid`, `id`, `requestId`). 40-character hex strings are left to the git SHA rule.
+
 ### Personal data
 
 | Detector | Notes |

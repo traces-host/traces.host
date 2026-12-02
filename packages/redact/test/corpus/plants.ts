@@ -43,6 +43,18 @@ const pemBody = (r: Rng, lines: number) =>
   Array.from({ length: lines }, () => r.str(B64, 64)).join("\n");
 
 export const SECRET_GENERATORS: Record<string, Gen> = {
+  hex_query_key: (r) => {
+    const v = r.hex(32);
+    return { values: [v], text: `curl "https://api.weatherly.io/v2/forecast?q=Lisbon&key=${v}"` };
+  },
+  hex_header_key: (r) => {
+    const v = r.hex(32);
+    return { values: [v], text: `X-Api: ${v}` };
+  },
+  hex_quoted_key: (r) => {
+    const v = r.hex(r.pick([48, 64]));
+    return { values: [v], text: `const client = new Client("${v}");` };
+  },
   anthropic: (r) => {
     const v = j("sk-", "ant-", "api03-", r.str(B64URL, 93), "AA");
     return { values: [v], text: `export ANTHROPIC_API_KEY=${v}` };

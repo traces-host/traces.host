@@ -36,6 +36,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   outside the project becomes `/workspace/project-2` and so on. The first folder under `/srv`,
   `/opt`, `/data`, `/mnt`, `/media`, `/Volumes` and `/var/www` is redacted unless it names
   software or a convention (`/opt/homebrew`, `/var/www/html`).
+- Redaction: bare hexadecimal API keys (32 or 48+ characters after `=`, `:`, `Bearer` or a
+  quote) are redacted unless the line names a hash or an id.
 
 ## 0.3.0
 
