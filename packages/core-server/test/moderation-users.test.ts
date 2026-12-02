@@ -329,6 +329,39 @@ describe("users", () => {
     ).toMatchObject({ action: "ignored" });
   });
 
+  it("takes usernames from GitHub only, so a Clerk username can't take over a profile", async () => {
+    const victim = await createUser(t, "victim");
+    // No linked GitHub username: the Clerk username is ignored.
+    const attacker = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: { id: "clerk_attacker", username: "victim", external_accounts: [] },
+    });
+    if (attacker.action !== "upserted") throw new Error();
+    expect(attacker.user.username).toMatch(/^user-[a-z0-9]+$/);
+    expect((await t.services.users.getByUsername("victim"))?.id).toBe(victim.id);
+
+    // Renaming in Clerk later changes nothing either.
+    const renamed = await t.services.users.upsertFromClerk({
+      type: "user.updated",
+      data: { id: "clerk_attacker", username: "VICTIM", external_accounts: [] },
+    });
+    if (renamed.action !== "upserted") throw new Error();
+    expect(renamed.user.username).toBe(attacker.user.username);
+    expect((await t.services.users.getByUsername("victim"))?.id).toBe(victim.id);
+
+    // A GitHub account without a username keeps its current name.
+    const noLogin = await t.services.users.upsertFromClerk({
+      type: "user.updated",
+      data: {
+        id: "clerk_victim",
+        username: "someone-else",
+        external_accounts: [{ provider: "oauth_github", provider_user_id: "4242" }],
+      },
+    });
+    if (noLogin.action !== "upserted") throw new Error();
+    expect(noLogin.user.username).toBe("victim");
+  });
+
   it("GitHub API errors are retried (thrown); 404 just marks the check", async () => {
     const statuses = [500, 404];
     const fetchMock = vi.fn(async () => new Response("{}", { status: statuses.shift() }));
