@@ -1,0 +1,159 @@
+# Publishes Traces Code (@traces-host/code and its 12 @traces-host/code-<target> packages) to npm when a merged
+# release PR changes apps/agent/package.json's version (AGENTS.md §5, docs/plans/BETA_READINESS_PLAN.md I5). The
+# build job installs bun at upstream's packageManager version, builds all 12 targets on ubuntu-latest and
+# smoke-tests the linux-x64 binary. The publish job waits for the owner's approval on the protected `release`
+# environment, publishes through npm trusted publishing with provenance (platform packages first), then tags
+# code-v<version> and creates the GitHub release from apps/agent/CHANGELOG.md.
+#
+# Manual run (Actions → Release Traces Code → Run workflow): dry run by default, on any branch; it builds, packs and
+# runs `npm publish --dry-run` (still behind the `release` approval, since that job holds the OIDC permission). A
+# manual run with dry run unticked publishes, and only from main. If a publish stops part-way, "Re-run failed
+# jobs" reuses the build's tarballs and skips the packages npm already has with the same contents.
+name: Release Traces Code
+
+on:
+  push:
+    branches: [main]
+    paths: [apps/agent/package.json]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and run npm publish --dry-run; publish, tag and release nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release-agent
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Should this release?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.detect.outputs.release }}
+      version: ${{ steps.detect.outputs.version }}
+      git_tag: ${{ steps.detect.outputs.git_tag }}
+      prerelease: ${{ steps.detect.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # The version changed in this push and isn't on npm yet (a manual dry run always continues).
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            node apps/agent/scripts/release.mjs detect --base "$BEFORE"
+          elif [ "$DRY_RUN" = true ]; then
+            node apps/agent/scripts/release.mjs detect --manual --dry-run
+          else
+            node apps/agent/scripts/release.mjs detect --manual
+          fi
+
+  build:
+    name: Check, build all targets and pack
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Materializes .upstream (the pinned OpenCode commit, our patches and overlay) to read its packageManager.
+      - run: node apps/agent/scripts/prepare.mjs --no-deps
+      - id: bun
+        run: |
+          version=$(node -p 'require("./apps/agent/.upstream/package.json").packageManager.match(/^bun@(.+)$/)[1]')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      # Lint and test apps/agent and agent-core, bun install and check the upstream tree, build all 12 targets,
+      # smoke-test this runner's binary, then stage, pack and inspect all 13 tarballs.
+      - run: node apps/agent/scripts/release.mjs pack --dir "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-agent
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish to npm
+    needs: [detect, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The owner approves this job in GitHub before it starts (required reviewer on the environment).
+    environment: release
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Trusted publishing needs npm 11.5.1 or later; release.mjs checks it too.
+      - run: npm install -g npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-agent
+          path: ${{ runner.temp }}/release
+      # Publishes exactly the tarballs the build job packed (release.json holds their integrity and the commit).
+      - env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            node apps/agent/scripts/release.mjs publish --dir "$RUNNER_TEMP/release" --dry-run
+          else
+            node apps/agent/scripts/release.mjs publish --dir "$RUNNER_TEMP/release"
+          fi
+      - name: Tag and create the GitHub release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.detect.outputs.version }}
+          TAG: ${{ needs.detect.outputs.git_tag }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          node apps/agent/scripts/release.mjs notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null) || existing=""
+          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG already exists at $existing, not $GITHUB_SHA"
+            exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "The release $TAG already exists."
+            exit 0
+          fi
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "@traces-host/code (Traces Code) $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
