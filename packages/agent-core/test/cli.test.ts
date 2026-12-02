@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   CliExitedError,
   CliOutdatedError,
+  LineQueue,
   type LineTransport,
   TracesCli,
   TracesCliError,
@@ -99,6 +100,24 @@ class FakeCli implements LineTransport {
 }
 
 const client = { name: "traces-code", version: "0.2.0" };
+
+describe("LineQueue", () => {
+  it("yields pushed lines in order and ends", async () => {
+    const q = new LineQueue();
+    q.push("a");
+    const seen: string[] = [];
+    const reading = (async () => {
+      for await (const line of q) seen.push(line);
+    })();
+    q.push("b");
+    await Promise.resolve();
+    q.push("c");
+    q.end();
+    q.push("ignored");
+    await reading;
+    expect(seen).toEqual(["a", "b", "c"]);
+  });
+});
 
 describe("TracesCli", () => {
   it("initializes with the protocol version and relays progress for its own request", async () => {

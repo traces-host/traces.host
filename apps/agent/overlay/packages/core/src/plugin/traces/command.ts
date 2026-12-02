@@ -3,35 +3,63 @@ export * as TracesCommand from "./command.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Clock, Effect } from "effect"
 import { Session } from "../../session.js"
+import { TracesCliProcess } from "./cli.js"
 import { TracesCore } from "./core.js"
 import { TracesStatus } from "./status.js"
-import type { AgentCore, SessionRoots } from "./vendor/agent-core.js"
+import type { TracesUpload } from "./upload.js"
+import {
+  type AgentCore,
+  INSTALL_CLI_COMMAND,
+  parseTracesCommand,
+  type SessionRoots,
+  TRACES_COMMAND_USAGE,
+} from "./vendor/agent-core.js"
 
 /**
- * `/traces`: the signed-in account, the usage windows, credit, and how to upload the current session with the traces
- * CLI. The agent never uploads sessions itself; the CLI uploads the root session with all its subagents, redacted on
- * the user's machine and reviewed first, like any other agent's.
+ * `/traces`: the signed-in account, the usage windows and credit. `/traces upload` and `/traces publish` upload the
+ * session (the root with all its subagents) through the user's installed traces CLI, which redacts it on this
+ * computer; see TracesUpload. Traces Code itself never reads, redacts or sends a session.
  */
 export const register = Effect.fn("TracesCommand.register")(function* (
   ctx: Context,
-  input: { readonly core: AgentCore; readonly status: TracesStatus.Reporter; readonly roots: SessionRoots },
+  input: {
+    readonly core: AgentCore
+    readonly status: TracesStatus.Reporter
+    readonly roots: SessionRoots
+    readonly upload: TracesUpload.Uploader
+  },
 ) {
   const sessions = yield* Session.Service
 
   yield* ctx.command.transform((editor) => {
     editor.add({
       name: "traces",
-      description: "traces.host account, usage, credit and how to upload this session",
+      description: "traces.host account and usage; `upload` or `publish` this session",
       execute: (invocation) =>
         Effect.gen(function* () {
+          const command = parseTracesCommand(invocation.prompt.text)
+          // The upload asks the user through forms, so it runs on its own and the command returns at once.
+          if (command.action === "upload") return yield* input.upload.start(invocation.sessionID, command.publish)
           const session = yield* sessions.get(invocation.sessionID)
+          if (command.action === "help") {
+            const lines = command.unknown
+              ? [`Unknown: /traces ${command.unknown}`, ...TRACES_COMMAND_USAGE]
+              : TRACES_COMMAND_USAGE
+            return yield* input.status.toast(session.location, {
+              message: lines.join("\n"),
+              variant: "info",
+              duration: 15_000,
+            })
+          }
           const root = yield* TracesCore.promise(() => input.roots.root(invocation.sessionID))
           const now = yield* Clock.currentTimeMillis
           const lines = yield* account(input.core, now)
           lines.push(
             "",
-            `Upload this session with the traces CLI (npm i -g @traces-host/cli):`,
-            `traces upload ${root}`,
+            "Share this session: /traces upload (a private draft) or /traces publish.",
+            TracesCliProcess.locate()
+              ? `Both use your traces CLI, which redacts it on this computer (or run: traces upload ${root}).`
+              : `Both need the traces CLI: ${INSTALL_CLI_COMMAND}`,
           )
           yield* input.status.toast(session.location, { message: lines.join("\n"), variant: "info", duration: 30_000 })
         }),

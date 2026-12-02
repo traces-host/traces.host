@@ -11,6 +11,7 @@ export {
   CliExitedError,
   CliOutdatedError,
   INSTALL_CLI_COMMAND,
+  LineQueue,
   type LineTransport,
   type RequestOptions as CliRequestOptions,
   TracesCli,

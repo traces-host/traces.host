@@ -2,7 +2,9 @@ export * as TracesPlugin from "./plugin.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { Duration, Effect, Scope } from "effect"
+import type { AppProcess } from "@opencode/util/process"
 import { Bus } from "../../bus.js"
+import type { Form } from "../../form.js"
 import { Session } from "../../session.js"
 import type { PluginInternal } from "../internal.js"
 import { ProviderRefresh } from "../provider/refresh.js"
@@ -12,16 +14,17 @@ import { TracesIntegration } from "./integration.js"
 import { TracesProvider } from "./provider.js"
 import { TracesSigning } from "./signing.js"
 import { TracesStatus } from "./status.js"
+import { TracesUpload } from "./upload.js"
 import { SessionRoots } from "./vendor/agent-core.js"
 
 const catalogInterval = Duration.minutes(10)
 
 /**
  * Traces Code's only provider. Built in and guarded, so repository config can't remove it. The business logic lives in
- * the vendored `@traces-host/agent-core`; this plugin connects it to OpenCode. Sessions are never uploaded from here:
- * users upload them with the traces CLI.
+ * the vendored `@traces-host/agent-core`; this plugin connects it to OpenCode. Sessions are only uploaded when the user
+ * asks (`/traces upload`), by the user's own traces CLI, which redacts them first.
  */
-export const Plugin = define<Bus.Service | Session.Service | Scope.Scope>({
+export const Plugin = define<Bus.Service | Session.Service | Form.Service | AppProcess.Service | Scope.Scope>({
   id: "traces.provider.traces",
   effect: Effect.fn(function* (ctx) {
     const sessions = yield* Session.Service
@@ -74,7 +77,8 @@ export const Plugin = define<Bus.Service | Session.Service | Scope.Scope>({
     })
     yield* TracesSigning.register(ctx, core, roots)
     yield* TracesStatus.watch(ctx, status)
-    yield* TracesCommand.register(ctx, { core, status, roots })
+    const upload = yield* TracesUpload.make({ core, status, roots, version: ctx.app.version })
+    yield* TracesCommand.register(ctx, { core, status, roots, upload })
 
     // A sign-in, sign-out or account switch drops the previous account's gateway token, catalog and usage.
     yield* ProviderRefresh.onSwitch(

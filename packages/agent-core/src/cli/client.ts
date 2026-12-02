@@ -26,6 +26,36 @@ export interface LineTransport {
   close(): Promise<void>;
 }
 
+/** Lines pushed by a host (e.g. from a child process's stdout) as the `lines` of a LineTransport. */
+export class LineQueue implements AsyncIterable<string> {
+  #items: string[] = [];
+  #ended = false;
+  #wake: (() => void) | null = null;
+
+  push(line: string): void {
+    if (this.#ended) return;
+    this.#items.push(line);
+    this.#wake?.();
+  }
+
+  /** No more lines (the process exited). */
+  end(): void {
+    this.#ended = true;
+    this.#wake?.();
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<string> {
+    while (true) {
+      while (this.#items.length > 0) yield this.#items.shift() as string;
+      if (this.#ended) return;
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+      this.#wake = null;
+    }
+  }
+}
+
 export const INSTALL_CLI_COMMAND = "npm install -g @traces-host/cli";
 export const UPDATE_CLI_COMMAND = "npm install -g @traces-host/cli@latest";
 
