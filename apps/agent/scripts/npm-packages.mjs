@@ -76,7 +76,7 @@ export function platformManifest(target, version) {
     os: [target.os],
     cpu: [target.arch],
     files: ["bin", "README.md", "LICENSE"],
-    publishConfig: { access: "public" },
+    publishConfig: { access: "public", provenance: true },
   };
 }
 
@@ -94,7 +94,7 @@ export function mainManifest(version) {
     files: ["bin", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
     engines: { node: ">=18" },
     optionalDependencies: Object.fromEntries(TARGETS.map((t) => [platformPackageName(t), version])),
-    publishConfig: { access: "public" },
+    publishConfig: { access: "public", provenance: true },
   };
 }
 
