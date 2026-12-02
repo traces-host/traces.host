@@ -1,6 +1,6 @@
+import type { UploadPhase, UploadResult } from "@traces-host/sdk";
+import { describeResult } from "@traces-host/sdk";
 import { Box, Text, useInput } from "ink";
-import type { UploadPhase, UploadResult } from "../core/upload.js";
-import { describeResult } from "../core/upload.js";
 import { pad, renderBar } from "../util/format.js";
 import { AgentBadge, KeyHint, useTheme } from "./theme.js";
 import type { SessionRow } from "./types.js";

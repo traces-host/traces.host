@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { DisplayRedactor } from "../src/core/display.js";
 import { discover, resolveSession, SummaryCache } from "../src/core/sessions.js";
 import { StateStore } from "../src/core/state.js";
-import { fuzzyScore } from "../src/util/fuzzy.js";
 import { mapPool } from "../src/util/pool.js";
 import { stageFixture, TEST_HINTS, tempDir } from "./helpers.js";
 
@@ -157,15 +156,5 @@ describe("StateStore", () => {
     );
     const fresh = new StateStore(s.path);
     expect(Object.keys((await fresh.read()).uploads)).toHaveLength(20);
-  });
-});
-
-describe("fuzzyScore", () => {
-  it("matches subsequences and prefers contiguous matches", () => {
-    expect(fuzzyScore("rtry", "fix retry logic")).not.toBeNull();
-    expect(fuzzyScore("xyz", "fix retry logic")).toBeNull();
-    expect(fuzzyScore("retry", "fix retry logic")!).toBeGreaterThan(
-      fuzzyScore("rtry", "fix retry logic")!,
-    );
   });
 });

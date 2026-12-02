@@ -4,11 +4,8 @@ import { compareVersions } from "@traces-host/api-contract";
 import { LOCAL_AGENT_IDS } from "@traces-host/format";
 import { detectAgents, discoverSessions, PARSER_VERSION } from "@traces-host/parsers";
 import { REDACTOR_VERSION } from "@traces-host/redact";
-import { fetchCliConfig } from "../core/auth.js";
-import type { Strength } from "../core/config.js";
-import type { CliContext } from "../core/context.js";
-import { NER_MODELS, strengthInfo } from "../core/redaction.js";
-import type { Env } from "../paths.js";
+import type { Env, Strength, TracesContext } from "@traces-host/sdk";
+import { fetchCliConfig, NER_MODELS, strengthInfo } from "@traces-host/sdk";
 import { out } from "../util/style.js";
 import { bareVersion, CLI_VERSION } from "../version.js";
 
@@ -39,7 +36,7 @@ export function retentionWarning(r: { days: number; settingsPath: string }): str
   );
 }
 
-export async function runDoctor(ctx: CliContext): Promise<number> {
+export async function runDoctor(ctx: TracesContext): Promise<number> {
   const ok = out.green("✓");
   const bad = out.red("✗");
   const warnIcon = out.yellow("!");

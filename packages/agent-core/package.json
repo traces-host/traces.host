@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@traces-host/agent-protocol": "workspace:*",
-    "@traces-host/api-contract": "workspace:*"
+    "@traces-host/api-contract": "workspace:*",
+    "@traces-host/cli-protocol": "workspace:*"
   }
 }

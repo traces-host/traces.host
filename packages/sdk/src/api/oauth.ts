@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { OAuthCredentials } from "../core/credentials.js";
 import { debug } from "../util/log.js";
 import type { FetchLike } from "./client.js";
-import { CliError, NetworkError } from "./errors.js";
+import { NetworkError, TracesError } from "./errors.js";
 
 export const CLERK_OAUTH_PATHS = {
   discovery: "/.well-known/oauth-authorization-server",
@@ -70,7 +70,7 @@ const TokenResponse = z.object({
 
 const OAuthErrorBody = z.object({ error: z.string(), error_description: z.string().optional() });
 
-export class DeviceFlowError extends CliError {
+export class DeviceFlowError extends TracesError {
   override name = "DeviceFlowError";
   constructor(
     readonly reason: "expired" | "denied" | "failed",
@@ -269,7 +269,7 @@ export async function deviceGrantLogin(
   }
 }
 
-export class RefreshError extends CliError {
+export class RefreshError extends TracesError {
   override name = "RefreshError";
   constructor(
     message: string,

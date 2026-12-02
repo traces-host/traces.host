@@ -1,6 +1,6 @@
 {
   "name": "@traces-host/cli",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Upload coding-agent traces (Claude Code, Codex, Pi, OpenCode, Gemini CLI, Traces Code) to traces.host with thorough local redaction.",
   "license": "MIT",
   "repository": {
@@ -43,10 +43,12 @@
   "devDependencies": {
     "@traces-host/agent-protocol": "workspace:*",
     "@traces-host/api-contract": "workspace:*",
+    "@traces-host/cli-protocol": "workspace:*",
     "@traces-host/format": "workspace:*",
     "@traces-host/parsers": "workspace:*",
     "@traces-host/redact": "workspace:*",
     "@traces-host/redact-ner": "workspace:*",
+    "@traces-host/sdk": "workspace:*",
     "@types/react": "19.3.3",
     "ink-testing-library": "4.0.0",
     "tsdown": "0.23.7"

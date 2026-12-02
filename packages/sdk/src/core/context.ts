@@ -1,4 +1,5 @@
 import { ApiClient, type FetchLike, normalizeBaseUrl } from "../api/client.js";
+import type { ClientIdentity } from "../identity.js";
 import { type Env, type Paths, resolvePaths } from "../paths.js";
 import { AuthManager } from "./auth.js";
 import { loadRedactConfig, type RedactConfig } from "./config.js";
@@ -8,6 +9,8 @@ import { StateStore } from "./state.js";
 export const DEFAULT_API_URL = "https://traces.host";
 
 export interface ContextOptions {
+  /** The traces CLI version and package this context reports to traces.host. */
+  client: ClientIdentity;
   api?: string;
   env?: Env;
   fetch?: FetchLike;
@@ -16,7 +19,7 @@ export interface ContextOptions {
   now?: () => number;
 }
 
-export interface CliContext {
+export interface TracesContext {
   apiBase: string;
   env: Env;
   paths: Paths;
@@ -27,13 +30,18 @@ export interface CliContext {
   loadConfig(): Promise<RedactConfig>;
 }
 
-export function createContext(opts: ContextOptions = {}): CliContext {
+export function createContext(opts: ContextOptions): TracesContext {
   const env = opts.env ?? process.env;
   const apiBase = normalizeBaseUrl(opts.api || env.TRACES_API_URL || DEFAULT_API_URL);
   const paths = opts.paths ?? resolvePaths(env);
   const credentials = new CredentialStore(paths.credentials, opts.keyring ?? loadNativeKeyring);
   const auth = new AuthManager(apiBase, credentials, { env, fetch: opts.fetch, now: opts.now });
-  const client = new ApiClient({ baseUrl: apiBase, fetch: opts.fetch, tokens: auth });
+  const client = new ApiClient({
+    baseUrl: apiBase,
+    client: opts.client,
+    fetch: opts.fetch,
+    tokens: auth,
+  });
   const state = new StateStore(paths.uploadsState);
   return {
     apiBase,

@@ -11,10 +11,8 @@ import {
   ROUTES,
 } from "@traces-host/api-contract";
 import { EXPORT_FORMATS, type ExportFormat, REPLACEMENT_MODES } from "@traces-host/format";
-import { CliError, NetworkError } from "../api/errors.js";
-import { defaultSleep } from "../core/auth.js";
-import { resolveCollection } from "../core/collections.js";
-import type { CliContext } from "../core/context.js";
+import type { TracesContext } from "@traces-host/sdk";
+import { defaultSleep, NetworkError, resolveCollection, TracesError } from "@traces-host/sdk";
 import { formatBytes } from "../util/format.js";
 import { StatusLine } from "../util/prompt.js";
 
@@ -39,7 +37,7 @@ export function parseCollectionTarget(
   const m = /(?:^|\/)c\/([A-Za-z0-9_-]+)\/?$/.exec(path);
   if (m) return { id: m[1]! };
   if (/^[A-Za-z0-9_-]+$/.test(s)) return { id: s };
-  throw new CliError(`Not a collection (owner/name, URL or id): ${input}`);
+  throw new TracesError(`Not a collection (owner/name, URL or id): ${input}`);
 }
 
 export interface PullOptions {
@@ -51,7 +49,11 @@ export interface PullOptions {
   now?: () => number;
 }
 
-export async function runPull(ctx: CliContext, target: string, opts: PullOptions): Promise<string> {
+export async function runPull(
+  ctx: TracesContext,
+  target: string,
+  opts: PullOptions,
+): Promise<string> {
   const parsed = parseCollectionTarget(target);
   let collectionId: string;
   let label: string;
@@ -65,11 +67,11 @@ export async function runPull(ctx: CliContext, target: string, opts: PullOptions
   }
   const format = (opts.format ?? "canonical") as ExportFormat;
   if (!(EXPORT_FORMATS as readonly string[]).includes(format)) {
-    throw new CliError(`--format must be one of: ${EXPORT_FORMATS.join(", ")}`);
+    throw new TracesError(`--format must be one of: ${EXPORT_FORMATS.join(", ")}`);
   }
   const replacements = (opts.replacements ?? "surrogates") as ReplacementMode;
   if (!(REPLACEMENT_MODES as readonly string[]).includes(replacements)) {
-    throw new CliError(`--replacements must be one of: ${REPLACEMENT_MODES.join(", ")}`);
+    throw new TracesError(`--replacements must be one of: ${REPLACEMENT_MODES.join(", ")}`);
   }
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
@@ -81,13 +83,13 @@ export async function runPull(ctx: CliContext, target: string, opts: PullOptions
     const start = now();
     while (job.status === "queued" || job.status === "building") {
       if (now() - start > EXPORT_TIMEOUT_MS)
-        throw new CliError(`Export ${job.id} is still building; try again later.`);
+        throw new TracesError(`Export ${job.id} is still building; try again later.`);
       status.update(`Building export (${job.status})…`);
       await sleep(EXPORT_POLL_MS);
       job = await ctx.client.get(ROUTES.export(job.id), { schema: ExportJob });
     }
     if (job.status !== "ready" || !job.downloadUrl) {
-      throw new CliError(`Export ${job.status}${job.error ? `: ${job.error}` : ""}.`);
+      throw new TracesError(`Export ${job.status}${job.error ? `: ${job.error}` : ""}.`);
     }
     const date = new Date(now()).toISOString().slice(0, 10);
     const outPath = resolve(opts.out ?? `traces-host-${label}-${date}.zip`);
@@ -98,7 +100,7 @@ export async function runPull(ctx: CliContext, target: string, opts: PullOptions
     } catch (e) {
       throw new NetworkError(job.downloadUrl, e);
     }
-    if (!res.ok || !res.body) throw new CliError(`Download failed (HTTP ${res.status}).`);
+    if (!res.ok || !res.body) throw new TracesError(`Download failed (HTTP ${res.status}).`);
     const total = Number(res.headers.get("content-length")) || job.sizeBytes || null;
     let received = 0;
     const tmp = `${outPath}.part`;

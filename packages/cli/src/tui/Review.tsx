@@ -1,6 +1,6 @@
+import { formatCounts, type PreparedTrace } from "@traces-host/sdk";
 import { Box, Text, useInput } from "ink";
 import { useState } from "react";
-import { formatCounts, type PreparedTrace } from "../core/redaction.js";
 import { pad, renderBar, truncate } from "../util/format.js";
 import { AgentBadge, KeyHint, useTheme } from "./theme.js";
 import type { SessionRow } from "./types.js";

@@ -26,6 +26,7 @@ Requires Node.js 22 or newer.
 | `traces config [get\|set\|add\|remove\|edit\|path]`                                                      | Redaction settings in `~/.config/traces/redact.toml`.                                                                             |
 | `traces doctor`                                                                                          | Detected agents and session counts, paths, NER model status (both models), CLI/redactor versions vs. the server, Claude Code retention warning. |
 | `traces pull <owner/name-url-or-id> [--format canonical\|openai-chat] [--replacements surrogates\|placeholders] [--out <file>]` | Download a collection as a zip dataset. Redacted values are realistic synthetic values unless `--replacements placeholders`. |
+| `traces rpc`                                                                                             | Machine interface for editors and agents: JSON-RPC 2.0 over stdio, one message per line. Traces Code uses it for `/traces upload` and `/traces publish`. Nothing uploads until the calling program confirms the disclaimer. |
 
 A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
 to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default

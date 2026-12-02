@@ -1,7 +1,6 @@
+import { DISCLAIMER_TEXT, TermsRequiredError } from "@traces-host/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TermsRequiredError } from "../src/api/errors.js";
 import { runUpload } from "../src/commands/upload.js";
-import { DISCLAIMER_TEXT } from "../src/core/disclaimer.js";
 import { confirm, isInteractive } from "../src/util/prompt.js";
 import {
   UPLOAD_API as API,

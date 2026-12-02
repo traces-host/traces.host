@@ -1,0 +1,31 @@
+{
+  "name": "@traces-host/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The traces CLI's functionality as a library: sign-in, local sessions, local redaction, consent and uploads to traces.host.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./test/helpers.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@traces-host/api-contract": "workspace:*",
+    "@traces-host/format": "workspace:*",
+    "@traces-host/parsers": "workspace:*",
+    "@traces-host/redact": "workspace:*",
+    "@traces-host/redact-ner": "workspace:*",
+    "smol-toml": "1.9.1",
+    "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.2"
+  },
+  "devDependencies": {
+    "@traces-host/agent-protocol": "workspace:*"
+  }
+}

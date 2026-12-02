@@ -1,17 +1,16 @@
-import { REDACTOR_VERSION } from "@traces-host/redact";
+import { bareVersion, type ClientIdentity, clientHeaderValue } from "@traces-host/sdk";
 
 /** Keep in sync with package.json (checked by test/version.test.ts). */
-export const CLI_VERSION = "0.2.3";
-
-/** "redact@0.1.0" -> "0.1.0" */
-export function bareVersion(tagged: string): string {
-  const at = tagged.lastIndexOf("@");
-  return at >= 0 ? tagged.slice(at + 1) : tagged;
-}
-
-/** Value of the `x-traces-client` header: `cli/<version> redact/<version>`. */
-export function clientHeaderValue(): string {
-  return `cli/${CLI_VERSION} redact/${bareVersion(REDACTOR_VERSION)}`;
-}
+export const CLI_VERSION = "0.3.0";
 
 export const NPM_PACKAGE = "@traces-host/cli";
+
+/** What this CLI reports to traces.host (`x-traces-client`) and names in upgrade errors. */
+export const CLI_CLIENT: ClientIdentity = { version: CLI_VERSION, packageName: NPM_PACKAGE };
+
+export { bareVersion };
+
+/** Value of the `x-traces-client` header: `cli/<version> redact/<version>`. */
+export function cliClientHeader(): string {
+  return clientHeaderValue(CLI_CLIENT);
+}

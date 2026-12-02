@@ -1,6 +1,5 @@
-import type { DevicePrompt } from "../api/oauth.js";
-import { fetchMe, login } from "../core/auth.js";
-import type { CliContext } from "../core/context.js";
+import type { DevicePrompt, TracesContext } from "@traces-host/sdk";
+import { fetchMe, login } from "@traces-host/sdk";
 import { StatusLine } from "../util/prompt.js";
 import { err, out } from "../util/style.js";
 
@@ -28,7 +27,7 @@ export function printDevicePrompt(p: DevicePrompt, opened: boolean | null): void
   );
 }
 
-export async function runLogin(ctx: CliContext, opts: { browser: boolean }): Promise<void> {
+export async function runLogin(ctx: TracesContext, opts: { browser: boolean }): Promise<void> {
   if (ctx.auth.envToken()) {
     process.stderr.write(
       err.yellow("Note: TRACES_TOKEN is set and takes precedence over a stored login.\n"),
@@ -60,7 +59,7 @@ export async function runLogin(ctx: CliContext, opts: { browser: boolean }): Pro
   process.stdout.write(`${out.green("✓")} Logged in${who}. Credentials stored in ${where}.\n`);
 }
 
-export async function runLogout(ctx: CliContext): Promise<void> {
+export async function runLogout(ctx: TracesContext): Promise<void> {
   const r = await ctx.auth.logout();
   if (!r.hadCredentials) process.stdout.write("Not logged in.\n");
   else {
@@ -77,7 +76,7 @@ export async function runLogout(ctx: CliContext): Promise<void> {
     process.stderr.write(err.yellow("TRACES_TOKEN is still set in your environment.\n"));
 }
 
-export async function runWhoami(ctx: CliContext, opts: { json?: boolean }): Promise<void> {
+export async function runWhoami(ctx: TracesContext, opts: { json?: boolean }): Promise<void> {
   const st = await ctx.auth.status();
   const me = await fetchMe(ctx.client);
   await ctx.state.update((s) => {

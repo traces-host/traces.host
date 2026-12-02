@@ -1,0 +1,14 @@
+{
+  "name": "@traces-host/cli-protocol",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The `traces rpc` protocol: JSON-RPC 2.0 over stdio between the traces CLI and other programs (types and constants only).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

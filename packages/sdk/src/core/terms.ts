@@ -1,6 +1,6 @@
 import { type AcceptTermsRequest, Me, ROUTES } from "@traces-host/api-contract";
 import type { ApiClient } from "../api/client.js";
-import { ApiRequestError, CliError, errorReason } from "../api/errors.js";
+import { ApiRequestError, errorReason, TracesError } from "../api/errors.js";
 
 /** Website pages for the legal documents publishing requires (the API and the site share an origin). */
 export interface TermsLinks {
@@ -47,7 +47,7 @@ export async function acceptTerms(
   links: TermsLinks = termsLinks(client.origin),
 ): Promise<Me> {
   if (!version) {
-    throw new CliError(
+    throw new TracesError(
       `The server did not say which Terms version to accept. Accept the Terms at ${links.account} and try again.`,
     );
   }
@@ -60,7 +60,7 @@ export async function acceptTerms(
       e.status === 409 &&
       errorReason(e.details) === "terms_outdated"
     ) {
-      throw new CliError(
+      throw new TracesError(
         `The Terms changed while you were accepting them; nothing was published. ` +
           `Review the current version at ${links.terms} and run the command again.`,
       );

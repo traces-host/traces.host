@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { CliError } from "../api/errors.js";
+import type { TracesContext } from "@traces-host/sdk";
 import {
   CONFIG_KEYS,
   ConfigError,
@@ -10,25 +10,26 @@ import {
   loadRedactConfig,
   parseRedactConfig,
   type RedactConfig,
+  readTextFile,
   type Strength,
   saveRedactConfig,
   serializeRedactConfig,
   setConfigValue,
-} from "../core/config.js";
-import type { CliContext } from "../core/context.js";
-import { readTextFile, writeFileAtomic } from "../util/fs.js";
+  TracesError,
+  writeFileAtomic,
+} from "@traces-host/sdk";
 
-async function load(ctx: CliContext) {
+async function load(ctx: TracesContext) {
   try {
     return await loadRedactConfig(ctx.paths.redactConfig);
   } catch (e) {
     if (e instanceof ConfigError)
-      throw new CliError(`${e.message}\nFix it with \`traces config edit\`.`);
+      throw new TracesError(`${e.message}\nFix it with \`traces config edit\`.`);
     throw e;
   }
 }
 
-export async function runConfigShow(ctx: CliContext): Promise<void> {
+export async function runConfigShow(ctx: TracesContext): Promise<void> {
   const cfg = await load(ctx);
   process.stdout.write(
     `# ${ctx.paths.redactConfig}\n${serializeRedactConfig(cfg)
@@ -39,17 +40,17 @@ export async function runConfigShow(ctx: CliContext): Promise<void> {
   );
 }
 
-export async function runConfigGet(ctx: CliContext, key?: string): Promise<void> {
+export async function runConfigGet(ctx: TracesContext, key?: string): Promise<void> {
   const cfg = await load(ctx);
   if (!key) return runConfigShow(ctx);
   if (!isConfigKey(key))
-    throw new CliError(`Unknown key "${key}" (expected one of: ${CONFIG_KEYS.join(", ")}).`);
+    throw new TracesError(`Unknown key "${key}" (expected one of: ${CONFIG_KEYS.join(", ")}).`);
   const v = formatConfigValue(cfg, key);
   process.stdout.write(v ? `${v}\n` : "");
 }
 
 /** Turning NER on (again) offers every declined download again. */
-async function afterNerChange(ctx: CliContext, enabled: boolean): Promise<void> {
+async function afterNerChange(ctx: TracesContext, enabled: boolean): Promise<void> {
   if (!enabled) return;
   await ctx.state.update((s) => {
     s.nerDeclined = [];
@@ -57,7 +58,7 @@ async function afterNerChange(ctx: CliContext, enabled: boolean): Promise<void> 
 }
 
 /** Choosing a strength explicitly offers its downloads again even if declined before. */
-async function afterStrengthChange(ctx: CliContext, strength: Strength): Promise<void> {
+async function afterStrengthChange(ctx: TracesContext, strength: Strength): Promise<void> {
   const state = await ctx.state.read();
   if (!state.nerDeclined.includes(strength)) return;
   await ctx.state.update((s) => {
@@ -65,13 +66,17 @@ async function afterStrengthChange(ctx: CliContext, strength: Strength): Promise
   });
 }
 
-export async function runConfigSet(ctx: CliContext, key: string, values: string[]): Promise<void> {
+export async function runConfigSet(
+  ctx: TracesContext,
+  key: string,
+  values: string[],
+): Promise<void> {
   const cfg = await load(ctx);
   let next: RedactConfig;
   try {
     next = setConfigValue(cfg, key, values);
   } catch (e) {
-    if (e instanceof ConfigError) throw new CliError(e.message);
+    if (e instanceof ConfigError) throw new TracesError(e.message);
     throw e;
   }
   await saveRedactConfig(ctx.paths.redactConfig, next);
@@ -81,7 +86,7 @@ export async function runConfigSet(ctx: CliContext, key: string, values: string[
 }
 
 export async function runConfigEditList(
-  ctx: CliContext,
+  ctx: TracesContext,
   op: "add" | "remove",
   key: string,
   values: string[],
@@ -91,19 +96,19 @@ export async function runConfigEditList(
   try {
     next = editConfigList(cfg, key, op, values);
   } catch (e) {
-    if (e instanceof ConfigError) throw new CliError(e.message);
+    if (e instanceof ConfigError) throw new TracesError(e.message);
     throw e;
   }
   await saveRedactConfig(ctx.paths.redactConfig, next);
   process.stdout.write(`${key} = ${JSON.stringify(next[key as "deny" | "allow"])}\n`);
 }
 
-export function runConfigPath(ctx: CliContext): void {
+export function runConfigPath(ctx: TracesContext): void {
   process.stdout.write(`${ctx.paths.redactConfig}\n`);
 }
 
 /** Opens redact.toml in $VISUAL/$EDITOR and validates the result. */
-export async function runConfigEdit(ctx: CliContext): Promise<void> {
+export async function runConfigEdit(ctx: TracesContext): Promise<void> {
   const path = ctx.paths.redactConfig;
   if ((await readTextFile(path)) === null) {
     await writeFileAtomic(path, serializeRedactConfig(DEFAULT_CONFIG), {
@@ -117,13 +122,13 @@ export async function runConfigEdit(ctx: CliContext): Promise<void> {
     stdio: "inherit",
     shell: process.platform === "win32" || /\s/.test(editor),
   });
-  if (r.error) throw new CliError(`Could not start editor "${editor}": ${r.error.message}`);
+  if (r.error) throw new TracesError(`Could not start editor "${editor}": ${r.error.message}`);
   const text = (await readTextFile(path)) ?? "";
   try {
     const cfg = parseRedactConfig(text, path);
     await afterNerChange(ctx, cfg.ner);
     process.stdout.write("Saved. redact.toml is valid.\n");
   } catch (e) {
-    throw new CliError(`${(e as Error).message}\nRun \`traces config edit\` again to fix it.`);
+    throw new TracesError(`${(e as Error).message}\nRun \`traces config edit\` again to fix it.`);
   }
 }

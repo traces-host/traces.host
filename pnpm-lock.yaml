@@ -151,6 +151,9 @@ importers:
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract
+      '@traces-host/cli-protocol':
+        specifier: workspace:*
+        version: link:../cli-protocol
     devDependencies:
       tsdown:
         specifier: 0.23.7
@@ -194,6 +197,9 @@ importers:
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract
+      '@traces-host/cli-protocol':
+        specifier: workspace:*
+        version: link:../cli-protocol
       '@traces-host/format':
         specifier: workspace:*
         version: link:../format
@@ -206,6 +212,9 @@ importers:
       '@traces-host/redact-ner':
         specifier: workspace:*
         version: link:../redact-ner
+      '@traces-host/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -225,6 +234,8 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+
+  packages/cli-protocol: {}
 
   packages/core-server:
     dependencies:
@@ -351,6 +362,38 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+
+  packages/sdk:
+    dependencies:
+      '@traces-host/api-contract':
+        specifier: workspace:*
+        version: link:../api-contract
+      '@traces-host/format':
+        specifier: workspace:*
+        version: link:../format
+      '@traces-host/parsers':
+        specifier: workspace:*
+        version: link:../parsers
+      '@traces-host/redact':
+        specifier: workspace:*
+        version: link:../redact
+      '@traces-host/redact-ner':
+        specifier: workspace:*
+        version: link:../redact-ner
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@traces-host/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
+    optionalDependencies:
+      '@napi-rs/keyring':
+        specifier: 2.1.2
+        version: 2.1.2
 
 packages:
 

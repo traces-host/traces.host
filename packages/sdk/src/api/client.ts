@@ -1,7 +1,7 @@
 import { API_PREFIX, ApiError, CLIENT_HEADER } from "@traces-host/api-contract";
 import type { z } from "zod";
+import { type ClientIdentity, clientHeaderValue } from "../identity.js";
 import { debug } from "../util/log.js";
-import { clientHeaderValue } from "../version.js";
 import {
   ApiRequestError,
   errorReason,
@@ -33,6 +33,8 @@ export interface RequestOptions<T> {
 
 export interface ApiClientOptions {
   baseUrl: string;
+  /** Sent in `x-traces-client`; also names the version in upgrade errors. */
+  client: ClientIdentity;
   fetch?: FetchLike;
   tokens?: TokenProvider | null;
 }
@@ -54,9 +56,11 @@ export class ApiClient {
   readonly baseUrl: string;
   readonly fetch: FetchLike;
   readonly tokens: TokenProvider | null;
+  readonly client: ClientIdentity;
 
   constructor(opts: ApiClientOptions) {
     this.baseUrl = normalizeBaseUrl(opts.baseUrl);
+    this.client = opts.client;
     this.fetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.tokens = opts.tokens ?? null;
   }
@@ -113,7 +117,7 @@ export class ApiClient {
     const url = this.url(path, opts.query);
     const headers: Record<string, string> = {
       accept: "application/json",
-      [CLIENT_HEADER]: clientHeaderValue(),
+      [CLIENT_HEADER]: clientHeaderValue(this.client),
     };
     if (token) headers.authorization = `Bearer ${token}`;
     let body: string | undefined;
@@ -149,7 +153,7 @@ export class ApiClient {
       const code = parsed.success ? parsed.data.error.code : `http_${res.status}`;
       const details = parsed.success ? parsed.data.error.details : undefined;
       if (res.status === 426 || code === "upgrade_required")
-        throw new UpgradeRequiredError(new URL(this.baseUrl).host, msg, details);
+        throw new UpgradeRequiredError(new URL(this.baseUrl).host, this.client, msg, details);
       if (res.status === 401) throw new UnauthorizedError(msg);
       if (res.status === 403 && errorReason(details) === "terms_required")
         throw new TermsRequiredError(this.origin, details);

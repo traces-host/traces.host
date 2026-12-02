@@ -8,9 +8,9 @@ import {
   type SessionSummary,
   summarizeSession,
 } from "@traces-host/parsers";
-import { CliError } from "../api/errors.js";
-import { oneLine } from "../util/format.js";
+import { TracesError } from "../api/errors.js";
 import { readJsonFile, writeFileAtomic } from "../util/fs.js";
+import { oneLine } from "../util/text.js";
 import type { DisplayRedactor } from "./display.js";
 import {
   type LocalState,
@@ -185,7 +185,7 @@ export async function resolveSession(
   deps: ResolveDeps = {},
 ): Promise<SessionRef> {
   const id = input.trim();
-  if (!id) throw new CliError("Empty session identifier.");
+  if (!id) throw new TracesError("Empty session identifier.");
 
   // agent:sessionId
   const colon = id.indexOf(":");
@@ -199,7 +199,7 @@ export async function resolveSession(
       const pref = scoped.filter((r) => r.sessionId.toLowerCase().startsWith(rest));
       if (pref.length === 1) return pref[0]!;
       if (pref.length > 1)
-        throw new CliError(`"${input}" matches ${pref.length} sessions:\n${describe(pref)}`);
+        throw new TracesError(`"${input}" matches ${pref.length} sessions:\n${describe(pref)}`);
     }
   }
 
@@ -207,7 +207,7 @@ export async function resolveSession(
   const exact = refs.filter((r) => r.sessionId.toLowerCase() === lower);
   if (exact.length === 1) return exact[0]!;
   if (exact.length > 1) {
-    throw new CliError(
+    throw new TracesError(
       `"${input}" exists for several agents; use agent:id, e.g.\n${describe(exact)}`,
     );
   }
@@ -224,11 +224,11 @@ export async function resolveSession(
       }
       if (matches.length === 1) return matches[0]!;
       if (matches.length > 1) {
-        throw new CliError(
+        throw new TracesError(
           `${input} holds ${matches.length} sessions; pass a session id instead:\n${describe(matches)}`,
         );
       }
-      throw new CliError(
+      throw new TracesError(
         `${input} is not a session file that traces can read (see \`traces list\`).`,
       );
     }
@@ -238,12 +238,14 @@ export async function resolveSession(
     const pref = refs.filter((r) => r.sessionId.toLowerCase().startsWith(lower));
     if (pref.length === 1) return pref[0]!;
     if (pref.length > 1) {
-      throw new CliError(
+      throw new TracesError(
         `"${input}" is ambiguous (${pref.length} sessions); use a longer prefix:\n${describe(pref)}`,
       );
     }
   } else if (!looksLikePath) {
-    throw new CliError(`"${input}" is too short; use at least 4 characters of the session id.`);
+    throw new TracesError(`"${input}" is too short; use at least 4 characters of the session id.`);
   }
-  throw new CliError(`No session matches "${input}". Run \`traces list\` to see local sessions.`);
+  throw new TracesError(
+    `No session matches "${input}". Run \`traces list\` to see local sessions.`,
+  );
 }

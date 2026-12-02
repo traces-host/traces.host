@@ -3,7 +3,6 @@ import { join } from "node:path";
 import type { NerBackend, NerEntity } from "@traces-host/redact";
 import { modelSpec } from "@traces-host/redact-ner";
 import { describe, expect, it, vi } from "vitest";
-import { downloadQuestion } from "../src/commands/common.js";
 import { STRENGTHS } from "../src/core/config.js";
 import {
   combineNerBackends,
@@ -63,33 +62,6 @@ describe("NER models and strengths", () => {
     expect(Object.keys(STRENGTH_INFO).sort()).toEqual([...STRENGTHS].sort());
     expect(strengthInfo("low").models.map((m) => m.key)).toEqual(["small"]);
     expect(strengthInfo("high").models.map((m) => m.key)).toEqual(["small", "large"]);
-  });
-
-  it("asks once for the strength's missing models, warning about the large model's memory", () => {
-    const low = downloadQuestion(strengthInfo("low"), [NER_MODELS.small], null, "/m");
-    expect(low).toContain("Download the low-strength local NER model bert-base-NER (~110 MB");
-    expect(low).not.toContain("memory");
-
-    const both = downloadQuestion(
-      strengthInfo("high"),
-      [NER_MODELS.small, NER_MODELS.large],
-      null,
-      "/m",
-    );
-    expect(both).toContain(
-      "Download the high-strength local NER models bert-base-NER and openai/privacy-filter (~1060 MB",
-    );
-    expect(both).toContain("Together they find");
-    expect(both).toContain("4 GB of memory");
-
-    const onlyLarge = downloadQuestion(strengthInfo("high"), [NER_MODELS.large], 945_152_182, "/m");
-    expect(onlyLarge).toContain(
-      "High strength also needs the local NER model openai/privacy-filter. Download it (901.4 MB",
-    );
-    expect(onlyLarge).toContain("4 GB of memory");
-
-    const onlySmall = downloadQuestion(strengthInfo("high"), [NER_MODELS.small], null, "/m");
-    expect(onlySmall).not.toContain("memory");
   });
 });
 

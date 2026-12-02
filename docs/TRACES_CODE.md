@@ -41,7 +41,7 @@ It still reads `opencode.json` and `.opencode/` in your projects, so your agents
 
 - **One provider.** traces.host chooses the available models and the providers behind them, and can change them at any time. You can't add your own API key or another provider.
 - **No web search.** The web search tool isn't available. Fetching a specific URL still works, and runs from your computer.
-- **No telemetry added.** Traces Code doesn't upload your sessions or code. Only model requests go through traces.host. Commands, file access, URL fetches and MCP traffic run on your computer.
+- **No telemetry added.** Traces Code doesn't upload your sessions or code by itself. Only model requests go through traces.host, and a session is shared only when you run `/traces upload` or `/traces publish`. Commands, file access, URL fetches and MCP traffic run on your computer.
 
 ## Your usage
 
@@ -54,7 +54,7 @@ Usage is measured in US dollars of model cost, at the prices traces.host sets fo
 
 You can check your usage in two places:
 
-- **`/traces`** inside Traces Code shows who you're signed in as, how much of each window you've used and when it resets, your credit, and the command to upload the current session.
+- **`/traces`** inside Traces Code shows who you're signed in as, how much of each window you've used and when it resets, your credit, and how to share the current session.
 - **[Settings → Usage](/settings/usage)** on the website shows the same windows, your credit balance and history, and your requests, tokens and cost by model for the last 7 days.
 
 Traces Code also warns you with a notice when you've used 80% of a window, and again at 100%.
@@ -116,19 +116,33 @@ traces.host records credit activity and flags unusual patterns for review, such 
 
 ## Sharing a session
 
-Traces Code never uploads anything itself. To share a session, use the [`traces` CLI](CLI.md), which redacts it on your machine and uploads it as a private draft:
+Traces Code never uploads anything by itself. To share the session you're in, run one of these inside it:
+
+- **`/traces upload`** uploads it as a private draft that only you can see.
+- **`/traces publish`** publishes it under CC0-1.0, which is what earns credit.
+
+Both run the [`traces` CLI](CLI.md) installed on your computer, which redacts the session there before anything is sent. Install it once (it needs Node.js 22.13 or newer):
 
 ```sh
 npm install -g @traces-host/cli
-traces login
-traces upload <session-id>
 ```
 
-You don't need to look up the session id: run `/traces` in Traces Code and it prints the exact `traces upload` command for the session you're in. Or run `traces` and pick it from the list.
+Then Traces Code walks you through the rest with a few questions:
+
+1. **Sign in.** If the CLI isn't signed in yet, you get a link and a code to sign in to traces.host. Sign in to the same account you use in Traces Code; uploads from another account work but don't earn credit, and the review warns you about it.
+2. **Name detector.** If your redaction settings use the name detector and it isn't downloaded yet, you're asked before it downloads.
+3. **Review.** The CLI redacts the session and you see what it replaced and any risk flags. Choose **Private draft** or **Publish now**. The first time, you also accept the disclaimer. A session where a likely secret survived redaction is blocked and never uploaded.
+4. **Publish.** Publishing asks you to confirm CC0-1.0, and to accept the Terms if you haven't accepted the current version.
+5. **Done.** A notice shows the link to the draft or the published page.
+
+Nothing is uploaded until you've answered. Closing a question cancels the upload. The CLI uses its own sign-in and its own redaction settings (`redact.toml`), so `/traces upload` and `traces upload` in a terminal redact the same way. If the CLI isn't on your `PATH`, set `TRACES_CLI_PATH` to it.
+
+You can also upload from a terminal: run `/traces` to see the exact `traces upload` command for the session you're in, or run `traces` and pick it from the list.
 
 - A session and all its subagents upload as **one trace**.
 - A session that is still running uploads as of its last finished step. Upload it again later to update the same trace.
-- The upload is a private draft. Review it, then publish to earn credit. See [Reviewing and publishing](REVIEWING.md).
+- If the session hasn't changed since you last uploaded it, you get the existing link instead. Publishing a session you only uploaded as a draft uploads it again to publish it.
+- A private draft is visible only to you. Review it, then publish to earn credit. See [Reviewing and publishing](REVIEWING.md).
 
 ## What traces.host sees
 

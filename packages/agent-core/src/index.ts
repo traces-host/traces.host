@@ -1,3 +1,4 @@
+export type * as CliProtocol from "@traces-host/cli-protocol";
 export type * from "./types.js";
 
 import { TracesApi } from "./api.js";
@@ -6,6 +7,19 @@ import { Gateway } from "./gateway.js";
 import type { AgentCore, AgentCoreOptions } from "./types.js";
 import { silentLogger, stripTrailingSlash } from "./util.js";
 
+export {
+  CliExitedError,
+  CliOutdatedError,
+  INSTALL_CLI_COMMAND,
+  LineQueue,
+  type LineTransport,
+  type RequestOptions as CliRequestOptions,
+  TracesCli,
+  TracesCliError,
+  type TracesCliOptions,
+  UPDATE_CLI_COMMAND,
+} from "./cli/client.js";
+export * from "./cli/describe.js";
 export {
   AgentCoreError,
   ApiError,

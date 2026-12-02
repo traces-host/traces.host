@@ -10,11 +10,11 @@ import {
   type TraceStatus,
 } from "@traces-host/api-contract";
 import type { ApiClient } from "../api/client.js";
-import { CliError, NetworkError } from "../api/errors.js";
+import { NetworkError, TracesError } from "../api/errors.js";
 import { sha256Hex } from "../util/hash.js";
 import { debug } from "../util/log.js";
 import type { PreparedTrace } from "./redaction.js";
-import type { StateStore } from "./state.js";
+import type { LocalState, StateStore, UploadRecord } from "./state.js";
 
 const gzip = promisify(gzipCb);
 
@@ -53,13 +53,29 @@ export interface UploadResult {
   collectionIgnored?: boolean;
 }
 
-export class BlockedTraceError extends CliError {
+export class BlockedTraceError extends TracesError {
   override name = "BlockedTraceError";
   constructor(sessionKey: string) {
     super(
       `Refusing to upload ${sessionKey}: redaction verification found values that could not be removed.`,
     );
   }
+}
+
+/**
+ * The earlier upload that uploading `p` again would only repeat, or null when it should be
+ * uploaded. A session counts as unchanged when its unredacted content matches the last upload
+ * (`sourceSha256`), unless `force`, or unless publishing and the last upload was only a draft.
+ */
+export function unchangedUpload(
+  p: Pick<PreparedTrace, "keyHash" | "sourceSha256">,
+  state: LocalState,
+  opts: { publish: boolean; force?: boolean },
+): UploadRecord | null {
+  const prev = state.uploads[p.keyHash];
+  if (!prev || opts.force || prev.sourceSha256 !== p.sourceSha256) return null;
+  if (opts.publish && !prev.published) return null;
+  return prev;
 }
 
 export interface UploadDeps {
@@ -147,7 +163,7 @@ async function putPresigned(
     const text = await res.text().catch(() => "");
     if (res.status >= 500 && attempt < 3) continue;
     debug("PUT error body:", text.slice(0, 500));
-    throw new CliError(`Uploading to storage failed (HTTP ${res.status}).`);
+    throw new TracesError(`Uploading to storage failed (HTTP ${res.status}).`);
   }
 }
 

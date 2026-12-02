@@ -1,4 +1,4 @@
-import type { Env } from "../paths.js";
+import type { Env } from "@traces-host/sdk";
 
 /** Colors are used only on a TTY and never when NO_COLOR is set (https://no-color.org). */
 export function colorEnabled(

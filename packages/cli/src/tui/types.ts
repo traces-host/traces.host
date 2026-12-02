@@ -1,11 +1,16 @@
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
-import type { DevicePrompt } from "../api/oauth.js";
-import type { CollectionChoice } from "../core/collections.js";
-import type { PreparedTrace, StrengthInfo } from "../core/redaction.js";
-import type { DisplaySummary, SessionState } from "../core/sessions.js";
-import type { TermsLinks } from "../core/terms.js";
-import type { UploadProgress, UploadResult } from "../core/upload.js";
+import type {
+  CollectionChoice,
+  DevicePrompt,
+  DisplaySummary,
+  PreparedTrace,
+  SessionState,
+  StrengthInfo,
+  TermsLinks,
+  UploadProgress,
+  UploadResult,
+} from "@traces-host/sdk";
 
 export type NerReadiness = "ready" | "needs-download" | "off";
 

@@ -1,12 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { describeResult, type UploadResult } from "@traces-host/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runConfigEditList, runConfigGet, runConfigSet } from "../src/commands/config.js";
 import { claudeRetentionDays, retentionWarning } from "../src/commands/doctor.js";
 import { runPreview } from "../src/commands/preview.js";
 import { parseCollectionTarget, runPull } from "../src/commands/pull.js";
 import { runUpload } from "../src/commands/upload.js";
-import { describeResult, type UploadResult } from "../src/core/upload.js";
 import {
   json,
   jsonBody,

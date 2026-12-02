@@ -17,6 +17,7 @@ import {
   mockFetch,
   stageFixture,
   stubCollectHints,
+  TEST_CLIENT,
   tempDir,
   testContext,
 } from "./helpers.js";
@@ -130,6 +131,7 @@ describe("upload pipeline", () => {
     const r = await uploadPrepared(prepared, {
       client: new (await import("../src/api/client.js")).ApiClient({
         baseUrl: API,
+        client: TEST_CLIENT,
         fetch: server.fetch,
         tokens: ctx.auth,
       }),
@@ -189,7 +191,12 @@ describe("upload pipeline", () => {
     const server = fakeServer({ statuses: ["published"] });
     const { ApiClient } = await import("../src/api/client.js");
     const r = await uploadPrepared(prepared, {
-      client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+      client: new ApiClient({
+        baseUrl: API,
+        client: TEST_CLIENT,
+        fetch: server.fetch,
+        tokens: ctx.auth,
+      }),
       state: ctx.state,
       publish: true,
       sleep: async () => {},
@@ -216,7 +223,12 @@ describe("upload pipeline", () => {
     const { ApiClient } = await import("../src/api/client.js");
     let t = 0;
     const r = await uploadPrepared(prepared, {
-      client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+      client: new ApiClient({
+        baseUrl: API,
+        client: TEST_CLIENT,
+        fetch: server.fetch,
+        tokens: ctx.auth,
+      }),
       state: ctx.state,
       publish: false,
       now: () => t,
@@ -247,7 +259,12 @@ describe("upload pipeline", () => {
     };
     await expect(
       uploadPrepared(blocked, {
-        client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+        client: new ApiClient({
+          baseUrl: API,
+          client: TEST_CLIENT,
+          fetch: server.fetch,
+          tokens: ctx.auth,
+        }),
         state: ctx.state,
         publish: false,
       }),
@@ -262,7 +279,12 @@ describe("upload pipeline", () => {
     const { ApiClient } = await import("../src/api/client.js");
     await expect(
       uploadPrepared(prepared, {
-        client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+        client: new ApiClient({
+          baseUrl: API,
+          client: TEST_CLIENT,
+          fetch: server.fetch,
+          tokens: ctx.auth,
+        }),
         state: ctx.state,
         publish: false,
       }),
@@ -355,7 +377,12 @@ describe("Traces Code sessions", () => {
     const server = fakeServer();
     const { ApiClient } = await import("../src/api/client.js");
     await uploadPrepared(prepared, {
-      client: new ApiClient({ baseUrl: API, fetch: server.fetch, tokens: ctx.auth }),
+      client: new ApiClient({
+        baseUrl: API,
+        client: TEST_CLIENT,
+        fetch: server.fetch,
+        tokens: ctx.auth,
+      }),
       state: ctx.state,
       publish: false,
       sleep: async () => {},

@@ -1,9 +1,14 @@
 import type { AgentId } from "@traces-host/format";
-import type { CliContext } from "../core/context.js";
-import { RedactionContext } from "../core/redaction.js";
-import { type DisplaySummary, discover, SummaryCache, sessionState } from "../core/sessions.js";
+import type { TracesContext } from "@traces-host/sdk";
+import {
+  type DisplaySummary,
+  discover,
+  mapPool,
+  RedactionContext,
+  SummaryCache,
+  sessionState,
+} from "@traces-host/sdk";
 import { compactNumber, pad, relativeTime } from "../util/format.js";
-import { mapPool } from "../util/pool.js";
 import { out } from "../util/style.js";
 
 export interface ListOptions {
@@ -12,7 +17,7 @@ export interface ListOptions {
   limit?: number;
 }
 
-export async function runList(ctx: CliContext, opts: ListOptions): Promise<void> {
+export async function runList(ctx: TracesContext, opts: ListOptions): Promise<void> {
   const config = await ctx.loadConfig();
   const state = await ctx.state.read();
   const rctx = new RedactionContext(config, state.githubUsername, null);

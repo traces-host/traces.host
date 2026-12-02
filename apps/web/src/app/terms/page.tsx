@@ -388,10 +388,12 @@ export default function TermsPage() {
           that source code.
         </li>
         <li>
-          Traces Code does not upload your sessions. To share one, upload it with the CLI (
-          <See id="cli" />
-          ). The rules in <See id="publishing-cc0" /> and <See id="draft-review" /> then apply, as
-          for any other agent.
+          Traces Code does not upload your sessions by itself. To share one, upload it with the CLI
+          (<See id="cli" />
+          ), either yourself or by asking Traces Code to run your installed CLI with{" "}
+          <code>/traces upload</code> or <code>/traces publish</code>. The rules in{" "}
+          <See id="publishing-cc0" /> and <See id="draft-review" /> then apply, as for any other
+          agent.
         </li>
       </ul>
       <h3>Free inference</h3>

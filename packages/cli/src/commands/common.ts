@@ -1,18 +1,18 @@
 import type { Me } from "@traces-host/api-contract";
 import type { RedactionReport } from "@traces-host/redact";
-import { fetchMe } from "../core/auth.js";
-import type { Strength } from "../core/config.js";
-import type { CliContext } from "../core/context.js";
+import type { Strength, TracesContext } from "@traces-host/sdk";
 import {
   approxMb,
+  fetchMe,
   formatCounts,
   loadNer,
   type NerModelInfo,
   type PreparedTrace,
   RedactionContext,
+  rememberUsername,
   type StrengthInfo,
   strengthInfo,
-} from "../core/redaction.js";
+} from "@traces-host/sdk";
 import { formatBytes } from "../util/format.js";
 import { confirm, isInteractive, StatusLine } from "../util/prompt.js";
 import { err } from "../util/style.js";
@@ -36,7 +36,7 @@ export interface RedactionSetupOptions {
 
 /** Loads redact.toml, the GitHub username hint and (optionally) the local NER backend. */
 export async function setupRedaction(
-  ctx: CliContext,
+  ctx: TracesContext,
   opts: RedactionSetupOptions,
 ): Promise<RedactionContext> {
   const config = await ctx.loadConfig();
@@ -45,11 +45,7 @@ export async function setupRedaction(
   if (opts.fetchGithub) {
     const me = opts.me ?? (await fetchMe(ctx.client));
     githubUsername = me.username;
-    if (state.githubUsername !== me.username) {
-      await ctx.state.update((s) => {
-        s.githubUsername = me.username;
-      });
-    }
+    await rememberUsername(ctx.state, me.username);
   }
   const strength = opts.strength ?? config.strength;
   const info = strengthInfo(strength);

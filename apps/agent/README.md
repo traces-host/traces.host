@@ -46,7 +46,9 @@ We don't keep a copy of OpenCode here. The fork is:
 | `provider.ts` | The `traces` provider from `core.gateway.catalog()`, through the anthropic-compatible package: limits, reasoning variants, vision, cost and the default model. The last catalog is cached in plugin storage. |
 | `signing.ts` | `http.request` hook for the `traces` provider: points each request at the gateway's infer URL, swaps the API key for the gateway token and signs the exact body bytes with the request's root session (a subagent's requests carry its root's id; `SessionRoots` in agent-core walks `parentID` and caches the answer). The response (and streaming) is untouched. |
 | `status.ts` | User-facing status as TUI toasts: inference switched off or back on, usage at 80% and 100% of a window with the reset time, "Using credit ($X left)" (at most once per session an hour) and "Credit used up". Usage is checked after a root session's turn, at most once a minute. |
-| `command.ts` | `/traces`: the account, the 5-hour and weekly windows, credit, and the `traces upload <root session>` command that uploads the session with the traces CLI. |
+| `command.ts` | `/traces`: the account, the 5-hour and weekly windows, credit, and how to share the session (`/traces upload`, `/traces publish`, or the `traces upload <root session>` command). `/traces upload` and `/traces publish` hand off to `upload.ts` and return at once; `/traces help` lists the subcommands. |
+| `cli.ts` | Finds the user's installed traces CLI (`TRACES_CLI_PATH`, else `traces` on `PATH`) and starts `traces rpc --api <TracesCore.apiUrl>` with upstream's `AppProcess` spawner, as agent-core's `LineTransport`: stdin from a queue, stdout lines into a `LineQueue`, the last 20 stderr lines kept for errors. Closing the scope sends `shutdown`, waits up to 2 s, then kills the child. |
+| `upload.ts` | One upload or publish, forked into the plugin's scope (one at a time per root session): connect, sign the CLI in if needed (device link in a form, compared with the agent's account), offer the NER model download, `prepare` the root session, then a review form (draft or publish, the disclaimer the first time, CC0 when publishing) and a Terms form when publishing needs one, and `upload` with throttled progress toasts. Consent RPCs are sent only for answers the user gave. The CLI redacts; Traces Code never sees the trace. |
 
 **Status surfacing.** The server publishes `tui.toast.show` events on the session's Location, which the TUI already
 renders (`packages/tui/src/app.tsx`, `event.on("tui.toast.show", …)`). Every message is also logged. Upstream has no
@@ -65,6 +67,11 @@ tables the way upstream's session export does, skipping messages still in progre
 uploads as of its last finished step. A root session and all its subagents are one trace whose `sourceKeyHash` is
 `sha256("traces-code:" + rootSessionId)`, the same key `signing.ts` sends as `x-tc-session`; credit for a published
 trace joins on it.
+
+`/traces upload` and `/traces publish` drive the same CLI through `traces rpc` (JSON-RPC over stdio, types in
+[`@traces-host/cli-protocol`](../../packages/cli-protocol)), with the client in agent-core's `src/cli/`. The fork never
+parses, redacts or uploads a session itself, and it doesn't pass its own API key to the CLI: the CLI uses its own
+sign-in.
 
 `fixtures/traces-code/schema.sql` pins those tables' `CREATE` statements (from upstream's
 `packages/core/src/database/schema.gen.ts`) and a hash of `packages/schema/src/session-message.ts`, the message shapes
@@ -93,7 +100,7 @@ reports every failing patch.
 
 The agent-core bundle imports nothing at runtime but Node built-ins (its `tsdown.config.ts` enforces this), so it needs
 nothing from `node_modules` in a compiled binary. `prepare.mjs` rebuilds it only when agent-core's own sources change.
-After editing a package it bundles (agent-protocol or api-contract), run `pnpm --filter @traces-host/agent-core build`
+After editing a package it bundles (agent-protocol, api-contract or cli-protocol), run `pnpm --filter @traces-host/agent-core build`
 first.
 
 **Dependencies.** `.upstream` needs upstream's `node_modules` to typecheck or run tests. Rather than a second
