@@ -39,6 +39,7 @@ import type {
   RiskFlag,
   VerificationFinding,
 } from "./types.js";
+import { literalCheck } from "./verify-literal.js";
 import { REDACTOR_VERSION } from "./version.js";
 
 const NATURAL_FIELDS = new Set<StringContext["field"]>([
@@ -415,6 +416,9 @@ function verify(trace: Trace, r: Redactor): VerificationFinding[] {
     for (const s of subs) names(s.messages, s.subagents);
   };
   names(trace.messages, trace.subagents);
+  // Independent of the scanner above: identity literals and home paths anywhere in the trace.
+  for (const f of literalCheck(trace, r.opts.hints, r.trusted))
+    if (findings.length < 200) findings.push(f);
   return findings;
 }
 

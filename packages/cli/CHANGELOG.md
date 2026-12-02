@@ -22,6 +22,9 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   argument's name says so, phone and Social Security numbers).
 - Redaction: text shaped like a placeholder (`[REDACTED_X: …]`) no longer hides what's inside
   it; only placeholders the redactor created are skipped.
+- Redaction: the check before upload also blocks when your identity details (home directory,
+  project folder, username, emails, name, git owners, deny-list terms) or anyone's home path
+  survive anywhere in the trace, using a plain-text search independent of the detectors.
 
 ## 0.3.0
 

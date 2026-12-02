@@ -12,7 +12,7 @@ import type { CompiledHints } from "./hints.js";
 
 const HOME_RE =
   /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home|export(?:\/|\\\/|%2F)home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)(?:Users|Documents and Settings)(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?![A-Za-z0-9._-]*[A-Za-z0-9_-])/gi;
-const NON_USER_HOMES = new Set([
+export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "shared",
   "linuxbrew",
   "user",

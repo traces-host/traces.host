@@ -7,7 +7,7 @@ Coding-agent sessions are full of things that must never be published: API keys,
 ## Where redaction happens
 
 1. **In the CLI.** The `traces` CLI converts each session to the [trace format](FORMAT.md) and redacts it on your computer. The raw session never leaves your machine. Run `traces preview <session>` to see exactly what would be uploaded.
-2. **A second check, still in the CLI.** After redacting, the CLI scans the result again. If anything that looks like a real secret survived, the upload is **blocked** and the CLI shows you what it found. Nothing is sent.
+2. **A second check, still in the CLI.** After redacting, the CLI checks the result again. If anything that looks like a real secret, or any of your identity details, survived, the upload is **blocked** and the CLI shows you what it found. Nothing is sent.
 3. **On the server.** The server checks that the upload is a valid trace with a redaction summary, then stores it as the CLI produced it. It runs no detectors of its own, so anything the CLI missed stays until you remove it. The one thing the server does add: text you redacted by hand on an earlier version of the trace is redacted again in every new upload of that session.
 4. **By you.** The draft page highlights every placeholder and lists the CLI's risk flags. Select anything that was missed and click **Redact selection**. See [Reviewing and publishing](REVIEWING.md#redacting-what-was-missed).
 
@@ -160,7 +160,7 @@ Alongside the redacted trace, the CLI uploads risk flags: notes about what deser
 | `read_sensitive_file` | high | Output of a sensitive file or command was removed. |
 | `many_secrets` | high | 10 or more secrets were redacted. |
 | `private_key` | high | A private key block was redacted. |
-| `verification_failed` | high | Something that looks like a secret survived redaction. The upload is blocked. |
+| `verification_failed` | high | Something that looks like a secret, one of your identity details, or a home-directory path survived redaction. The upload is blocked. |
 | `ner_not_run` | high | NER didn't run (its model isn't downloaded, you declined the download, or it can't run on your computer), so names of people and organizations may remain. The trace can only be uploaded as a draft, and publishing it on the website asks you to confirm you checked it for names. |
 | `ner_failed` | high | The NER model failed while redacting. Treated like `ner_not_run`. |
 | `secrets_found` | warn | 1 to 9 secrets were redacted. |
@@ -192,7 +192,7 @@ Change settings with `traces config`, for example `traces config add deny "Acme 
 
 - **Unusual secrets slip through.** Custom token formats, secrets split across lines or built by string concatenation, and encoded values (base64, hex dumps) can evade the rules and the randomness check.
 - **NER is imperfect.** It misses some names, especially unusual ones and names inside code, and sometimes redacts ordinary words. It doesn't scan plain tool output.
-- **The final check is narrow.** The scan that blocks uploads only looks for high-confidence secrets with known formats. Names, random-looking tokens and personal data never block an upload; they rely on the first pass and your review.
+- **The final check looks for known things only.** Two checks can block an upload. One re-runs the detectors and blocks on high-confidence secrets with known formats and on your identity details. The other is independent of the detectors: it searches every string, argument key and number of the trace, as plain text, for your home directory, project folder, username (4+ characters; shorter or very common ones only inside `/Users/<name>` and `/home/<name>`), emails, full name, git owners, GitHub username and deny-list terms, and for any home-directory path like `/home/<name>/` left behind. Names of other people, random-looking tokens and other personal data never block an upload; they rely on the first pass and your review.
 - **There is no server-side safety net.** Redaction runs once, in the CLI. If NER is off or failed to load, or your CLI is out of date, nothing on the server makes up for it.
 - **The server can't prove a trace was redacted.** traces.host accepts uploads only from the traces CLI, refuses CLIs and redactor versions below its minimum, and checks the redactor version recorded inside each trace. All of that is reported by the client: a modified client can skip redaction entirely and still claim a current version, and the server can't tell.
 - **Code is not treated as secret.** Proprietary source code, business logic, database schemas and internal APIs are kept unless they match a rule or your deny list.

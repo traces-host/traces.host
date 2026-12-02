@@ -7,6 +7,7 @@ import {
   redactTrace,
   verifyTrace,
 } from "../src/index.js";
+import { literalCheck } from "../src/verify-literal.js";
 import { assistant, hints, rand, texts, tool, trace, user } from "./helpers.js";
 
 const H = hints({
@@ -307,12 +308,76 @@ describe("verifyTrace", () => {
   it("reports remaining leaks with masked previews only", () => {
     const tok = ghToken();
     const f = verifyTrace(trace([user(`leak ${tok} and jmarlow`)]), { hints: H });
-    expect(f.map((x) => x.category).sort()).toEqual(["secret", "username"]);
+    expect(f.map((x) => x.category).sort()).toEqual(["identity", "secret", "username"]);
     for (const x of f) {
       expect(x.preview).not.toContain(tok);
       expect(x.preview).toMatch(/…\(\d+ chars\)$/);
-      expect(x.field).toBe("user_text");
     }
+    expect(f.map((x) => x.field)).toEqual([
+      "user_text",
+      "user_text",
+      "messages[0].content[0].text",
+    ]);
+  });
+
+  it("blocks identity literals and home paths anywhere, independently of the scanner", () => {
+    const t = trace([user("ok")]);
+    const m = t.messages[0]!;
+    if (m.role === "user")
+      m.content.push({ type: "image", omitted: true, mime: "image/png; jmarlow" });
+    const f = verifyTrace(t, { hints: H });
+    expect(f).toEqual([
+      {
+        category: "identity",
+        rule: "literal-username",
+        field: "messages[0].content[1].mime",
+        preview: "j…(7 chars)",
+      },
+    ]);
+    // Anyone's home directory, not just the uploader's.
+    const g = verifyTrace(trace([user("logs in /home/alice/app and /Users/Shared/x")]), {
+      hints: H,
+    });
+    expect(g.map((x) => [x.rule, x.preview])).toEqual([["literal-home-path", "/h…(11 chars)"]]);
+  });
+
+  it("catches what a walker missed: an argument key left as it was", async () => {
+    const r = await redactTrace(trace(tool("Task", "other", { notes: "x" }, "ok")), {
+      hints: H,
+      mode: "client",
+    });
+    expect(literalCheck(r.trace, H, new Set())).toEqual([]);
+    // Simulates the walker skipping keys (as before R2): the scanner never sees the key.
+    const call = r.trace.messages[0]!;
+    if (call.role === "assistant" && call.content[0]!.type === "tool_call")
+      call.content[0]!.arguments["/Users/jmarlow/code/rocket/a.ts"] = 1;
+    const field = "messages[0].content[0].arguments./Use…(31 chars) (key)";
+    expect(literalCheck(r.trace, H, new Set()).map((x) => [x.rule, x.field])).toEqual([
+      ["literal-project-root", field],
+      ["literal-home-dir", field],
+      ["literal-username", field],
+      ["literal-home-path", field],
+    ]);
+  });
+
+  it("doesn't block clean text that merely resembles identity details", () => {
+    const hints2 = {
+      ...H,
+      usernames: ["admin", "claude"],
+      homeDirs: ["/Users/admin"],
+      allow: ["jmarlow-oss"],
+    };
+    const t = trace([
+      user("admin panel at /home/runner/work/ and C:\\Users\\Public\\x"),
+      user("jmarlowe and xjmarlow are other people; see jmarlow-oss"),
+    ]);
+    // Structural fields the redactor writes itself are not session text.
+    expect(t.source.agent).toBe("claude-code");
+    expect(literalCheck(t, hints2, new Set())).toEqual([]);
+    // A common-word username is still checked in its home-directory form.
+    expect(
+      literalCheck(trace([user("cd /Users/admin/x")]), hints2, new Set()).map((x) => x.rule),
+    ).toEqual(["literal-home-dir", "literal-home-path"]);
   });
 });
 
