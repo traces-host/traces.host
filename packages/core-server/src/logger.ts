@@ -1,15 +1,36 @@
-import { type DestinationStream, type Logger, pino } from "pino";
+import { type DestinationStream, type LogFn, type Logger, pino } from "pino";
 
 export type { Logger };
+
+/** An `error` or `fatal` log line, handed to `CreateLoggerOptions.onError`. */
+export interface ErrorLogEntry {
+  level: "error" | "fatal";
+  /** The line's message, if any. */
+  msg: string | undefined;
+  /** The `err` (or `error`) field, unserialized. Absent when the line carries no error. */
+  err: unknown;
+  /** Every other field of the line and of the logger's bindings (`child({ reqId })`). */
+  fields: Record<string, unknown>;
+}
 
 export interface CreateLoggerOptions {
   level?: string;
   name?: string;
   /** Where lines go (stdout by default). Tests pass a collector. */
   destination?: DestinationStream;
+  /**
+   * Called for every `error` and `fatal` line that passes the level filter, before it is
+   * written; services pass their error reporter here. Must not log at `error` itself (that
+   * would loop). Anything it throws is swallowed.
+   */
+  onError?: (entry: ErrorLogEntry) => void;
 }
 
+const PINO_ERROR = 50;
+const PINO_FATAL = 60;
+
 export function createLogger(opts: CreateLoggerOptions = {}): Logger {
+  const onError = opts.onError;
   const options = {
     name: opts.name ?? "traces-host",
     level: opts.level ?? "info",
@@ -20,8 +41,51 @@ export function createLogger(opts: CreateLoggerOptions = {}): Logger {
     },
     // SQL parameters carry trace text (drafts included): errors are scrubbed before logging.
     serializers: { err: safeError, error: safeError, cause: safeError },
+    ...(onError
+      ? {
+          hooks: {
+            logMethod(this: Logger, args: unknown[], method: LogFn, level: number) {
+              if (level >= PINO_ERROR) {
+                try {
+                  onError(errorLogEntry(this, args, level >= PINO_FATAL ? "fatal" : "error"));
+                } catch {
+                  // Reporting must never break logging.
+                }
+              }
+              (method as (...a: unknown[]) => void).apply(this, args);
+            },
+          },
+        }
+      : {}),
   };
   return opts.destination ? pino(options, opts.destination) : pino(options);
+}
+
+/** Splits pino's call arguments (`(obj, msg)`, `(err, msg)` or `(msg)`) into an entry. */
+function errorLogEntry(logger: Logger, args: unknown[], level: "error" | "fatal"): ErrorLogEntry {
+  const [first, second] = args;
+  const fields: Record<string, unknown> = {};
+  try {
+    Object.assign(fields, logger.bindings());
+  } catch {
+    // bindings() is always there on a pino logger; stay safe anyway.
+  }
+  let err: unknown;
+  let msg: string | undefined;
+  if (typeof first === "string") {
+    msg = first;
+  } else if (isErrorLike(first)) {
+    err = first;
+    msg = typeof second === "string" ? second : undefined;
+  } else if (first !== null && typeof first === "object") {
+    const obj = first as Record<string, unknown>;
+    for (const [key, value] of Object.entries(obj)) {
+      if ((key === "err" || key === "error") && err === undefined) err = value;
+      else fields[key] = value;
+    }
+    msg = typeof second === "string" ? second : undefined;
+  }
+  return { level, msg, err, fields };
 }
 
 /** Logger that drops everything (default for tests). */
@@ -41,6 +105,19 @@ const DROPPED_KEYS = new Set(["params", "parameters", "args", "detail", "where"]
 export function scrubErrorMessage(message: string): string {
   const i = message.indexOf(PARAMS_MARKER);
   return i === -1 ? message : message.slice(0, i) + PARAMS_REDACTED;
+}
+
+/**
+ * Both message rules `safeError` applies: the `params:` cut, and blanked quoted values when
+ * `code` is a Postgres data exception. Used again by the error tracker on ingest.
+ */
+export function scrubErrorText(message: string, code?: unknown): string {
+  return scrubDriverMessage(scrubErrorMessage(message), code);
+}
+
+/** Error fields `safeError` never keeps, because they can hold query values. */
+export function isValueField(key: string): boolean {
+  return DROPPED_KEYS.has(key);
 }
 
 /** The stack's first lines repeat the message (parameters included); keep only the frames. */

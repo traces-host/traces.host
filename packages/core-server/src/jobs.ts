@@ -1,3 +1,4 @@
+import { checkBucketCanary } from "./ops/canary.js";
 import { JOB_NAMES, type JobName, type JobPayloads } from "./queue/jobs.js";
 import type { Services } from "./services/index.js";
 
@@ -20,6 +21,7 @@ export function createJobRunner(s: Services): JobRunner {
     "ranking.hot-refresh": () => s.ranking.refreshHotScores(),
     cleanup: () => s.cleanup.run(),
     "github.refresh": (d) => s.users.refreshGithubAge(d.userId),
+    "ops.canary": () => checkBucketCanary(s.ctx.blobs),
     "pricing.recompute": async (d) => {
       const r = await s.pricing.recomputeStale({ afterId: d.afterId ?? null });
       // One batch per job keeps each run short; the next batch is a fresh job.

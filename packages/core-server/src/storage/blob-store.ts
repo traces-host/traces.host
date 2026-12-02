@@ -66,6 +66,11 @@ export interface BlobStore {
   list(prefix: string): Promise<ListedBlob[]>;
   presignPut(key: string, opts: PresignPutOptions): Promise<PresignedPut>;
   presignGet(key: string, opts: PresignGetOptions): Promise<string>;
+  /**
+   * Checks the bucket itself exists and answers (HeadBucket). Throws BucketNotFoundError when
+   * it is gone. Used by readiness and the bucket canary (docs/plans/BETA_READINESS_PLAN.md I3).
+   */
+  ping(): Promise<void>;
 }
 
 export class BlobNotFoundError extends Error {

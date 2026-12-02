@@ -23,6 +23,7 @@ export {
   createDb,
   type Database,
   type Executor,
+  pingDb,
   type Schema,
   type Transaction,
 } from "./db/client.js";
@@ -50,6 +51,17 @@ export type {
   VoteRow,
 } from "./db/schema.js";
 export * as schema from "./db/schema.js";
+// error reporting (apps/errors is the tracker)
+export {
+  buildEvent,
+  createErrorReporter,
+  type ErrorReporter,
+  type ErrorReporterOptions,
+  errorReporterFromEnv,
+  type IngestEventInput,
+  parseStack,
+  type ReportContext,
+} from "./errors/index.js";
 export {
   AppError,
   badRequest,
@@ -85,13 +97,21 @@ export { DEFAULT_LIMITS, type Limits } from "./limits.js";
 export {
   type CreateLoggerOptions,
   createLogger,
+  type ErrorLogEntry,
   type Logger,
   safeError,
   scrubErrorMessage,
+  scrubErrorText,
   silentLogger,
 } from "./logger.js";
 // api-contract mappers
 export * from "./mappers.js";
+export {
+  CANARY_KEY,
+  CanaryError,
+  checkBucketCanary,
+  writeCanarySentinel,
+} from "./ops/canary.js";
 export * from "./queue/index.js";
 // ranking
 export { RANKING, RATE_LIMITS, SEARCH_RANKING } from "./ranking/constants.js";

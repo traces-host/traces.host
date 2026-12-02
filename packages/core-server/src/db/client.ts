@@ -1,4 +1,4 @@
-import type { ExtractTablesWithRelations } from "drizzle-orm";
+import { type ExtractTablesWithRelations, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -36,6 +36,11 @@ export function createDb(
   });
   const db = drizzle(client, { schema });
   return { db: db as unknown as Database, close: () => client.end({ timeout: 5 }) };
+}
+
+/** `select 1`: readiness checks (docs/plans/BETA_READINESS_PLAN.md I3). */
+export async function pingDb(db: Executor): Promise<void> {
+  await db.execute(sql`select 1`);
 }
 
 export { schema };
