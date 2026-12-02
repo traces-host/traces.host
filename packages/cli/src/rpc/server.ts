@@ -8,7 +8,7 @@ import {
   type RpcNotification,
   type RpcSuccess,
 } from "@traces-host/cli-protocol";
-import { ApiRequestError, debug, TracesError } from "@traces-host/sdk";
+import { ApiRequestError, debug, NerRequiredForPublishError, TracesError } from "@traces-host/sdk";
 import { ZodError } from "zod";
 
 /** What a method handler gets besides its params. */
@@ -39,6 +39,7 @@ const KNOWN_NAMES = new Set<RpcErrorName>([
   "TermsRequiredError",
   "ConsentRequiredError",
   "BlockedTraceError",
+  "NerRequiredForPublishError",
   "NetworkError",
   "ApiRequestError",
   "DeviceFlowError",
@@ -61,6 +62,16 @@ export function toRpcError(err: unknown, signal?: AbortSignal): RpcError {
   }
   if (err instanceof ProtocolError)
     return { code: err.rpcCode, message: err.message, data: { name: "ProtocolError" } };
+  if (err instanceof NerRequiredForPublishError)
+    return {
+      code: RPC_ERROR.nerRequired,
+      message: err.message,
+      data: {
+        name: "NerRequiredForPublishError",
+        exitCode: err.exitCode,
+        nerStatus: err.nerStatus,
+      },
+    };
   if (err instanceof TracesError) {
     const name = KNOWN_NAMES.has(err.name as RpcErrorName)
       ? (err.name as RpcErrorName)

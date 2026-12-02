@@ -223,7 +223,11 @@ function prepared(
     json: "{}",
     contentSha256: "c",
     sourceSha256: "s",
+    redactionFingerprint: "f".repeat(64),
     warnings: [],
+    nerStatus: "loaded",
+    nerOptOut: false,
+    nerStrength: "low",
     ...over,
   };
 }
@@ -633,6 +637,44 @@ describe("Terms acceptance in the TUI", () => {
     await type(ui.stdin, KEYS.enter);
     await tick(50);
     expect(deps.acceptTerms).not.toHaveBeenCalled();
+    expect(uploaded).toEqual(["sess-0000:true"]);
+    ui.unmount();
+  });
+
+  it("disables Publish with an explanation when name detection didn't run", async () => {
+    const { deps, uploaded } = termsDeps(async () => null);
+    deps.prepare = async (r) =>
+      prepared(r, `Redacted ${r.sessionId}`, { nerStatus: "not-downloaded" });
+    const ui = render(wrap(<App deps={deps} />));
+    await tick(200);
+    await type(ui.stdin, " ", KEYS.enter);
+    await tick(50);
+    await type(ui.stdin, KEYS.enter);
+    await tick(30);
+    const f = ui.lastFrame()!;
+    expect(f).toContain("Publish is unavailable: name detection didn't run");
+    expect(f).toContain("its model isn't downloaded");
+    expect(f).toContain("--download-ner");
+    expect(f).toContain("› Private draft");
+    expect(f).not.toContain("toggle draft/publish");
+    await type(ui.stdin, KEYS.tab);
+    await tick(20);
+    expect(ui.lastFrame()).toContain("› Private draft");
+    await type(ui.stdin, KEYS.enter);
+    await tick(50);
+    expect(deps.termsToAccept).not.toHaveBeenCalled();
+    expect(uploaded).toEqual(["sess-0000:false"]);
+    ui.unmount();
+  });
+
+  it("allows Publish when name detection was turned off on purpose", async () => {
+    const { deps, uploaded } = termsDeps(async () => null);
+    deps.prepare = async (r) =>
+      prepared(r, `Redacted ${r.sessionId}`, { nerStatus: "disabled", nerOptOut: true });
+    const ui = await toOptions(deps);
+    expect(ui.lastFrame()).not.toContain("Publish is unavailable");
+    await type(ui.stdin, KEYS.enter);
+    await tick(50);
     expect(uploaded).toEqual(["sess-0000:true"]);
     ui.unmount();
   });

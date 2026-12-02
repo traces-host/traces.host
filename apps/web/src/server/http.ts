@@ -6,11 +6,14 @@ import {
   type BucketSpec,
   badRequest,
   parseClientHeader,
+  rateLimited,
   type Services,
   toApiError,
 } from "@traces-host/core-server";
 import type { z } from "zod";
 import { webEnv } from "./env";
+import { type ErrorContext, reportError } from "./error-sink";
+import { LocalTokenBuckets } from "./local-rate-limit";
 
 export const NO_STORE = { "cache-control": "private, no-store" } as const;
 
@@ -24,8 +27,11 @@ export function noContent(): Response {
   return new Response(null, { status: 204, headers: NO_STORE });
 }
 
-/** `{ error: { code, message, details? } }` with the right status (+ Retry-After for 429). */
-export function errorResponse(err: unknown): Response {
+/**
+ * `{ error: { code, message, details? } }` with the right status (+ Retry-After for 429).
+ * Unexpected errors (500s that aren't AppErrors) are logged and reported once, with `ctx`.
+ */
+export function errorResponse(err: unknown, ctx: ErrorContext = {}): Response {
   const { status, body } = toApiError(err);
   const headers = new Headers(NO_STORE);
   if (status === 429) {
@@ -34,7 +40,7 @@ export function errorResponse(err: unknown): Response {
       headers.set("retry-after", String(Math.max(1, Math.ceil(ms / 1000))));
   }
   if (status >= 500 && !(err instanceof AppError)) {
-    console.error("[api] unhandled error", err);
+    reportError(err, { label: "[api] unhandled error", ...ctx });
   }
   return Response.json(body, { status, headers });
 }
@@ -86,24 +92,51 @@ export function checkClientVersion(req: Request): void {
   );
 }
 
+/**
+ * Upload endpoints accept only the traces CLI (or a program built on its SDK), which redacts on the
+ * user's machine and says so in `x-traces-client: cli/<ver> redact/<ver>`. Anything else gets 426
+ * so a script calling the API directly can't skip the version gate by leaving the header out. The
+ * header can still be forged; processing also checks the trace's own redactor version.
+ */
+export function requireClientHeader(req: Request): void {
+  const info = parseClientHeader(req.headers.get(CLIENT_HEADER));
+  if (info.clientVersion?.startsWith("cli/") && info.redactorVersion) return;
+  throw new AppError(
+    "upgrade_required",
+    "Uploads must come from the traces CLI (npm i -g @traces-host/cli@latest), which redacts traces on your machine",
+    { details: { reason: "client_required", header: CLIENT_HEADER } },
+  );
+}
+
 type RouteContext<P> = { params: Promise<P> };
 type Handler<P> = (req: Request, ctx: RouteContext<P>) => Promise<Response>;
 
 /**
  * Wraps a route handler: client-version gate (426), AppError → JSON error, unknown → 500.
- * `skipVersionCheck` keeps bootstrap endpoints (cli/config) reachable by outdated clients.
+ * `skipVersionCheck` keeps bootstrap endpoints (cli/config) reachable by outdated clients;
+ * `requireClient` answers 426 to requests without a traces CLI `x-traces-client` header.
  */
 export function route<P = Record<string, never>>(
   fn: Handler<P>,
-  opts: { skipVersionCheck?: boolean } = {},
+  opts: { skipVersionCheck?: boolean; requireClient?: boolean } = {},
 ): Handler<P> {
   return async (req, ctx) => {
     try {
+      if (opts.requireClient) requireClientHeader(req);
       if (!opts.skipVersionCheck) checkClientVersion(req);
       return await fn(req, ctx);
     } catch (err) {
-      return errorResponse(err);
+      return errorResponse(err, requestContext(req));
     }
+  };
+}
+
+/** Method, path and request id (set by proxy.ts) for logs and error reports. */
+export function requestContext(req: Request): ErrorContext {
+  return {
+    method: req.method,
+    path: new URL(req.url).pathname,
+    reqId: req.headers.get("x-request-id"),
   };
 }
 
@@ -163,7 +196,11 @@ export function clientIp(req: Request): string {
   return req.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-/** Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits. */
+/**
+ * Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits.
+ * A `null` limit is not configured yet and doesn't limit anything; the owner sets the value
+ * (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
   vote: { capacity: 600, refillPerSec: 600 / 86_400 },
@@ -172,16 +209,53 @@ export const IP_RATE_LIMITS = {
   deviceStart: { capacity: 10, refillPerSec: 10 / 3600 },
   devicePoll: { capacity: 120, refillPerSec: 1 },
   deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
-} as const satisfies Record<string, BucketSpec>;
+  /** Download conversions that aren't cached yet (parsed in the web process), W1. */
+  convert: null as BucketSpec | null,
+  // In-process buckets (limitByIpLocal), W2.
+  /** GET /traces (search). */
+  search: null as BucketSpec | null,
+  /** GET /collections/search. */
+  collectionSearch: null as BucketSpec | null,
+  /**
+   * GET /traces/:id/content: a request needs 1 token. Sending a trace then also takes 1 token per
+   * `bytesPerToken` of the stored (gzipped) blob, so large traces use up the allowance faster.
+   */
+  content: null as (BucketSpec & { bytesPerToken: number }) | null,
+} as const satisfies Record<string, BucketSpec | null>;
 
 export type IpAction = keyof typeof IP_RATE_LIMITS;
 
 export async function limitByIp(services: Services, req: Request, action: IpAction): Promise<void> {
-  await services.rateLimit.consumeOrThrow(
-    `ip:${action}:${clientIp(req)}`,
-    1,
-    IP_RATE_LIMITS[action],
-  );
+  const spec: BucketSpec | null = IP_RATE_LIMITS[action];
+  if (!spec) return;
+  await services.rateLimit.consumeOrThrow(`ip:${action}:${clientIp(req)}`, 1, spec);
+}
+
+/** Actions limited in process by `limitByIpLocal` instead of the Postgres limiter. */
+export type LocalIpAction = "search" | "collectionSearch" | "content";
+
+/** Process-wide buckets behind `limitByIpLocal` (tests clear them). */
+export const localIpBuckets = new LocalTokenBuckets(10_000);
+
+/**
+ * Like `limitByIp`, for hot anonymous reads: an in-process LRU token bucket instead of a
+ * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2).
+ */
+export function limitByIpLocal(req: Request, action: LocalIpAction, cost = 1): void {
+  const spec: BucketSpec | null = IP_RATE_LIMITS[action];
+  if (!spec || cost <= 0) return;
+  const r = localIpBuckets.consume(`${action}:${clientIp(req)}`, cost, spec);
+  if (!r.allowed) throw rateLimited(r.retryAfterMs);
+}
+
+/**
+ * The size-weighted part of a local limit: deducts `cost` after the request was let through
+ * (the bucket may go into debt, so the next requests wait). Never throws.
+ */
+export function chargeIpLocal(req: Request, action: LocalIpAction, cost: number): void {
+  const spec: BucketSpec | null = IP_RATE_LIMITS[action];
+  if (!spec) return;
+  localIpBuckets.charge(`${action}:${clientIp(req)}`, cost, spec);
 }
 
 /** Wants JSON instead of a redirect (CLI and fetch clients). */

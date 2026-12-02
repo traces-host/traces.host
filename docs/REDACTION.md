@@ -7,7 +7,7 @@ Coding-agent sessions are full of things that must never be published: API keys,
 ## Where redaction happens
 
 1. **In the CLI.** The `traces` CLI converts each session to the [trace format](FORMAT.md) and redacts it on your computer. The raw session never leaves your machine. Run `traces preview <session>` to see exactly what would be uploaded.
-2. **A second check, still in the CLI.** After redacting, the CLI scans the result again. If anything that looks like a real secret survived, the upload is **blocked** and the CLI shows you what it found. Nothing is sent.
+2. **A second check, still in the CLI.** After redacting, the CLI checks the result again. If anything that looks like a real secret, or any of your identity details, survived, the upload is **blocked** and the CLI shows you what it found. Nothing is sent.
 3. **On the server.** The server checks that the upload is a valid trace with a redaction summary, then stores it as the CLI produced it. It runs no detectors of its own, so anything the CLI missed stays until you remove it. The one thing the server does add: text you redacted by hand on an earlier version of the trace is redacted again in every new upload of that session.
 4. **By you.** The draft page highlights every placeholder and lists the CLI's risk flags. Select anything that was missed and click **Redact selection**. See [Reviewing and publishing](REVIEWING.md#redacting-what-was-missed).
 
@@ -15,7 +15,7 @@ Nothing is sent to a third party at any step. The name-detection models run loca
 
 ## What is detected
 
-The redactor looks at every string in the trace: prompts, replies, reasoning, tool arguments and tool output, in the main conversation and in subagents. All detectors run together, and where two matches overlap, the more specific one wins.
+The redactor looks at every string in the trace: prompts, replies, reasoning, tool arguments and tool output, in the main conversation and in subagents. In tool arguments that includes object keys (a path or an email used as a key is redacted like any value) and integers of 7 or more digits (see the card, phone and SSN notes below). All detectors run together, and where two matches overlap, the more specific one wins.
 
 ### Your identity
 
@@ -57,23 +57,28 @@ Values that only look like secrets are left alone: `true`, `null`, `$VARIABLES`,
 
 Secrets without a known format are caught by how random they look (their entropy). A long, mixed string of letters, digits and symbols is redacted. The bar is lower next to words like `token`, `secret` or `password` on the same line. UUIDs, lockfile integrity hashes, Docker image digests, Go module sums, data URIs and asset file hashes are recognized and kept.
 
+Plain hexadecimal strings look less random, so they get their own rule: 32 or 48+ hex characters standing as a value (after `=`, `:`, `Bearer` or an opening quote, as in `?key=…` or `X-Api: …`) are redacted, unless the line just before names a hash or an id (`sha`, `md5`, `hash`, `digest`, `checksum`, `commit`, `etag`, `integrity`, `object`, `uuid`, `guid`, `id`, `requestId`). 40-character hex strings are left to the git SHA rule.
+
 ### Personal data
 
 | Detector | Notes |
 | --- | --- |
 | Emails | Except reserved example domains and bot `noreply` addresses. |
-| Phone numbers | Except fictional ranges like 555-01xx. |
+| Phone numbers | Except fictional ranges like 555-01xx. An integer in tool arguments (a JSON number) counts only when its argument's name says phone, mobile, fax and the like: four in ten 10-digit numbers are valid phone numbers. |
 | IP addresses | Public addresses only. Private, loopback, link-local and documentation ranges, and well-known public DNS resolvers like 8.8.8.8 and 1.1.1.1, are kept. |
 | MAC addresses | |
-| Credit card numbers | Checked with the Luhn algorithm and the card brand. Public test numbers are kept. |
-| US Social Security numbers | |
+| Credit card numbers | Checked with the Luhn algorithm and the card brand, also as integers in tool arguments. Public test numbers are kept. |
+| US Social Security numbers | As an integer in tool arguments, only when its argument's name says SSN or tax id. |
 | IBANs | Checksum-verified. Official example IBANs are kept. |
 | GPS coordinates | |
 | Street addresses | |
+| Names in git output | `Author:` and `Commit:` lines and trailers like `Co-authored-by:` and `Signed-off-by:`, anywhere. In the output of git commands, also `git blame`, `git shortlog` and `user.name=` lines. Bots, `noreply` addresses and Claude co-authors are kept. |
 
 ### Paths and infrastructure
 
 - **Your project folder** becomes `/workspace/project`. Set `keep_project_name = true` to keep the folder's name (`/workspace/<name>`).
+- **Other folders the session ran in**, such as a git worktree outside the project (`~/.t3/worktrees/<repo>/…`) or a checkout under `/srv`, become `/workspace/project-2`, `/workspace/project-3`… (with `keep_project_name`, `/workspace/<name>`, numbered if two share a name). Claude Code, Codex and Pi record these; folders inside the project or inside another such folder stay part of it.
+- **Server and mount folders**: the first folder under `/srv`, `/opt`, `/data`, `/mnt`, `/media`, `/Volumes` and `/var/www` often names a client, company or person (`/srv/clientco/app`), so it's replaced (`/srv/[REDACTED_PATH_1]/app`), unless it names software or a convention (`/opt/homebrew`, `/var/www/html`, `/mnt/c`, `/Volumes/Macintosh HD`, …; the list is `PUBLIC_ROOT_SEGMENTS` in `packages/redact/src/detect/paths.ts`).
 - **Home directories**, yours or anyone else's, become `~`.
 - **Internal hostnames** under `.local`, `.internal`, `.corp`, `.lan`, `.intranet`, `.home.arpa` and similar private suffixes are replaced. So is the domain of your own email address, if it isn't a public mail provider.
 - **Git remotes**: the owner and repository name become `GIT_OWNER` and `GIT_REPO` placeholders, and a private git host is replaced too.
@@ -94,6 +99,9 @@ High strength runs both models and redacts what either one finds. It needs both 
 
 - Session, request and message ids are not kept. Tool call ids become `call_1`, `call_2`…, and subagent ids `agent_1`, `agent_2`…
 - Timestamps keep only the day the session started. Message times become offsets from the start.
+- The agent's version is kept only when it looks like a version number (`2.3.1`, `0.46.0-alpha.3`), and an image's media type only in `image/png` form; anything else becomes empty. A kept version is scanned like any other text.
+- Model ids lose account parts: a fine-tune `ft:gpt-4o-mini:<org>:<name>:<id>` becomes `ft:gpt-4o-mini`, a Bedrock ARN keeps only the model or profile after the last `/`, and cloud resource names (`projects/<project>/…/models/<model>`, `accounts/<account>/models/<model>`) keep only the model. Fireworks' public `accounts/fireworks/models/…` ids are kept as written. What's left is scanned like any other text, so a model name you chose yourself is redacted only if a detector or your deny list matches it.
+- Tool names are only checked against your identity details and deny list, with one exception: in an MCP tool name `mcp__<server>__<tool>`, the server name is replaced (`mcp__[REDACTED_MCP_SERVER_1]__query`) unless it's a public server such as `github`, `playwright`, `context7`, `filesystem`, `linear`, `sentry`, `slack` or `notion` (the full list is `PUBLIC_MCP_SERVERS` in `packages/redact/src/detect/names.ts`). claude.ai connectors of those servers (`claude_ai_Slack`) and Claude Code plugin servers whose plugin and server are both public (`plugin_playwright_playwright`) are kept too. OpenCode names MCP tools without a prefix, so there the server name can't be told apart and only your identity details and deny list apply; add a private server's name to your deny list.
 - Git branch names are never read into the trace. (A branch name you typed in a prompt is just text, and is redacted only if a detector matches it.)
 
 ## Placeholders
@@ -109,6 +117,8 @@ Every redacted value is replaced by a typed placeholder:
 The name says what kind of value was there. The number tells values of the same kind apart: within one trace, the same value always gets the same placeholder, and different values get different numbers. A conversation that mentions the same email ten times still reads coherently, and you can tell that `[REDACTED_PERSON_1]` and `[REDACTED_PERSON_2]` are two different people.
 
 The mapping from values to placeholders exists only in memory while the CLI redacts. Original values are never stored, logged or uploaded.
+
+Only placeholders the redactor created are skipped when it scans. Text that merely looks like one, such as `[REDACTED_NOTE: /Users/ann/acme]` typed into a prompt or printed by a tool, is scanned like any other text, so whatever it contains is still redacted.
 
 ### Shapes
 
@@ -158,13 +168,14 @@ Alongside the redacted trace, the CLI uploads risk flags: notes about what deser
 | `read_sensitive_file` | high | Output of a sensitive file or command was removed. |
 | `many_secrets` | high | 10 or more secrets were redacted. |
 | `private_key` | high | A private key block was redacted. |
-| `verification_failed` | high | Something that looks like a secret survived redaction. The upload is blocked. |
+| `verification_failed` | high | Something that looks like a secret, one of your identity details, or a home-directory path survived redaction. The upload is blocked. |
+| `ner_not_run` | high | NER didn't run (its model isn't downloaded, you declined the download, or it can't run on your computer), so names of people and organizations may remain. The trace can only be uploaded as a draft, and publishing it on the website asks you to confirm you checked it for names. |
+| `ner_failed` | high | The NER model failed while redacting. Treated like `ner_not_run`. |
 | `secrets_found` | warn | 1 to 9 secrets were redacted. |
 | `high_entropy_near_keyword` | warn | A random-looking value next to a word like "token" was redacted. |
 | `ner_persons` | warn | NER found names of people. |
-| `ner_failed` | warn | The NER model failed to run. |
 | `identity_hints_missing` | warn | The CLI couldn't collect your identity details, so usernames and paths may be missed. |
-| `ner_disabled` | info | NER didn't run, so names of people and organizations may remain. |
+| `ner_disabled` | info | You turned NER off (`--no-ner` or `ner = false`), so names of people and organizations may remain. |
 | `ner_budget_exceeded` | info | The trace had more text than NER scans (about 2 MB), so some text was checked by rules only. |
 | `deny_terms` | info | Terms from your deny list were redacted. |
 | `tool_results_truncated` | info | Some tool output was longer than 64 KB and was cut. |
@@ -189,8 +200,9 @@ Change settings with `traces config`, for example `traces config add deny "Acme 
 
 - **Unusual secrets slip through.** Custom token formats, secrets split across lines or built by string concatenation, and encoded values (base64, hex dumps) can evade the rules and the randomness check.
 - **NER is imperfect.** It misses some names, especially unusual ones and names inside code, and sometimes redacts ordinary words. It doesn't scan plain tool output.
-- **The final check is narrow.** The scan that blocks uploads only looks for high-confidence secrets with known formats. Names, random-looking tokens and personal data never block an upload; they rely on the first pass and your review.
+- **The final check looks for known things only.** Two checks can block an upload. One re-runs the detectors and blocks on high-confidence secrets with known formats, on your identity details and on an MCP server name that isn't public. The other is independent of the detectors: it searches every string, argument key and number of the trace, as plain text, for your home directory, project folder (and the other folders the session ran in), username (4+ characters; shorter or very common ones only inside `/Users/<name>` and `/home/<name>`), emails, full name, git owners, GitHub username and deny-list terms, and for any home-directory path like `/home/<name>/` left behind. Names of other people, random-looking tokens and other personal data never block an upload; they rely on the first pass and your review.
 - **There is no server-side safety net.** Redaction runs once, in the CLI. If NER is off or failed to load, or your CLI is out of date, nothing on the server makes up for it.
+- **The server can't prove a trace was redacted.** traces.host accepts uploads only from the traces CLI, refuses CLIs and redactor versions below its minimum, and checks the redactor version recorded inside each trace. All of that is reported by the client: a modified client can skip redaction entirely and still claim a current version, and the server can't tell.
 - **Code is not treated as secret.** Proprietary source code, business logic, database schemas and internal APIs are kept unless they match a rule or your deny list.
 - **Context can identify you.** A trace can reveal who you are or what you work on without containing any single sensitive value, for example through a distinctive bug in a known product.
 - **Truncation is not redaction.** Tool output longer than 64 KB is cut, but the first 64 KB is kept and redacted like everything else. Tool arguments, such as the content of a large file write, are not truncated.

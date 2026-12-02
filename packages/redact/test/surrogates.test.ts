@@ -325,7 +325,8 @@ describe("recall corpus with surrogates", async () => {
     for (const [i, r] of results.entries()) {
       const { trace: out } = applySurrogates(r.trace, { seed: `corpus-${i}` });
       expect(parseTrace(out).ok).toBe(true);
-      const text = allText(out);
+      // The redaction block's shape and surrogate maps are keyed by placeholder by design.
+      const text = allText({ ...out, redaction: undefined });
       expect(text).not.toMatch(/\[REDACTED_/);
       for (const p of corpus.plants)
         for (const v of p.values) {

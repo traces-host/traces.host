@@ -233,13 +233,15 @@ describe("repo-style collections API", () => {
       sha256: "b".repeat(64),
       collectionId: c.id,
     };
-    const ok = await call(createUpload, "/api/v1/uploads", { method: "POST", body });
+    const headers = { "x-traces-client": "cli/0.3.0 redact/0.2.0" };
+    const ok = await call(createUpload, "/api/v1/uploads", { method: "POST", headers, body });
     expect(ok.status).toBe(201);
     expect(CreateUploadResponse.parse(ok.body).collectionId).toBe(c.id);
 
     signInAs("clerk_other");
     const denied = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
+      headers,
       body: { ...body, sourceKeyHash: "c".repeat(64) },
     });
     expect(denied.status).toBe(404);

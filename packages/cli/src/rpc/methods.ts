@@ -17,10 +17,12 @@ import {
   DISCLAIMER_TEXT,
   describeResult,
   type NerStatus,
+  nerRequiredForPublish,
   type PreparedTrace,
   type RedactionContext,
   type RedactionSettings,
   STRENGTHS,
+  sameUploadContent,
   strengthInfo,
   type Traces,
 } from "@traces-host/sdk";
@@ -240,14 +242,19 @@ export function createRpcMethods(opts: RpcMethodsOptions): {
           field: f.field,
           preview: f.preview,
         })),
-        ner: { status: loaded.ner, backend: trace.report.ner.backend },
+        ner: {
+          status: loaded.ner,
+          backend: trace.report.ner.backend,
+          optOut: trace.nerOptOut,
+        },
+        nerRequiredForPublish: nerRequiredForPublish(trace),
         warnings: [...loaded.warnings, ...trace.warnings.slice(0, 5)],
         previous: previous
           ? {
               traceId: previous.traceId,
               published: Boolean(previous.published),
               uploadedAt: previous.uploadedAt,
-              sameContent: previous.sourceSha256 === trace.sourceSha256,
+              sameContent: sameUploadContent(previous, trace),
             }
           : null,
       };

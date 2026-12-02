@@ -71,6 +71,17 @@ export class TracesCliError extends AgentCoreError {
   }
 }
 
+/**
+ * `upload` with `publish: true` was refused because name detection didn't run on the prepared
+ * trace and the user didn't opt out (`RPC_ERROR.nerRequired`). See `nerRequiredForm`.
+ */
+export function isNerRequiredError(err: unknown): err is TracesCliError {
+  return (
+    err instanceof TracesCliError &&
+    (err.rpcCode === RPC_ERROR.nerRequired || err.rpcName === "NerRequiredForPublishError")
+  );
+}
+
 /** The traces CLI is too old to serve `traces rpc` at this protocol version. */
 export class CliOutdatedError extends AgentCoreError {
   override name = "CliOutdatedError";

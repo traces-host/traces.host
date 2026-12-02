@@ -3,6 +3,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
@@ -161,6 +162,18 @@ export class S3BlobStore implements BlobStore {
       };
     } catch (err) {
       if (isNotFound(err)) return null;
+      throw err;
+    }
+  }
+
+  async ping(): Promise<void> {
+    try {
+      await this.#send(new HeadBucketCommand({ Bucket: this.bucket }));
+    } catch (err) {
+      // HEAD has no error body: a missing bucket is a bare 404 (NotFound), never NoSuchBucket.
+      if (err instanceof S3ServiceException && err.$metadata?.httpStatusCode === 404) {
+        throw new BucketNotFoundError(this.bucket);
+      }
       throw err;
     }
   }

@@ -35,7 +35,8 @@ import {
   type TestContext,
   uploadTrace,
 } from "../src/testing.js";
-import { DecompressedTooLargeError, gunzipGuarded } from "../src/util/gzip.js";
+import { DecompressedTooLargeError, gunzipGuarded, gunzipLimited } from "../src/util/gzip.js";
+import { createSemaphore } from "../src/util/semaphore.js";
 
 describe("cleanup", () => {
   let t: TestContext;
@@ -249,6 +250,44 @@ describe("storage", () => {
     const ok = await gunzipGuarded(Readable.from([gz]), 2_000_000);
     expect(ok.data.length).toBe(1_000_000);
     expect(ok.compressedBytes).toBe(gz.length);
+  });
+
+  it("streaming gunzip passes data through and errors past the limit", async () => {
+    const gz = gzipSync(Buffer.alloc(1_000_000, 1));
+    const chunks: Buffer[] = [];
+    for await (const c of gunzipLimited(Readable.from([gz]), 1_000_001)) chunks.push(c as Buffer);
+    expect(Buffer.concat(chunks).equals(Buffer.alloc(1_000_000, 1))).toBe(true);
+    const tooBig = async () => {
+      for await (const _ of gunzipLimited(Readable.from([gz]), 100_000)) {
+        /* drain */
+      }
+    };
+    await expect(tooBig()).rejects.toBeInstanceOf(DecompressedTooLargeError);
+  });
+
+  it("a semaphore runs one task at a time and frees its permit on failure", async () => {
+    const sem = createSemaphore(1);
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    const first = sem.run(async () => {
+      order.push("first:start");
+      await new Promise<void>((r) => {
+        releaseFirst = r;
+      });
+      order.push("first:end");
+      throw new Error("boom");
+    });
+    const second = sem.run(async () => {
+      order.push("second");
+      return 2;
+    });
+    await Promise.resolve();
+    expect(sem.waiting).toBe(1);
+    releaseFirst();
+    await expect(first).rejects.toThrow("boom");
+    expect(await second).toBe(2);
+    expect(order).toEqual(["first:start", "first:end", "second"]);
+    expect(sem.waiting).toBe(0);
   });
 });
 

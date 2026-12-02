@@ -2,6 +2,7 @@ import "server-only";
 import { isAppError } from "@traces-host/core-server";
 import { notFound, redirect } from "next/navigation";
 import { requireAdminUser, requireSessionUser } from "./auth";
+import { reportError } from "./error-sink";
 
 /**
  * Page-level error mapping: not_found/forbidden → 404 (private things don't reveal they exist),
@@ -23,7 +24,7 @@ export async function orNotFound<T>(p: Promise<T>, returnTo?: string): Promise<T
 /** Reads a server action/form error into a user-facing message. */
 export function actionError(err: unknown): string {
   if (isAppError(err)) return err.message;
-  console.error("[action] unexpected error", err);
+  reportError(err, { label: "[action] unexpected error" });
   return "Something went wrong. Please try again.";
 }
 

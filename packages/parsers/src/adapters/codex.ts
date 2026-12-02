@@ -24,7 +24,7 @@ import { isRecord, num, parseJsonl, statSafe, str, toMs, walkFiles } from "../ut
 import { type KindTable, toolArguments, toolKind } from "../util/tools.js";
 import { Warnings } from "../util/warnings.js";
 import { readFirstLine, readMaybeZstd } from "../util/zstd.js";
-import { type AdapterImpl, addExtra, firstPromptLine } from "./common.js";
+import { type AdapterImpl, addExtra, firstPromptLine, otherRoots } from "./common.js";
 
 /** Codex tool name (bare or `namespace.name`) → normalized kind. */
 export const CODEX_TOOL_KINDS: KindTable = {
@@ -247,8 +247,13 @@ function homeFromPath(path: string): string {
 }
 
 async function readRecords(path: string, w: Warnings): Promise<Rec[]> {
-  const { text: raw, complete } = await readMaybeZstd(path);
-  if (!complete) w.add("partial-file", "codex rollout is truncated (still being written?)");
+  const { text: raw, complete, truncated } = await readMaybeZstd(path);
+  if (truncated)
+    w.add(
+      "partial-file",
+      "codex rollout is larger than the session size limit (TRACES_MAX_SESSION_MB); only its beginning was read",
+    );
+  else if (!complete) w.add("partial-file", "codex rollout is truncated (still being written?)");
   return parseJsonl(raw, w, "rollout");
 }
 
@@ -351,6 +356,8 @@ interface Converted {
   extraUsage: Usage | null;
   meta: Rec | null;
   spawns: SpawnCall[];
+  /** Every `cwd` in session_meta and turn_context records. */
+  cwds: string[];
 }
 
 /** Converts rollout records (response_item based) into canonical messages. */
@@ -415,9 +422,14 @@ export function convertCodex(
   };
 
   let sawMeta = false;
+  const cwds = new Set<string>();
   for (const r of recs) {
     const type = str(r.type);
     const p = isRecord(r.payload) ? r.payload : {};
+    if (type === "session_meta" || type === "turn_context") {
+      const cwd = str(p.cwd);
+      if (cwd) cwds.add(cwd);
+    }
     const md = isRecord(r.metadata) ? r.metadata : {};
     const t = absTime(toMs(r.timestamp));
     if (!type || !KNOWN_TOP.has(type)) {
@@ -605,7 +617,7 @@ export function convertCodex(
     }
     return true;
   });
-  return { messages, extraUsage, meta: ownMeta, spawns };
+  return { messages, extraUsage, meta: ownMeta, spawns, cwds: [...cwds] };
 }
 
 interface LoadedThread {
@@ -644,12 +656,14 @@ async function loadSubagents(
   spawns: SpawnCall[],
   index: ThreadIndex,
   w: Warnings,
+  cwds: string[] = [],
 ): Promise<Subagent[]> {
   const out: Subagent[] = [];
   const used = new Set<string>();
   for (const child of children) {
     const loaded = await loadThread(child.threadId, index, true, w);
     if (!loaded) continue;
+    cwds.push(...loaded.conv.cwds);
     const { agentType, taskName } = spawnInfo(loaded.meta);
     // Link to the spawn_agent call by task name; fall back to spawn order.
     let call = spawns.find(
@@ -662,7 +676,7 @@ async function loadSubagents(
       isRecord(loaded.meta.source.subagent.thread_spawn);
     if (!call && isSpawned) call = spawns.find((s) => !used.has(s.callId));
     if (call) used.add(call.callId);
-    const nested = await loadSubagents(child.children, loaded.conv.spawns, index, w);
+    const nested = await loadSubagents(child.children, loaded.conv.spawns, index, w, cwds);
     const messages = loaded.conv.messages;
     out.push({
       id: child.threadId,
@@ -705,7 +719,8 @@ async function parse(ref: SessionRef): Promise<ParseResult> {
   const loaded = await loadThread(threadId, index, false, w);
   if (!loaded) throw new Error(`codex: no rollout found for ${ref.sessionId}`);
   const children = knownChildren ?? childTree(index, threadId);
-  const subagents = await loadSubagents(children, loaded.conv.spawns, index, w);
+  const subCwds: string[] = [];
+  const subagents = await loadSubagents(children, loaded.conv.spawns, index, w, subCwds);
   const meta = loaded.meta;
   const trace = finalizeTrace({
     agent: "codex",
@@ -714,11 +729,13 @@ async function parse(ref: SessionRef): Promise<ParseResult> {
     subagents,
     extraUsage: loaded.conv.extraUsage,
   });
+  const projectRoot = str(meta?.cwd) ?? ref.projectPath;
   return {
     trace,
     warnings: w.list(),
     sessionKey: `codex:${ref.sessionId}`,
-    projectRoot: str(meta?.cwd) ?? ref.projectPath,
+    projectRoot,
+    extraRoots: otherRoots([...loaded.conv.cwds, ...subCwds], projectRoot),
   };
 }
 

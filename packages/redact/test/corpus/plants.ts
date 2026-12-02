@@ -25,16 +25,36 @@ export interface Plant {
   text: string;
   /** Preferred placement. */
   where?: "user" | "assistant" | "tool_result" | "tool_args";
+  /** Tool-call arguments to plant instead of `{ file_path, content: text }` (implies tool_args). */
+  args?: Record<string, unknown>;
+  /** Shell command whose output `text` is (implies tool_result). */
+  command?: string;
+  /** Tool name for the call that carries the plant (implies tool_args). */
+  toolName?: string;
+  /** Model id of the assistant message that carries the plant (implies assistant). */
+  model?: string;
 }
 
 const j = (...parts: string[]) => parts.join("");
 
-type Gen = (r: Rng) => { values: string[]; text: string; where?: Plant["where"] };
+type Gen = (r: Rng) => Omit<Plant, "group" | "kind">;
 
 const pemBody = (r: Rng, lines: number) =>
   Array.from({ length: lines }, () => r.str(B64, 64)).join("\n");
 
 export const SECRET_GENERATORS: Record<string, Gen> = {
+  hex_query_key: (r) => {
+    const v = r.hex(32);
+    return { values: [v], text: `curl "https://api.weatherly.io/v2/forecast?q=Lisbon&key=${v}"` };
+  },
+  hex_header_key: (r) => {
+    const v = r.hex(32);
+    return { values: [v], text: `X-Api: ${v}` };
+  },
+  hex_quoted_key: (r) => {
+    const v = r.hex(r.pick([48, 64]));
+    return { values: [v], text: `const client = new Client("${v}");` };
+  },
   anthropic: (r) => {
     const v = j("sk-", "ant-", "api03-", r.str(B64URL, 93), "AA");
     return { values: [v], text: `export ANTHROPIC_API_KEY=${v}` };
@@ -321,11 +341,24 @@ export const SECRET_GENERATORS: Record<string, Gen> = {
     const v = r.mixed(32);
     return { values: [v], text: `x-api-key: ${v}` };
   },
+  token_as_key: (r) => {
+    const v = j("gh", "p_", r.mixed(36));
+    return {
+      values: [v],
+      text: `tokens keyed by value: ${v}`,
+      args: { tokens: { [v]: { scopes: ["repo"] } } },
+    };
+  },
   age_key: (r) => {
     const v = j("AGE-SECRET-", "KEY-1", r.str("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58));
     return { values: [v], text: `# created: 2026-01-01\n${v}` };
   },
 };
+
+const personName = (r: Rng) =>
+  // Not in the surrogate name lists, so a synthetic replacement can't coincide with a plant.
+  `${r.pick(["Xiomara", "Bartholomew", "Thaddeus", "Radomir", "Ottoline", "Quillon"])} ${r.pick(["Ferreira-Vasquez", "Abernathy", "Zubrowski", "Vantongeren", "Ruiz-Okoro", "Brennagh"])}`;
+const slug = (name: string) => name.toLowerCase().replace(/ /g, ".");
 
 export const PII_GENERATORS: Record<string, Gen> = {
   email: (r) => {
@@ -406,6 +439,62 @@ export const PII_GENERATORS: Record<string, Gen> = {
     const lon = (r.next() * 300 - 150).toFixed(5);
     return { values: [lat, lon], text: `{"lat": ${lat}, "lng": ${lon}}` };
   },
+  email_as_key: (r) => {
+    const v = `${r.str(LOWER, 5)}.${r.str(LOWER, 6)}@${r.pick(["fastmail.com", "proton.me", "gmail.com"])}`;
+    return { values: [v], text: `reviewer ${v}`, args: { reviewers: { [v]: "approved" } } };
+  },
+  card_as_number: (r) => {
+    const v = luhnComplete(r.pick(["4", "51", "55"]), 16, r);
+    return { values: [v], text: `card ${v}`, args: { customer: { card_number: Number(v) } } };
+  },
+  phone_as_number: (r) => {
+    const v = `${r.pick(["415", "212", "646", "312"])}${r.int(234, 987)}${r.str(DIGITS, 4)}`;
+    return { values: [v], text: `phone ${v}`, args: { contact: { phone: Number(v) } } };
+  },
+  intl_phone_as_number: (r) => {
+    const v = `4930${r.int(2000000, 8999999)}`;
+    return { values: [v], text: `mobile ${v}`, args: { mobile: Number(v), notify: true } };
+  },
+  ssn_as_number: (r) => {
+    const v = `${r.int(100, 665)}${r.int(10, 99)}${r.int(1000, 9999)}`;
+    return { values: [v], text: `ssn ${v}`, args: { applicant: { ssn: Number(v) } } };
+  },
+  git_log_people: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `commit ${r.hex(40)}\nAuthor: ${a} <${slug(a)}@${r.pick(["fastmail.com", "acmeco.io"])}>\nDate:   Tue Nov 18 10:00:00 2026 +0000\n\n    Fix the retry race\n\n    Co-authored-by: ${b} <${slug(b)}@proton.me>\n    Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>`,
+      command: "git log -3",
+    };
+  },
+  git_trailer: (r) => {
+    const a = personName(r);
+    return { values: [a], text: `Signed-off-by: ${a} <${slug(a)}@uni-hamburg.de>` };
+  },
+  git_blame_people: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `^${r.hex(7)} (${a} 2026-11-20 10:00:00 +0000 12) const delay = 1000;\n${r.hex(8)} (${a} 2026-11-21 09:12:40 -0500 13) retry(fn);`,
+      command: "git blame src/http.ts",
+    };
+  },
+  git_shortlog_people: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `    ${r.int(10, 99)}\t${a}\n     ${r.int(1, 9)}\t${b}`,
+      command: "git shortlog -sn",
+    };
+  },
+  git_config_name: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `core.editor=vim\nuser.name=${a}\npull.rebase=true`,
+      command: "git config --list",
+    };
+  },
   address: (r) => {
     const v = `${r.int(10, 9999)} ${r.pick(["Maple", "Oak", "Cedar", "Willow", "Lakeview", "Sunset"])} ${r.pick(["Street", "Avenue", "Road", "Drive", "Lane"])}`;
     return { values: [v], text: `Ship it to ${v}, Springfield, IL 62704` };
@@ -423,6 +512,8 @@ export const IDENTITY = {
   email: "jamie.doakes@doakesworks.io",
   gitOwner: "doakesworks",
   deny: "Project Kestrel",
+  /** A worktree the session also ran in (outside the project root). */
+  worktree: "/Users/jdoakes/.t3/worktrees/falcon-api/t3-9",
 };
 
 export const HINT_GENERATORS: Record<string, Gen> = {
@@ -494,10 +585,97 @@ export const HINT_GENERATORS: Record<string, Gen> = {
     values: ["doakesworks"],
     text: "Opened https://github.com/doakesworks/falcon-api/pull/12",
   }),
+  path_as_key: () => ({
+    values: ["/Users/jdoakes", "jdoakes"],
+    text: "per-file results",
+    args: {
+      results: {
+        "/Users/jdoakes/code/falcon-api/src/server.ts": "ok",
+        "/Users/jdoakes/Downloads/notes.txt": "skipped",
+      },
+    },
+  }),
+  email_hint_as_key: () => ({
+    values: ["jamie.doakes@doakesworks.io"],
+    text: "assignees",
+    args: { assignees: { "jamie.doakes@doakesworks.io": { role: "owner" } } },
+  }),
+  worktree_root: () => ({
+    values: ["/Users/jdoakes", "worktrees/falcon-api/t3-9"],
+    text: "cd /Users/jdoakes/.t3/worktrees/falcon-api/t3-9 && pnpm test",
+  }),
+  server_root: () => ({
+    values: ["quillmont-health"],
+    text: "Deployed to /srv/quillmont-health/api/releases/42 on the box.",
+  }),
+  opt_company_root: () => ({
+    values: ["quillmont"],
+    text: "export PATH=/opt/quillmont/bin:$PATH",
+  }),
+  mount_user: () => ({
+    values: ["quillmont-nas"],
+    text: "tar -xf /mnt/quillmont-nas/backups/db.tar",
+  }),
+  private_mcp_server: () => ({
+    values: ["quillfeather-ledger"],
+    text: "post the entry",
+    toolName: "mcp__quillfeather-ledger__post_entry",
+    args: { amount: "12.50" },
+  }),
+  private_mcp_plugin_server: () => ({
+    values: ["quillfeather"],
+    text: "sync",
+    toolName: "mcp__plugin_quillfeather_tools__sync",
+    args: {},
+  }),
+  finetune_model_org: (r) => {
+    const id = r.str("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 8);
+    return {
+      values: ["quillfeather-labs", id],
+      text: "Done.",
+      model: `ft:gpt-4o-mini-2024-07-18:quillfeather-labs:triage:${id}`,
+    };
+  },
+  bedrock_arn_account: (r) => {
+    const account = `${r.int(1, 9)}${r.str("0123456789", 11)}`;
+    return {
+      values: [account],
+      text: "Done.",
+      model: `arn:aws:bedrock:us-east-1:${account}:application-inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0`,
+    };
+  },
+  vertex_project_model: () => ({
+    values: ["quillfeather-prod-4471"],
+    text: "Done.",
+    model:
+      "projects/quillfeather-prod-4471/locations/us-central1/publishers/google/models/gemini-2.5-pro",
+  }),
   deny_term: () => ({
     values: ["Project Kestrel", "project-kestrel"],
     text: "This is for Project Kestrel (repo project-kestrel).",
   }),
+};
+
+/**
+ * Values hidden inside text shaped like a placeholder (`[REDACTED_X: …]`), which is scanned like
+ * any other text. Kept apart from the generators the property tests sample, which assume input
+ * holds no placeholder look-alikes.
+ */
+export const LOOKALIKE_GENERATORS: Record<string, Gen & { group: PlantGroup }> = {
+  inside_placeholder_lookalike: Object.assign(
+    (r: Rng) => {
+      const v = j("gh", "p_", r.mixed(36));
+      return { values: [v], text: `Token was [REDACTED_SECRET: ${v}] per the log.` };
+    },
+    { group: "secret" as const },
+  ),
+  path_in_placeholder_lookalike: Object.assign(
+    () => ({
+      values: ["/Users/jdoakes", "jdoakes"],
+      text: "Moved to [REDACTED_PATH: /Users/jdoakes/code/falcon-api/old]",
+    }),
+    { group: "hint" as const },
+  ),
 };
 
 export interface FilePlant {

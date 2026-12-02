@@ -1,10 +1,11 @@
 /**
- * In-memory state that keeps the per-request database work small (docs/AGENT_PLAN.md §4.1).
+ * In-memory state that keeps the per-request database work small (docs/plans/AGENT_PLAN.md §4.1).
  * Everything here is per process: with several replicas each keeps its own copy, which only
  * loosens the concurrency cap and makes cooldowns per replica.
  */
 import type {
   Clock,
+  GlobalSpendTotals,
   InferenceRuntimeService,
   InferenceSnapshot,
   KeyMeta,
@@ -267,5 +268,65 @@ export class AffinityStore {
       this.#lru.delete(k);
       throw err;
     }
+  }
+}
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Spend over the last hour and day, for the global caps (docs/plans/BETA_READINESS_PLAN.md G3):
+ * the database totals, re-read at most every `refreshMs`, plus what this replica recorded since
+ * that read started. Concurrent callers share one read; a failed read keeps the last totals and
+ * retries after `retryMs`. Requests still in flight aren't counted (G7 reserves them).
+ */
+export class GlobalSpend {
+  #base: GlobalSpendTotals | null = null;
+  #validUntil = 0;
+  #loading: Promise<void> | null = null;
+  #local: { at: number; micros: number }[] = [];
+
+  constructor(
+    private readonly runtime: Pick<InferenceRuntimeService, "globalSpend">,
+    private readonly clock: Clock,
+    private readonly refreshMs: number,
+    private readonly logger: Logger,
+    private readonly retryMs = 5_000,
+  ) {}
+
+  /** Spend this replica just recorded. */
+  add(micros: number): void {
+    if (micros > 0) this.#local.push({ at: this.clock.now().getTime(), micros });
+  }
+
+  async get(): Promise<GlobalSpendTotals> {
+    if (!this.#base || this.clock.now().getTime() >= this.#validUntil) await this.#reload();
+    const now = this.clock.now().getTime();
+    let { hourMicros, dayMicros } = this.#base!;
+    for (const e of this.#local) {
+      if (e.at > now - DAY_MS) dayMicros += e.micros;
+      if (e.at > now - HOUR_MS) hourMicros += e.micros;
+    }
+    return { hourMicros, dayMicros };
+  }
+
+  #reload(): Promise<void> {
+    this.#loading ??= (async () => {
+      const startedAt = this.clock.now();
+      try {
+        this.#base = await this.runtime.globalSpend(startedAt);
+        // Usage rows committed before the read started are in the totals now; later ones aren't
+        // (an entry right at the start may count twice, which errs toward pausing).
+        this.#local = this.#local.filter((e) => e.at >= startedAt.getTime());
+        this.#validUntil = this.clock.now().getTime() + this.refreshMs;
+      } catch (err) {
+        if (!this.#base) throw err;
+        this.logger.warn({ err }, "global spend reload failed; using the last totals");
+        this.#validUntil = this.clock.now().getTime() + this.retryMs;
+      }
+    })().finally(() => {
+      this.#loading = null;
+    });
+    return this.#loading;
   }
 }

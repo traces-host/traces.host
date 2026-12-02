@@ -7,8 +7,9 @@ import { buttonClasses } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ArrowRightIcon, ExternalIcon, GitHubIcon } from "@/components/ui/icons";
 import { SectionHeader } from "@/components/ui/page-header";
-import { formatExactMicros } from "@/lib/format";
+import { formatExactMicros, formatInt } from "@/lib/format";
 import { getServices } from "@/server/context";
+import { reportError } from "@/server/error-sink";
 
 export const metadata: Metadata = {
   title: "Traces Code",
@@ -117,7 +118,7 @@ const RATE_ROWS: Row<keyof CreditRates>[] = [
   { key: "outputMicrosPerMtok", label: "Output", detail: "Output tokens, reasoning included" },
 ];
 
-const CAP_ROWS: Row<Exclude<keyof CreditEarnTerms, keyof CreditRates>>[] = [
+const CAP_ROWS: Row<"maxPerTraceMicros" | "maxPerWeekMicros" | "maxBalanceMicros">[] = [
   {
     key: "maxPerTraceMicros",
     label: "Per session",
@@ -136,7 +137,7 @@ async function loadEarnTerms(): Promise<CreditEarnTerms | null> {
   try {
     return await (await getServices()).credit.earnTerms();
   } catch (err) {
-    console.error("[code] earn terms lookup failed", err);
+    reportError(err, { label: "[code] earn terms lookup failed" });
     return null;
   }
 }
@@ -235,7 +236,33 @@ function EarnTerms({ terms }: { terms: CreditEarnTerms | null }) {
           })}
         />
       </div>
+      {terms.newAccount ? <NewAccountEarning {...terms.newAccount} /> : null}
     </div>
+  );
+}
+
+/** Shown only while new accounts earn less than everyone else (BETA_READINESS_PLAN.md G3). */
+function NewAccountEarning({
+  minGithubAgeDays,
+  earnPercent,
+}: {
+  minGithubAgeDays: number;
+  earnPercent: number;
+}) {
+  const age =
+    minGithubAgeDays === 0
+      ? "If traces.host doesn't know your GitHub account's age yet"
+      : `If your GitHub account is less than ${formatInt(minGithubAgeDays)} ${minGithubAgeDays === 1 ? "day" : "days"} old, or traces.host doesn't know its age yet`;
+  return (
+    <Callout tone="neutral" title="New accounts earn less">
+      <p>
+        {age},{" "}
+        {earnPercent === 0
+          ? "publishing doesn't earn credit."
+          : `a published session earns ${earnPercent}% of the amount above.`}{" "}
+        Sessions still publish as usual.
+      </p>
+    </Callout>
   );
 }
 

@@ -13,6 +13,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
 | `apps/worker` | pg-boss jobs: trace processing (validation, indexing; no redaction), exports, reputation, cleanup |
 | `apps/gateway` | Inference gateway for Traces Code: signed requests, usage limits and credit, routing to admin-configured providers |
+| `apps/errors` | Error tracker for admins: ingest from web, worker and gateway, grouping, webhook alerts, sign-in through traces.host ([README](apps/errors/README.md)) |
 | `apps/agent` | Traces Code, our OpenCode fork: upstream pin, patches and overlay ([README](apps/agent/README.md)); published to npm as `@traces-host/code` |
 | `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
 | `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli, traces-code |
@@ -24,7 +25,10 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
 | `packages/agent-protocol` | Shared by Traces Code and the gateway: request signing, gateway tokens, session keys, wire types |
 | `packages/agent-core` | Traces Code's sign-in and gateway client, bundled into the agent |
-| `docs/` | Public docs, served at `/docs` and combined at `/docs/llms.txt`: [GETTING_STARTED](docs/GETTING_STARTED.md), [CLI](docs/CLI.md), [REVIEWING](docs/REVIEWING.md), [REDACTION](docs/REDACTION.md), [COLLECTIONS](docs/COLLECTIONS.md), [TRACES_CODE](docs/TRACES_CODE.md), [FORMAT](docs/FORMAT.md), [API](docs/API.md). Internal: [PLAN](docs/PLAN.md), [AGENT_PLAN](docs/AGENT_PLAN.md), [DEPLOY](docs/DEPLOY.md). A new public page also needs an entry in `apps/web/src/lib/docs.ts`. |
+| `scripts/` | Repo checks and ops scripts: `check-railway.ts` (offline checks on `.railway/railway.ts`, run in CI), `railway-apply.mjs` (the only way to apply that file) |
+| `packages/release-tools` | The release flow for the two npm packages (release PRs, CI publishing); used by their `scripts/release.mjs` ([README](packages/release-tools/README.md)) |
+| `ops/backup` | Off-site backup job (Dockerfile, `run.sh`) and the restore drill (`verify.mjs`); see [RUNBOOK](docs/RUNBOOK.md) |
+| `docs/` | Public docs, served at `/docs` and combined at `/docs/llms.txt`: [GETTING_STARTED](docs/GETTING_STARTED.md), [CLI](docs/CLI.md), [REVIEWING](docs/REVIEWING.md), [REDACTION](docs/REDACTION.md), [COLLECTIONS](docs/COLLECTIONS.md), [TRACES_CODE](docs/TRACES_CODE.md), [FORMAT](docs/FORMAT.md), [API](docs/API.md). Internal: [DEPLOY](docs/DEPLOY.md), [RUNBOOK](docs/RUNBOOK.md). Past implementation plans are archived in [docs/plans](docs/plans/README.md). A new public page also needs an entry in `apps/web/src/lib/docs.ts`. |
 
 ## Development
 
@@ -38,12 +42,10 @@ pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.e
 
 Requires Node ≥ 22 (servers use Node 24) and pnpm 10.
 
-## Releasing
+## Contributing and releasing
 
-```sh
-pnpm --filter @traces-host/cli release [patch|minor|major|x.y.z] [--dry-run]     # the traces CLI (@traces-host/cli)
-pnpm --filter @traces-host/agent release [patch|minor|major|x.y.z] [--dry-run]   # Traces Code (@traces-host/code), needs bun
-```
+Rules for agents and people, the PR flow and the release flow are in [AGENTS.md](AGENTS.md).
+Changelogs: [CLI](packages/cli/CHANGELOG.md), [Traces Code](apps/agent/CHANGELOG.md).
 
 Users install Traces Code with `npm install -g @traces-host/code` and run `traces-code`.
 

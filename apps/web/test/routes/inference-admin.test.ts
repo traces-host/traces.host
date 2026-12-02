@@ -48,8 +48,15 @@ describe("admin → Inference action", () => {
         op: "settings",
         enabled: "on",
         defaultLimit5hUsd: "$5",
-        defaultLimitWeekUsd: "",
+        defaultLimitWeekUsd: "20",
         maxConcurrentRequests: "6",
+        globalLimitHourUsd: "",
+        globalLimitDayUsd: "$250",
+        newAccountMinGithubAgeDays: "30",
+        newAccountLimit5hUsd: "1",
+        newAccountLimitWeekUsd: "",
+        newAccountCreditEarnPercent: "25",
+        anthropicBetaAllowlist: "interleaved-thinking-2025-05-14\n\n compact-2026-01-12 ,",
       }),
     );
     expect(r.status).toBe("ok");
@@ -58,17 +65,82 @@ describe("admin → Inference action", () => {
     expect(s).toMatchObject({
       enabled: true,
       defaultLimit5hMicros: 5_000_000,
-      defaultLimitWeekMicros: null,
+      defaultLimitWeekMicros: 20_000_000,
       maxConcurrentRequests: 6,
+      globalLimitHourMicros: null,
+      globalLimitDayMicros: 250_000_000,
+      newAccountMinGithubAgeDays: 30,
+      newAccountLimit5hMicros: 1_000_000,
+      newAccountLimitWeekMicros: null,
+      newAccountCreditEarnPercent: 25,
+      anthropicBetaAllowlist: ["interleaved-thinking-2025-05-14", "compact-2026-01-12"],
     });
-    // Unchecked box = off.
+    // Unchecked box = off. Fields the form leaves out keep the earning share and the allowlist.
     await inferenceAction(IDLE, form({ op: "settings", maxConcurrentRequests: "6" }));
-    expect((await t.services.inferenceAdmin.getSettings(admin)).enabled).toBe(false);
+    const off = await t.services.inferenceAdmin.getSettings(admin);
+    expect(off).toMatchObject({
+      enabled: false,
+      newAccountCreditEarnPercent: 25,
+      anthropicBetaAllowlist: ["interleaved-thinking-2025-05-14", "compact-2026-01-12"],
+    });
     const bad = await inferenceAction(
       IDLE,
       form({ op: "settings", defaultLimit5hUsd: "five", maxConcurrentRequests: "6" }),
     );
     expect(bad.status).toBe("error");
+    // A blank earning share or allowlist keeps the saved value (never 0% or an empty list).
+    const blank = await inferenceAction(
+      IDLE,
+      form({
+        op: "settings",
+        maxConcurrentRequests: "6",
+        newAccountCreditEarnPercent: "",
+        anthropicBetaAllowlist: "\n",
+      }),
+    );
+    expect(blank.status).toBe("ok");
+    expect(await t.services.inferenceAdmin.getSettings(admin)).toMatchObject({
+      newAccountCreditEarnPercent: 25,
+      anthropicBetaAllowlist: ["interleaved-thinking-2025-05-14", "compact-2026-01-12"],
+    });
+    const fraction = await inferenceAction(
+      IDLE,
+      form({ op: "settings", maxConcurrentRequests: "6", newAccountCreditEarnPercent: "12.5" }),
+    );
+    expect(fraction.status).toBe("error");
+  });
+
+  it("refuses to enable inference without default limits and a global cap", async () => {
+    await signInAdmin();
+    const noCap = await inferenceAction(
+      IDLE,
+      form({
+        op: "settings",
+        enabled: "on",
+        defaultLimit5hUsd: "5",
+        defaultLimitWeekUsd: "20",
+        maxConcurrentRequests: "6",
+      }),
+    );
+    expect(noCap).toEqual({
+      status: "error",
+      error: "Set an hourly or daily global spend cap before enabling inference",
+    });
+    const noLimits = await inferenceAction(
+      IDLE,
+      form({
+        op: "settings",
+        enabled: "on",
+        defaultLimit5hUsd: "5",
+        maxConcurrentRequests: "6",
+        globalLimitHourUsd: "10",
+      }),
+    );
+    expect(noLimits).toEqual({
+      status: "error",
+      error: "Set the default 5-hour and weekly limits before enabling inference",
+    });
+    expect((await t.services.inferenceAdmin.getSettings(admin)).enabled).toBe(false);
   });
 
   it("manages providers, keys, models and routes", async () => {

@@ -29,7 +29,7 @@ export interface CleanupReport {
   inferenceSessionTotalsRows: number;
 }
 
-/** Usage ledger retention and idle sticky-route retention (docs/AGENT_PLAN.md §2, §4.3). */
+/** Usage ledger retention and idle sticky-route retention (docs/plans/AGENT_PLAN.md §2, §4.3). */
 export const INFERENCE_RETENTION = { usageDays: 90, affinityDays: 7 } as const;
 
 export type CleanupService = ReturnType<typeof createCleanupService>;

@@ -14,7 +14,9 @@ import {
   blockedMessage,
   downloadQuestion,
   INSTALL_CLI_COMMAND,
+  isNerRequiredError,
   isUnchanged,
+  nerRequiredForm,
   progressMessage,
   resultMessage,
   reviewLines,
@@ -198,13 +200,73 @@ export const make = Effect.fn("TracesUpload.make")(function* (input: {
           },
         ],
       })
-      const publish = review.mode === "publish"
+      let publish = review.mode === "publish"
       if (!consent.disclaimerAccepted && review.disclaimer !== true)
         return yield* Effect.fail(new Stopped("Not uploaded: the disclaimer wasn't accepted."))
       if (publish && review.cc0 !== true)
         return yield* Effect.fail(new Stopped("Not published: CC0-1.0 wasn't confirmed."))
       const sameAsBefore = unchanged(publish)
       if (sameAsBefore) return yield* sameAsBefore
+
+      // 4b. Publishing needs the name detector unless the user explicitly publishes without it: download it and
+      // redact again, redact again with `ner: false`, or upload a private draft instead.
+      let ready = prepared
+      if (publish && prepared.nerRequiredForPublish) {
+        const status = yield* TracesCore.promise(() => cli.request("redaction.status", {}))
+        const form = nerRequiredForm(prepared, status)
+        const answer = yield* ask(job.sessionID, {
+          title: form.title,
+          message: form.message,
+          fields: [
+            {
+              type: "string",
+              key: "choice",
+              title: "How to continue",
+              required: true,
+              default: form.defaultChoice,
+              options: form.options.map((o) => ({ value: o.value, label: o.label, description: o.description })),
+            },
+          ],
+        })
+        if (answer.choice === "draft") {
+          publish = false
+          const sameDraft = unchanged(false)
+          if (sameDraft) return yield* sameDraft
+        } else {
+          if (answer.choice === "download") {
+            const download = yield* TracesCore.promise((signal) =>
+              cli.request("redaction.download", {}, { signal, onProgress: progress }),
+            )
+            for (const warning of download.warnings) yield* toast(warning, "warning", 15_000)
+            if (download.ner !== "loaded")
+              return yield* Effect.fail(
+                new Stopped(
+                  "Not published: the name detector couldn't be downloaded or started. Try again, or upload a private draft.",
+                  "warning",
+                ),
+              )
+          }
+          yield* toast("Redacting the session again…")
+          const again = yield* TracesCore.promise((signal) =>
+            cli.request(
+              "prepare",
+              answer.choice === "without"
+                ? { session: `traces-code:${job.root}`, ner: false }
+                : { session: `traces-code:${job.root}` },
+              { signal, onProgress: progress },
+            ),
+          )
+          yield* TracesCore.promise(() => cli.request("release", { prepareId: prepared.prepareId })).pipe(
+            Effect.orElseSucceed(() => ({})),
+          )
+          if (again.blocked) return yield* toast(blockedMessage(again), "error", resultDuration)
+          if (again.nerRequiredForPublish)
+            return yield* Effect.fail(
+              new Stopped("Not published: name detection still didn't run. Upload a private draft instead.", "warning"),
+            )
+          ready = again
+        }
+      }
 
       // 5. Publishing needs the current Terms.
       let termsVersion: string | null | undefined
@@ -241,7 +303,7 @@ export const make = Effect.fn("TracesUpload.make")(function* (input: {
       if (termsVersion !== undefined)
         yield* TracesCore.promise(() => cli.request("consent.acceptTerms", { version: termsVersion ?? null }))
       const result = yield* TracesCore.promise((signal) =>
-        cli.request("upload", { prepareId: prepared.prepareId, publish }, { signal, onProgress: progress }),
+        cli.request("upload", { prepareId: ready.prepareId, publish }, { signal, onProgress: progress }),
       )
       yield* toast(resultMessage(result), result.status === "failed" ? "error" : "success", resultDuration)
     })
@@ -320,6 +382,8 @@ const report = (cause: Cause.Cause<unknown>, toast: (message: string, variant?: 
   if (error instanceof Stopped) return toast(error.message, error.variant)
   const message = error instanceof Error ? error.message : String(error)
   if (error instanceof Error && error.name === "AbortError") return toast("Upload cancelled.")
+  // The CLI refused to publish without name detection (an older check above missed it): nothing was uploaded.
+  if (isNerRequiredError(error)) return toast(error.message, "warning")
   return Effect.logWarning("traces upload failed", { cause }).pipe(
     Effect.andThen(toast(`Couldn't upload the session: ${message}`, "error")),
   )

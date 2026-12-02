@@ -10,7 +10,7 @@ import type { BadgeTone } from "@/components/ui/badge";
 import { formatInt, formatMicros, formatTokens } from "@/lib/format";
 
 /**
- * Labels and small formatting helpers for Traces Code credit (docs/AGENT_PLAN.md §9-§10), shared
+ * Labels and small formatting helpers for Traces Code credit (docs/plans/AGENT_PLAN.md §9-§10), shared
  * by `/settings/usage`, the trace owner dialogs and Admin → Inference. Type-only imports from
  * core-server, so client components can use these too.
  */

@@ -33,7 +33,7 @@ Send credentials in the `Authorization` header as `Bearer <token>`. The API acce
 
 | Credential | Where it comes from |
 | --- | --- |
-| API key | Created at [Settings → CLI & API tokens](/settings/tokens), with an expiry of 30, 90 or 365 days, or none. `traces login` also creates one when the server uses the traces.host device page. Use these for scripts and CI. |
+| API key | Created at [Settings → CLI & API tokens](/settings/tokens), with an expiry of 30, 90 or 365 days, or none. `traces login` also creates one when the server uses the traces.host device page; it expires after 90 days unless the server sets another lifetime. Use these for scripts and CI. |
 | OAuth access token | `traces login`, when the server uses Clerk's OAuth device flow. |
 | Session token | The website's own sign-in cookie. |
 
@@ -156,7 +156,7 @@ Each result has a `snippet` showing where it matched, when you searched with `q`
 - `pendingRevision` is the number of an update waiting for review. It's `null` for everyone but the owner.
 - `lastError` explains why the last upload failed, if it did.
 
-**`GET /traces/:id/content`** returns the full trace as JSON, with an `ETag`. Send it back in `If-None-Match` to get `304` when nothing changed. Add `?revision=pending` (owner only) to get the update waiting for review instead; `404` if there is none. Returns `409` while the trace is still processing.
+**`GET /traces/:id/content`** returns the full trace as JSON, with an `ETag`. Send it back in `If-None-Match` to get `304` when nothing changed. Add `?revision=pending` (owner only) to get the update waiting for review instead; `404` if there is none. Returns `409` while the trace is still processing. If the request has `Accept-Encoding: gzip`, the JSON comes gzipped with `Content-Encoding: gzip` (browsers and most HTTP clients decode it for you; with curl, pass `--compressed`).
 
 **`GET /traces/:id/download`** redirects (`302`) to a download link that's valid for 15 minutes. With `Accept: application/json`, it returns `{ url, filename, expiresAt }` instead. Options:
 
@@ -167,6 +167,8 @@ Each result has a `snippet` showing where it matched, when you searched with `q`
 | `replacements` | `surrogates` | `surrogates` replaces placeholders with synthetic values; `placeholders` returns the trace as reviewed. See [Synthetic replacements](REDACTION.md#synthetic-replacements). |
 
 Files are gzipped JSON: `<id>.json.gz` or `<id>.openai-chat.json.gz`.
+
+Every option except `format=canonical&replacements=placeholders` is a conversion, made the first time someone asks for it and then reused. A very large trace that hasn't been converted yet returns `409` with `details.reason` `too_large`: download it with `format=canonical&replacements=placeholders`, or include it in an [export](#exports).
 
 #### Changing your traces
 
@@ -181,7 +183,7 @@ Files are gzipped JSON: `<id>.json.gz` or `<id>.openai-chat.json.gz`.
 
 It returns the updated `TraceDetail`. Changing the title or redacting saves a new revision, and redacting deletes the older revisions; see [Redacting what was missed](REVIEWING.md#redacting-what-was-missed). If there's a pending update, it's redacted too. Returns `409` while the trace is uploading, processing or failed.
 
-**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
+**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. If the trace's risk flags include `ner_not_run` or `ner_failed` (name detection didn't run when it was redacted), the body also needs `"acknowledgeNerNotRun": true`, confirming you checked it for names; without it the response is `400` with `details.reason: "ner_not_run"`. It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
 
 **`POST /traces/:id/unpublish`** turns a published trace back into a draft.
 
@@ -191,7 +193,7 @@ It returns the updated `TraceDetail`. Changing the title or redacting saves a ne
 
 When you re-upload a published trace without publishing, the new version waits as a pending update. See [Re-uploads](#re-uploads).
 
-**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms. Returns `409` if nothing is pending or another upload is still processing.
+**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms, and, when the update was redacted without name detection, the body `{ "acknowledgeNerNotRun": true }` (as for publishing a draft). Returns `409` if nothing is pending or another upload is still processing.
 
 **`DELETE /traces/:id/pending`** discards the pending update and returns the `TraceDetail`. It succeeds when nothing is pending. Returns `409` while an upload is processing.
 
@@ -314,18 +316,21 @@ Uploads take four steps, because the trace goes straight to object storage inste
 3. **Send the trace.** `PUT` the gzipped bytes to `putUrl` with exactly the headers in `putHeaders`. The URL is valid for 15 minutes.
 4. **Finish.** `POST /uploads/:uploadId/complete`, which returns `{ traceId, status }`. Then poll `GET /traces/:traceId` until processing is done.
 
-The trace must already be redacted, in the [traces.host/v1 format](FORMAT.md), with a `redaction` summary and at least one user message and one assistant message. **The server doesn't redact anything.** If processing fails, `lastError` on the trace says why. A new trace lands as a private draft (or published, with `publish: true`). Review drafts at `/drafts/<traceId>`.
+Both upload endpoints need the traces CLI's `X-Traces-Client: cli/<version> redact/<version>` header (see [Client versions](#client-versions)); without it they return `426 upgrade_required`.
+
+The trace must already be redacted, in the [traces.host/v1 format](FORMAT.md), with a `redaction` summary and at least one user message and one assistant message. Its `redaction.redactor_version` must be `redact@<version>` at or above the server's minimum redactor version, or processing fails. **The server doesn't redact anything.** If processing fails, `lastError` on the trace says why. A new trace lands as a private draft (or published, with `publish: true`). Review drafts at `/drafts/<traceId>`.
 
 ```sh
-# Steps 2–4, given trace.json.gz and SESSION_KEY_HASH
+# Steps 2–4, given trace.json.gz, SESSION_KEY_HASH, CLI_VERSION and REDACTOR_VERSION
 SIZE=$(wc -c < trace.json.gz | tr -d ' ')
 SHA=$(shasum -a 256 trace.json.gz | cut -d' ' -f1)
+CLIENT="X-Traces-Client: cli/$CLI_VERSION redact/$REDACTOR_VERSION"  # what produced the trace
 curl -s -X POST https://traces.host/api/v1/uploads \
-  -H "Authorization: Bearer $TRACES_TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TRACES_TOKEN" -H "$CLIENT" -H 'Content-Type: application/json' \
   -d "{\"agent\":\"claude-code\",\"sourceKeyHash\":\"$SESSION_KEY_HASH\",\"sizeBytes\":$SIZE,\"sha256\":\"$SHA\"}"
 # → PUT trace.json.gz to putUrl with putHeaders, then:
 curl -s -X POST https://traces.host/api/v1/uploads/$UPLOAD_ID/complete \
-  -H "Authorization: Bearer $TRACES_TOKEN"
+  -H "Authorization: Bearer $TRACES_TOKEN" -H "$CLIENT"
 ```
 
 ### Re-uploads
@@ -344,7 +349,7 @@ A trace that a moderator removed can't be uploaded again.
 
 ## Client versions
 
-Clients identify themselves with the `X-Traces-Client` header: `cli/<version> redact/<version>` for the traces CLI, `traces-code/<version>` for Traces Code. If the version is below the server's minimum, every API endpoint except `GET /cli/config` returns `426 upgrade_required`, with the minimum versions in `details`. Requests without the header aren't version-checked.
+Clients identify themselves with the `X-Traces-Client` header: `cli/<version> redact/<version>` for the traces CLI, `traces-code/<version>` for Traces Code. If the version is below the server's minimum, every API endpoint except `GET /cli/config` returns `426 upgrade_required`, with the minimum versions in `details`. Requests without the header aren't version-checked, except the upload endpoints (`POST /uploads` and `POST /uploads/:uploadId/complete`), which require a `cli/<version> redact/<version>` header and return `426` (with `details.reason: "client_required"`) without one.
 
 ## Rate limits
 
@@ -360,7 +365,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
 
-Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

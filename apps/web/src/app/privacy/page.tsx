@@ -17,6 +17,15 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
   );
 }
 
+/**
+ * Off-site backups (docs/RUNBOOK.md). The owner fills both in when the `backup` service is
+ * switched on (`BACKUP_CRON_SCHEDULE` in .railway/railway.ts); scripts/check-railway.ts fails while
+ * the service is declared and either is null. Until then the page doesn't mention them.
+ */
+const OFFSITE_BACKUP_PROVIDER = null as string | null;
+/** How long each off-site copy is kept, as it reads after "kept": e.g. "for 30 days". */
+const OFFSITE_BACKUP_RETENTION = null as string | null;
+
 const SECTIONS = [
   ["who-we-are", "Who we are"],
   ["scope", "Scope of this notice"],
@@ -220,7 +229,10 @@ export default function PrivacyPage() {
             <td>
               GitHub account creation date (from GitHub’s public API) and when we last checked it
             </td>
-            <td>To check vote eligibility and limit fake-account voting</td>
+            <td>
+              To check vote eligibility and limit fake-account voting, and to apply any lower Traces
+              Code usage limits and credit set for new accounts
+            </td>
             <td>Legitimate interests</td>
             <td>Until you delete your account</td>
           </tr>
@@ -397,6 +409,20 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td>
+              Error reports: when something fails unexpectedly on our servers or in your browser on
+              traces.host, the error’s type, message and code locations (stack trace), the time,
+              which part of the Service it happened in and its software version, and for requests
+              the method, the page or API path (without its query string) and a random request id.
+              Reports carry no IP address, user agent, cookies or request content, and database
+              query values are removed before they are stored. An error message can still mention
+              something like a username or a trace id
+            </td>
+            <td>To find and fix faults and keep the Service available</td>
+            <td>Legitimate interests</td>
+            <td>See the retention table</td>
+          </tr>
+          <tr>
+            <td>
               Request data seen by our hosting platform (for example IP address, user agent and
               path)
             </td>
@@ -408,10 +434,13 @@ export default function PrivacyPage() {
       </table>
       <p>
         Our application does not itself log request IP addresses, user agents or request content,
-        and its logger redacts file-storage links and credentials. The inference gateway logs the
-        usage metadata of each request (see <a href="#inference-data">section 4.6</a>), but not the
-        content of requests or responses. Our hosting provider, Railway, collects these logs and may
-        record request metadata in its own platform logs.
+        and its logger redacts file-storage links and credentials. Unexpected errors also go to our
+        own error tracker, which runs on Railway with its own database and which only our admins can
+        see; it alerts our admins in a chat channel with a one-line summary of a new or returning
+        error. The inference gateway logs the usage metadata of each request (see{" "}
+        <a href="#inference-data">section 4.6</a>), but not the content of requests or responses.
+        Our hosting provider, Railway, collects these logs and may record request metadata in its
+        own platform logs.
       </p>
 
       <h3 className="scroll-mt-24" id="generated">
@@ -499,8 +528,9 @@ export default function PrivacyPage() {
             <td>
               Per-request usage records: your account, the model, the provider and the provider API
               key used (by internal id), a hashed session key, token counts (input, output, cache
-              read and cache write), cost, how much of the cost was paid by credit, the request’s
-              status and HTTP status, its duration and its time
+              read and cache write), whether those counts were estimated because the provider did
+              not report them, cost, how much of the cost was paid by credit, the request’s status
+              and HTTP status, its duration and its time
             </td>
             <td>
               Enforcing usage limits, showing you your usage, running and paying for the gateway,
@@ -746,8 +776,12 @@ export default function PrivacyPage() {
       <p>
         Free inference is subject to a 5-hour and a weekly usage limit, measured in US dollars of
         model cost. Admins set these limits and can change them, set different limits for an
-        individual account, or block an account from inference. You can see your usage, limits and
-        credit in <Link href="/settings/usage">Settings → Usage</Link>.
+        individual account, or block an account from inference. Admins can also set lower limits for
+        new accounts, meaning accounts whose GitHub account is younger than an age they choose or
+        whose GitHub account age we don’t know. Free inference pauses for everyone while total use
+        is over an hourly or daily cap. If a request ends before the model provider reports its
+        token counts, we count an estimate. You can see your usage, limits and credit in{" "}
+        <Link href="/settings/usage">Settings → Usage</Link>.
       </p>
       <h3 className="scroll-mt-24" id="credit">
         Credit for published Traces Code traces
@@ -951,8 +985,9 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Usage limits.</strong> The inference gateway refuses Traces Code requests when
-          your usage limits are reached and you have no credit left, or when an admin has blocked
-          your inference access.
+          your usage limits are reached and you have no credit left, when an admin has blocked your
+          inference access, or for everyone while total use is over a set cap. Your limits, and the
+          credit you can earn, may be lower while your GitHub account is new or its age is unknown.
         </li>
         <li>
           <strong>Credit.</strong> Credit is granted, spent, expired and taken back automatically,
@@ -993,9 +1028,9 @@ export default function PrivacyPage() {
               debugging uploads;
             </li>
             <li>
-              preventing spam, fake accounts, vote manipulation and ban evasion, including checking
-              your GitHub account’s age and remembering the GitHub accounts of deleted banned
-              accounts;
+              preventing spam, fake accounts, vote manipulation, abuse of free inference and ban
+              evasion, including checking your GitHub account’s age and remembering the GitHub
+              accounts of deleted banned accounts;
             </li>
             <li>moderating content, handling reports and enforcing the Terms;</li>
             <li>ranking content fairly through votes and reputation;</li>
@@ -1078,6 +1113,13 @@ export default function PrivacyPage() {
               requests and responses while the gateway passes them through
             </td>
           </tr>
+          {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+            <tr>
+              <td>{OFFSITE_BACKUP_PROVIDER}</td>
+              <td>Off-site backup storage, so the Service can be recovered after a loss</td>
+              <td>Copies of the database and stored files (see Backups)</td>
+            </tr>
+          ) : null}
           <tr>
             <td>
               Model providers chosen by our admins (OpenAI-compatible and Anthropic-compatible APIs)
@@ -1090,6 +1132,16 @@ export default function PrivacyPage() {
               The content of each Traces Code request (prompts, conversation, code and file
               contents, tool output, images) and the response. The gateway does not add your
               username, account id or IP address
+            </td>
+          </tr>
+          <tr>
+            <td>The chat service our admins use for alerts (such as Discord or Slack)</td>
+            <td>
+              Receives alerts from our error tracker when a new error appears or one comes back
+            </td>
+            <td>
+              The error’s type and first line of its message, the part of the Service and its
+              version, and a link only our admins can open
             </td>
           </tr>
         </tbody>
@@ -1293,6 +1345,19 @@ export default function PrivacyPage() {
             <td>Record of a deleted banned account (GitHub numeric id, ban reason and date)</td>
             <td>Until an admin lifts the ban</td>
           </tr>
+          {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+            <tr>
+              <td>Off-site backup copies of the database and stored files</td>
+              <td>Each copy is kept {OFFSITE_BACKUP_RETENTION}, then deleted</td>
+            </tr>
+          ) : null}
+          <tr>
+            <td>Error reports in our error tracker</td>
+            <td>
+              Until our admins delete them. No fixed period is set yet; when one is, it will be
+              stated here
+            </td>
+          </tr>
           <tr>
             <td>Hosting platform logs</td>
             <td>Under Railway’s own log retention</td>
@@ -1352,6 +1417,15 @@ export default function PrivacyPage() {
         Our hosting provider may keep backups of the database and storage. Deleted data can remain
         in those backups until they are overwritten or expire in the normal course.
       </p>
+      {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+        <p>
+          We also copy the database and stored files regularly to a separate storage provider,{" "}
+          {OFFSITE_BACKUP_PROVIDER}, so the Service can be recovered if the originals are lost. Each
+          copy is kept {OFFSITE_BACKUP_RETENTION} and then deleted, so data you delete, including a
+          deleted account, can remain in these copies until they expire. We use them only to recover
+          the Service.
+        </p>
+      ) : null}
 
       <h2 className="scroll-mt-24" id="security">
         14. Security
@@ -1423,6 +1497,14 @@ export default function PrivacyPage() {
               if you change the theme
             </td>
             <td>1 year</td>
+          </tr>
+          <tr>
+            <td>
+              <code>__Host-errors_session</code>, <code>__Host-errors_login</code>
+            </td>
+            <td>Our error tracker, on its own domain (admins only)</td>
+            <td>Keeping an admin signed in to the error tracker. Strictly necessary</td>
+            <td>The session lifetime our admins set; 10 minutes for the sign-in cookie</td>
           </tr>
         </tbody>
       </table>

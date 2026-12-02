@@ -1,5 +1,5 @@
 /**
- * Request authentication (docs/AGENT_PLAN.md §3): bearer token, client version gate, body read
+ * Request authentication (docs/plans/AGENT_PLAN.md §3): bearer token, client version gate, body read
  * (capped) and the per-request HMAC signature. Stateless: no database or Clerk call; banned or
  * blocked users are caught later by the limits lookup.
  */

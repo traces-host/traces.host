@@ -1,6 +1,6 @@
 # @traces-host/gateway
 
-The agent-only inference gateway for Traces Code (design: [docs/AGENT_PLAN.md](../../docs/AGENT_PLAN.md)
+The agent-only inference gateway for Traces Code (design: [docs/plans/AGENT_PLAN.md](../../docs/plans/AGENT_PLAN.md)
 §3–§4). The agent always speaks Anthropic Messages; the gateway passes that through to Anthropic
 upstreams and translates to and from Chat Completions for OpenAI-compatible ones. Admins
 configure providers, keys, models, routes and limits in the web admin panel; the gateway reads

@@ -12,6 +12,11 @@ export const UploadRecord = z.object({
    * with randomly salted fakes, so this is the stable "did the session change?" signal.
    */
   sourceSha256: z.string().optional(),
+  /**
+   * `PreparedTrace.redactionFingerprint` of the upload (local only). Missing in state written by
+   * older CLIs, which counts as changed, so those sessions upload once more.
+   */
+  redactionFingerprint: z.string().optional(),
   sourceMtimeMs: z.number().optional(),
   sourceSizeBytes: z.number().optional(),
   uploadedAt: z.string(),

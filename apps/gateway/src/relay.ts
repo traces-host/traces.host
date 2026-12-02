@@ -4,8 +4,9 @@
  * instead of the gateway buffering the stream.
  */
 import type { TokenCounts } from "@traces-host/core-server";
-import { encodeEvents, SseParser } from "./sse.js";
+import { type AnthropicEvent, encodeEvents, SseParser } from "./sse.js";
 import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
+import { OutputMeter } from "./translate/estimate.js";
 import { ChatStreamTranslator } from "./translate/response.js";
 import type { ChatChunk } from "./translate/types.js";
 
@@ -21,9 +22,14 @@ export interface StreamTransform {
   end(): Uint8Array[];
   /** The upstream failed mid-stream; returns a final Anthropic `error` event. */
   fail(message: string): Uint8Array[];
+  /** Usage the upstream reported so far. */
   readonly tokens: TokenCounts;
+  /** Output tokens estimated from the content relayed so far (`OutputMeter`). */
+  readonly meteredTokens: number;
   /** The response finished normally (Anthropic `message_stop` / Chat `finish_reason`). */
   readonly completed: boolean;
+  /** Unpriced billed features the upstream reported (see `AnthropicUsageObserver.anomalies`). */
+  readonly anomalies: readonly string[];
 }
 
 function errorEvent(message: string): Uint8Array[] {
@@ -55,8 +61,14 @@ export function passthroughTransform(): StreamTransform {
     get tokens() {
       return usage.tokens;
     },
+    get meteredTokens() {
+      return usage.meteredTokens;
+    },
     get completed() {
       return usage.completed && !failed;
+    },
+    get anomalies() {
+      return usage.anomalies;
     },
   };
 }
@@ -65,9 +77,14 @@ export function passthroughTransform(): StreamTransform {
 export function chatTransform(opts: { messageId: string; model: string }): StreamTransform {
   const parser = new SseParser();
   const tr = new ChatStreamTranslator(opts);
+  const meter = new OutputMeter();
   let done = false;
+  const encode = (events: AnthropicEvent[]) => {
+    for (const e of events) if (e.event === "content_block_delta") meter.observeDelta(e.data.delta);
+    return encodeEvents(events);
+  };
   const handle = (events: ReturnType<SseParser["push"]>) => {
-    const out = [];
+    const out: AnthropicEvent[] = [];
     for (const ev of events) {
       if (done) break;
       const data = ev.data.trim();
@@ -92,7 +109,7 @@ export function chatTransform(opts: { messageId: string; model: string }): Strea
   };
   return {
     chunk(bytes) {
-      return encodeEvents(handle(parser.push(bytes)));
+      return encode(handle(parser.push(bytes)));
     },
     end() {
       const out = handle(parser.end());
@@ -100,18 +117,22 @@ export function chatTransform(opts: { messageId: string; model: string }): Strea
         done = true;
         out.push(...tr.finish());
       }
-      return encodeEvents(out);
+      return encode(out);
     },
     fail(message) {
       done = true;
-      return encodeEvents(tr.fail(message));
+      return encode(tr.fail(message));
     },
     get tokens() {
       return tr.tokens;
     },
+    get meteredTokens() {
+      return meter.tokens;
+    },
     get completed() {
       return tr.completed;
     },
+    anomalies: [],
   };
 }
 

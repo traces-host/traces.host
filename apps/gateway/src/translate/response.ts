@@ -1,5 +1,5 @@
 /**
- * Response-side translation (docs/AGENT_PLAN.md §4.4): Chat Completions results (streamed chunks
+ * Response-side translation (docs/plans/AGENT_PLAN.md §4.4): Chat Completions results (streamed chunks
  * or one JSON body) become Anthropic Messages events/bodies. Pure and deterministic given the
  * message id, so the golden tests pin the exact output.
  */

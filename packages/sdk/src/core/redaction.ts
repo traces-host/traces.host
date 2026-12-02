@@ -5,6 +5,7 @@ import {
   type IdentityHints,
   type NerBackend,
   type NerEntity,
+  REDACTOR_VERSION,
   type RedactionReport,
   redactTrace,
 } from "@traces-host/redact";
@@ -135,7 +136,32 @@ export interface PreparedTrace {
   contentSha256: string;
   /** sha256 of the unredacted canonical JSON (local change detection only). */
   sourceSha256: string;
+  /**
+   * sha256 of everything besides the session that shaped the redaction (see
+   * `redactionFingerprint`). Local change detection only, never uploaded.
+   */
+  redactionFingerprint: string;
   warnings: string[];
+  /** How NER loaded for this run (see RedactionContext). */
+  nerStatus: NerStatus;
+  /** The user turned NER off on purpose (see RedactionContext). */
+  nerOptOut: boolean;
+  /** The redaction strength this run used (names the models in "NER required" messages). */
+  nerStrength: Strength;
+}
+
+export interface RedactionContextOptions {
+  /** How NER loaded for this run. Default: "loaded" with a backend, else "disabled". */
+  nerStatus?: NerStatus;
+  /**
+   * The user turned NER off on purpose: `--no-ner`, RPC `ner: false` or redact.toml
+   * `ner = false`. Only then may a trace redacted without NER be published. Default false.
+   */
+  nerOptOut?: boolean;
+  /** The strength this run uses (default: the config's). */
+  strength?: Strength;
+  /** Test hook. */
+  collect?: CollectHints;
 }
 
 export type CollectHints = typeof collectIdentityHints;
@@ -143,13 +169,22 @@ export type CollectHints = typeof collectIdentityHints;
 /** Shared redaction inputs for one CLI run: config, identity hints (cached per project), NER. */
 export class RedactionContext {
   #hints = new Map<string, Promise<IdentityHints>>();
+  readonly nerStatus: NerStatus;
+  readonly nerOptOut: boolean;
+  readonly strength: Strength;
+  private readonly collect: CollectHints;
 
   constructor(
     readonly config: RedactConfig,
     readonly githubUsername: string | null,
     readonly ner: NerBackend | null,
-    private readonly collect: CollectHints = collectIdentityHints,
-  ) {}
+    opts: RedactionContextOptions = {},
+  ) {
+    this.nerStatus = ner ? "loaded" : (opts.nerStatus ?? "disabled");
+    this.nerOptOut = !ner && (opts.nerOptOut ?? false);
+    this.strength = opts.strength ?? config.strength;
+    this.collect = opts.collect ?? collectIdentityHints;
+  }
 
   hints(projectRoot: string | null): Promise<IdentityHints> {
     const key = projectRoot ?? "";
@@ -188,14 +223,26 @@ export async function prepareTrace(
     ? { ...parsed.trace, title: opts.title.slice(0, 300) }
     : parsed.trace;
   const sourceSha256 = sha256Hex(JSON.stringify(input));
-  const hints = await ctx.hints(parsed.projectRoot ?? ref.projectPath);
+  const hints: IdentityHints = {
+    ...(await ctx.hints(parsed.projectRoot ?? ref.projectPath)),
+    // Worktrees and other directories the session also ran in (docs/plans/BETA_READINESS_PLAN.md R8).
+    extraRoots: parsed.extraRoots ?? [],
+  };
   const result = await redactTrace(input, {
     hints,
     keepProjectName: ctx.config.keep_project_name,
     ner: ctx.ner,
+    nerOptOut: ctx.nerOptOut,
     mode: "client",
   });
   const json = JSON.stringify(result.trace);
+  const fingerprint = redactionFingerprint({
+    hints,
+    keepProjectName: ctx.config.keep_project_name,
+    ner: ctx.ner,
+    nerFailed: result.report.riskFlags.some((f) => f.code === "ner_failed"),
+    strength: ctx.strength,
+  });
   return {
     ref,
     sessionKey: sessionKey(ref),
@@ -206,8 +253,78 @@ export async function prepareTrace(
     json,
     contentSha256: sha256Hex(json),
     sourceSha256,
+    redactionFingerprint: fingerprint,
     warnings: parsed.warnings,
+    nerStatus: ctx.nerStatus,
+    nerOptOut: ctx.nerOptOut,
+    nerStrength: ctx.strength,
   };
+}
+
+export interface RedactionFingerprintInput {
+  /** Identity hints, including the redact.toml deny and allow lists. */
+  hints: IdentityHints;
+  keepProjectName: boolean;
+  /** The NER backend that ran, or null when NER was off. */
+  ner: Pick<NerBackend, "name" | "labels"> | null;
+  /** NER loaded but failed while redacting this trace. */
+  nerFailed: boolean;
+  strength: Strength;
+  /** Default: this build's `REDACTOR_VERSION`. */
+  redactorVersion?: string;
+}
+
+/**
+ * sha256 of the redaction inputs other than the session itself: the redactor version, the NER
+ * backend (and whether it ran), the strength, `keep_project_name` and the identity hints (extra
+ * working directories included) with the deny/allow lists. Two runs over the same session with the same fingerprint redact it the
+ * same way, so a re-upload is skipped only when both `sourceSha256` and this match. Lists are
+ * sorted so that collection order doesn't count as a change. Hints never leave the machine; this
+ * hash is kept only in the local upload state.
+ */
+export function redactionFingerprint(input: RedactionFingerprintInput): string {
+  const list = (xs: string[]) => [...new Set(xs)].sort();
+  const h = input.hints;
+  return sha256Hex(
+    JSON.stringify({
+      v: 1,
+      redactor: input.redactorVersion ?? REDACTOR_VERSION,
+      ner: input.ner
+        ? { name: input.ner.name, labels: list(input.ner.labels), failed: input.nerFailed }
+        : null,
+      strength: input.strength,
+      keepProjectName: input.keepProjectName,
+      hints: sha256Hex(
+        JSON.stringify({
+          usernames: list(h.usernames),
+          homeDirs: list(h.homeDirs),
+          hostnames: list(h.hostnames),
+          fullNames: list(h.fullNames),
+          emails: list(h.emails),
+          gitOwners: list(h.gitOwners),
+          githubUsername: h.githubUsername,
+          projectRoot: h.projectRoot,
+          // Order kept: it decides which root becomes /workspace/project-2, -3, … (R8).
+          extraRoots: h.extraRoots ?? [],
+          deny: list(h.deny),
+          allow: list(h.allow),
+        }),
+      ),
+    }),
+  );
+}
+
+/**
+ * Publishing this trace needs name detection it didn't get: NER didn't load (missing, declined,
+ * unavailable) or failed while redacting, and the user didn't turn it off on purpose. Drafts are
+ * always allowed: they are reviewed on traces.host before anyone else can see them.
+ */
+export function nerRequiredForPublish(
+  p: Pick<PreparedTrace, "nerStatus" | "nerOptOut" | "report">,
+): boolean {
+  if (p.nerOptOut) return false;
+  if (p.nerStatus !== "loaded") return true;
+  return p.report.riskFlags.some((f) => f.code === "ner_failed");
 }
 
 export interface NerLoadOptions {
@@ -281,7 +398,8 @@ function notDownloaded(info: StrengthInfo, missing: NerModelInfo[]): string {
  * Loads the local NER backend for a redaction strength. Every model the strength uses must be
  * downloaded and load, or NER doesn't run at all. Any failure (missing optional deps,
  * unsupported platform, download error) produces a warning and `null`; redaction continues
- * without NER and the trace carries a `ner_disabled` risk flag.
+ * without NER, the trace carries a `ner_not_run` risk flag and it can't be published (see
+ * `nerRequiredForPublish`) unless the user turns NER off on purpose.
  */
 export async function loadNer(
   opts: NerLoadOptions,
@@ -306,8 +424,9 @@ export async function loadNer(
   }
   const warnNotDownloaded = (models: NerModelInfo[]) =>
     opts.warn(
-      `${notDownloaded(info, models)}, so ${WITHOUT_NER}. Run \`traces\` or \`traces preview\` ` +
-        `interactively once to download ${models.length === 1 ? "it" : "them"}, or pass --no-ner to silence this.`,
+      `${notDownloaded(info, models)}, so ${WITHOUT_NER}, and the trace can only be uploaded as a draft. ` +
+        `Run \`traces\` interactively or pass --download-ner to download ${models.length === 1 ? "it" : "them"}, ` +
+        "or pass --no-ner to go without name detection.",
     );
   if (missing.length > 0 && !opts.confirmDownload) {
     warnNotDownloaded(missing);

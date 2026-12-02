@@ -1,5 +1,5 @@
 /**
- * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
+ * Credit for published Traces Code traces (docs/plans/AGENT_PLAN.md §9) and credit flags (§10).
  *
  * Both credit rates (input and output) are 10 USD per 1M counted tokens unless a test says
  * otherwise, i.e. 10 micro-USD per token, so a session the gateway served 1000 input + 200 output
@@ -604,6 +604,30 @@ describe("earning", () => {
       tokens: 1300,
       amountMicros: 1000,
     });
+  });
+
+  it("pays new accounts their share; old accounts and the default setting earn in full", async () => {
+    await enableCredit({ newAccountMinGithubAgeDays: 30, newAccountCreditEarnPercent: 25 });
+    // alice's GitHub age is unknown, so she counts as new: 25% of 12 000.
+    await t.db
+      .update(schema.users)
+      .set({ githubCreatedAt: null })
+      .where(eq(schema.users.id, alice.userId));
+    await earnSession(alice, "traces-code:new");
+    expect(await balance(alice.userId)).toBe(3000);
+    // bob's GitHub account is 400 days old.
+    await earnSession(bob, "traces-code:old");
+    expect(await balance(bob.userId)).toBe(12_000);
+    // 0% earns nothing, and the session still publishes.
+    await t.services.inferenceAdmin.updateSettings(admin, { newAccountCreditEarnPercent: 0 });
+    const id = await earnSession(alice, "traces-code:zero");
+    expect(await balance(alice.userId)).toBe(3000);
+    const [trace] = await t.db.select().from(schema.traces).where(eq(schema.traces.id, id));
+    expect(trace!.status).toBe("published");
+    // 100% (the default) is today's behaviour for everyone.
+    await t.services.inferenceAdmin.updateSettings(admin, { newAccountCreditEarnPercent: 100 });
+    await earnSession(alice, "traces-code:full");
+    expect(await balance(alice.userId)).toBe(15_000);
   });
 
   it("caps what one session can earn in total", async () => {
@@ -1575,6 +1599,7 @@ describe("public earn terms", () => {
       maxPerTraceMicros: null,
       maxPerWeekMicros: null,
       maxBalanceMicros: null,
+      newAccount: null,
     });
     await enableCredit({
       creditInputUsdPerMtok: 3,
@@ -1589,6 +1614,7 @@ describe("public earn terms", () => {
       maxPerTraceMicros: 5_000_000,
       maxPerWeekMicros: 20_000_000,
       maxBalanceMicros: 50_000_000,
+      newAccount: null,
     });
     await t.services.inferenceAdmin.updateSettings(admin, {
       creditInputUsdPerMtok: null,
@@ -1599,6 +1625,18 @@ describe("public earn terms", () => {
       outputMicrosPerMtok: 15_000_000,
       maxPerWeekMicros: null,
     });
+  });
+
+  it("shows the new-account earning share only while it restricts earning", async () => {
+    await enableCredit({ newAccountMinGithubAgeDays: 30 });
+    expect((await t.services.credit.earnTerms()).newAccount).toBeNull();
+    await t.services.inferenceAdmin.updateSettings(admin, { newAccountCreditEarnPercent: 40 });
+    expect((await t.services.credit.earnTerms()).newAccount).toEqual({
+      minGithubAgeDays: 30,
+      earnPercent: 40,
+    });
+    await t.services.inferenceAdmin.updateSettings(admin, { newAccountMinGithubAgeDays: null });
+    expect((await t.services.credit.earnTerms()).newAccount).toBeNull();
   });
 });
 

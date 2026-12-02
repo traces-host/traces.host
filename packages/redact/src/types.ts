@@ -12,6 +12,11 @@ export interface IdentityHints {
   githubUsername: string | null;
   /** Absolute project root of the session (rewritten to /workspace/project). */
   projectRoot: string | null;
+  /**
+   * Other working directories of the session (worktrees, `/srv/<client>` checkouts), rewritten
+   * to /workspace/project-2, -3… Optional: older callers don't pass it.
+   */
+  extraRoots?: string[];
   /** User denylist terms from redact.toml. */
   deny: string[];
   /** User allowlist terms (never redacted). */
@@ -66,6 +71,12 @@ export interface RedactOptions {
   /** Keep the project folder name in rewritten paths. Default false (/workspace/project). */
   keepProjectName?: boolean;
   ner?: NerBackend | null;
+  /**
+   * The user turned NER off on purpose (`--no-ner`, RPC `ner: false`, redact.toml `ner = false`).
+   * A run without `ner` is flagged `ner_disabled` (info) when this is set, otherwise `ner_not_run`
+   * (high): the models were missing, declined or couldn't load.
+   */
+  nerOptOut?: boolean;
   /** Minimum NER confidence. Default 0.85. */
   nerThreshold?: number;
   /** Max bytes of natural-language text sent to NER per trace. Default 2 MB. */

@@ -1,8 +1,8 @@
 import "server-only";
 import {
   createDb,
-  createLogger,
   createServices,
+  dbProfileOptions,
   defaultRedactDeps,
   type JobName,
   type JobPayloads,
@@ -16,6 +16,8 @@ import {
   systemClock,
 } from "@traces-host/core-server";
 import { PgBoss } from "pg-boss";
+import { webEnv } from "./env";
+import { webLogger } from "./logger";
 
 /**
  * pg-boss in send-only mode: the web service only enqueues jobs. The worker owns the pg-boss
@@ -59,7 +61,10 @@ class SendOnlyQueue implements JobQueue {
   }
 }
 
-/** Clerk user API key minting for the fallback device flow (core-server stays Clerk-free). */
+/**
+ * Clerk user API key minting for the fallback device flow (core-server stays Clerk-free). Keys
+ * expire after DEVICE_API_KEY_TTL_DAYS; keys minted before that setting existed don't.
+ */
 export const clerkMintApiKey: MintApiKey = async ({ user, name, description }) => {
   const { clerkClient } = await import("@clerk/nextjs/server");
   const client = await clerkClient();
@@ -68,7 +73,7 @@ export const clerkMintApiKey: MintApiKey = async ({ user, name, description }) =
     subject: user.clerkUserId,
     description,
     createdBy: user.clerkUserId,
-    secondsUntilExpiration: null,
+    secondsUntilExpiration: webEnv().DEVICE_API_KEY_TTL_DAYS * 86_400,
   });
   if (!key.secret) throw new Error("Clerk did not return the API key secret");
   return { id: key.id, secret: key.secret };
@@ -79,8 +84,10 @@ let override: Services | null = null;
 
 async function build(): Promise<Services> {
   const config = loadConfig(process.env);
-  const logger = createLogger({ level: config.logLevel, name: "web" });
+  // LOG_LEVEL, as config.logLevel; one logger for the process (it reports error lines).
+  const logger = webLogger();
   const { db } = createDb(config.databaseUrl, {
+    ...dbProfileOptions("web"),
     max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10) || 10,
   });
   const blobs = new S3BlobStore(config.s3);

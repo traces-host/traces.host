@@ -318,7 +318,7 @@ export function createModerationService(
   /**
    * Removes a trace (404 for everyone but admins). Spam removals cost the author −50 reputation;
    * traces the owner self-reported for PII are never penalized. Removal takes back all credit the
-   * session earned that earlier clawbacks didn't (docs/AGENT_PLAN.md §9).
+   * session earned that earlier clawbacks didn't (docs/plans/AGENT_PLAN.md §9).
    */
   async function remove(
     traceId: string,

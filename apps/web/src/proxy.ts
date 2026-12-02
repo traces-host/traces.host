@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { REQUEST_ID_HEADER, requestIdFor } from "@/lib/request-id";
 
 /** Pages that need a signed-in user. API routes authenticate inside their handlers. */
 const isProtectedPage = createRouteMatcher([
@@ -40,7 +41,12 @@ const CSP_DIRECTIVES = {
 export default clerkMiddleware(
   async (auth, req) => {
     if (isProtectedPage(req)) await auth.protect();
-    const res = NextResponse.next();
+    // Request ID on the request (route handlers, logs, error reports) and the response.
+    const reqId = requestIdFor(req.headers.get(REQUEST_ID_HEADER));
+    const headers = new Headers(req.headers);
+    headers.set(REQUEST_ID_HEADER, reqId);
+    const res = NextResponse.next({ request: { headers } });
+    res.headers.set(REQUEST_ID_HEADER, reqId);
     res.headers.set("x-content-type-options", "nosniff");
     res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
     res.headers.set("x-frame-options", "DENY");

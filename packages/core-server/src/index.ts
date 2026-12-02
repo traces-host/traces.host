@@ -22,11 +22,20 @@ export {
   type CreateDbOptions,
   createDb,
   type Database,
+  type DbTimeouts,
   type Executor,
+  pingDb,
   type Schema,
   type Transaction,
 } from "./db/client.js";
 export { MIGRATIONS_FOLDER } from "./db/migrations.js";
+export {
+  DB_PROFILES,
+  DB_TIMEOUT_ENV,
+  type DbProfile,
+  type DbProfileName,
+  dbProfileOptions,
+} from "./db/profiles.js";
 export type {
   AuditRow,
   CollectionRow,
@@ -50,6 +59,17 @@ export type {
   VoteRow,
 } from "./db/schema.js";
 export * as schema from "./db/schema.js";
+// error reporting (apps/errors is the tracker)
+export {
+  buildEvent,
+  createErrorReporter,
+  type ErrorReporter,
+  type ErrorReporterOptions,
+  errorReporterFromEnv,
+  type IngestEventInput,
+  parseStack,
+  type ReportContext,
+} from "./errors/index.js";
 export {
   AppError,
   badRequest,
@@ -82,9 +102,24 @@ export { ID_PREFIXES, looksLikeId, newId } from "./ids.js";
 export { createJobRunner, type JobRunContext, type JobRunner } from "./jobs.js";
 export { hasAcceptedTerms, TERMS_VERSION } from "./legal.js";
 export { DEFAULT_LIMITS, type Limits } from "./limits.js";
-export { createLogger, type Logger, silentLogger } from "./logger.js";
+export {
+  type CreateLoggerOptions,
+  createLogger,
+  type ErrorLogEntry,
+  type Logger,
+  safeError,
+  scrubErrorMessage,
+  scrubErrorText,
+  silentLogger,
+} from "./logger.js";
 // api-contract mappers
 export * from "./mappers.js";
+export {
+  CANARY_KEY,
+  CanaryError,
+  checkBucketCanary,
+  writeCanarySentinel,
+} from "./ops/canary.js";
 export * from "./queue/index.js";
 // ranking
 export { RANKING, RATE_LIMITS, SEARCH_RANKING } from "./ranking/constants.js";
@@ -167,9 +202,11 @@ export {
   createInferenceRuntimeService,
   type EffectiveLimits,
   effectiveLimits,
+  type GlobalSpendTotals,
   type InferenceAdminService,
   type InferenceRuntimeService,
   type InferenceSnapshot,
+  isNewAccount,
   type KeyMeta,
   type ModelInput,
   type ModelPrices,
@@ -205,13 +242,20 @@ export {
 } from "./services/moderation.js";
 export type { PricingService, RecomputeResult } from "./services/pricing.js";
 export {
+  checkTraceRedactorVersion,
   decideStatus,
   ProcessingError,
   type ProcessingService,
   type ProcessOutcome,
 } from "./services/processing.js";
 export type { BucketSpec, ConsumeResult, RateLimitService } from "./services/rate-limit.js";
-export { isAdmin, requireAdmin, requireViewer, type Viewer } from "./services/shared.js";
+export {
+  isAdmin,
+  requireAdmin,
+  requireViewer,
+  type StoredBlob,
+  type Viewer,
+} from "./services/shared.js";
 export type { SiteStats, StatsService } from "./services/stats.js";
 export { clientRiskFlags, extractTraceColumns } from "./services/trace-content.js";
 export {
@@ -225,4 +269,5 @@ export { type ClientInfo, parseClientHeader, type UploadService } from "./servic
 export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
 // storage & queue
 export * from "./storage/index.js";
+export { DecompressedTooLargeError, gunzipLimited } from "./util/gzip.js";
 export { createSecretBox, parseSecretsKey, type SecretBox } from "./util/secret-box.js";

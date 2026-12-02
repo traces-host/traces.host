@@ -1,5 +1,5 @@
 /**
- * Route and key selection (docs/AGENT_PLAN.md §4.3).
+ * Route and key selection (docs/plans/AGENT_PLAN.md §4.3).
  *
  * - Reuse the session's pin while its route, provider and key are all still usable.
  * - Otherwise take the best (lowest `priority`) tier of usable routes, pick a provider by weight
@@ -17,13 +17,22 @@ export interface Target {
   key: KeyMeta;
 }
 
+/**
+ * Cooldown id for a whole route (`Cooldowns` holds key ids and these): set when the upstream says
+ * the model doesn't exist there, so no key of that provider is tried for it meanwhile.
+ */
+export function routeCooldownKey(modelId: string, providerId: string): string {
+  return `route:${modelId}:${providerId}`;
+}
+
 export interface PlannerDeps {
   snapshot: InferenceSnapshot;
   modelId: string;
   /** `x-tc-session` (empty: route without a pin, seed randomly). */
   sessionKey: string;
   pin: Pin | null;
-  isCoolingDown: (keyId: string) => boolean;
+  /** Whether a key id, or a `routeCooldownKey`, is cooling down. */
+  isCoolingDown: (id: string) => boolean;
   nextRoundRobin: (providerId: string) => Promise<number>;
   random: () => number;
 }
@@ -69,7 +78,9 @@ export function createAttemptPlanner(d: PlannerDeps): AttemptPlanner {
     (d.snapshot.keys.get(providerId) ?? []).filter(keyUsable);
 
   const routeUsable = (r: schema.InferenceModelRouteRow): boolean =>
-    r.enabled && d.snapshot.providers.get(r.providerId)?.enabled === true;
+    r.enabled &&
+    d.snapshot.providers.get(r.providerId)?.enabled === true &&
+    !d.isCoolingDown(routeCooldownKey(r.modelId, r.providerId));
 
   function fromPin(pin: Pin): Target | null {
     const route = (d.snapshot.routes.get(d.modelId) ?? []).find(
@@ -83,6 +94,7 @@ export function createAttemptPlanner(d: PlannerDeps): AttemptPlanner {
 
   /** The key after the failed one on the same provider (cyclic by id). */
   function sameProvider(prev: Target): Target | null {
+    if (!routeUsable(prev.route)) return null;
     const keys = usableKeys(prev.provider.id);
     if (keys.length === 0) return null;
     const key = keys.find((k) => k.id > prev.key.id) ?? keys[0]!;

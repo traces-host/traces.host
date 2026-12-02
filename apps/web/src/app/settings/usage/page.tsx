@@ -111,7 +111,7 @@ function TraceLink({ traceId, gone }: { traceId: string | null; gone: Set<string
 
 /**
  * Balance, debt, lots and history. The automatic debt clearing rule is deliberately not shown
- * (docs/AGENT_PLAN.md §9.2).
+ * (docs/plans/AGENT_PLAN.md §9.2).
  */
 function CreditSection({ credit }: { credit: CreditSummary }) {
   const gone = goneTraceIds(credit.events);

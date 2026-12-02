@@ -47,12 +47,15 @@ export function applyManualRedactions(
   const re = new RegExp(targets.map((t) => t.replace(ESC_RE, "\\$&")).join("|"), "g");
   const alloc = new PlaceholderAllocator();
   forEachAllTraceText(trace, (v) => alloc.seed(v));
+  // Only numbered placeholders are left alone; text inside a `[REDACTED_X: …]` look-alike can
+  // still be selected and replaced.
+  for (const ph of placeholdersIn(trace)) alloc.trusted.add(ph);
   let count = 0;
   const replace = (value: string): string => {
     if (!value) return value;
     re.lastIndex = 0;
     if (!re.test(value)) return value;
-    const spans = placeholderSpans(value);
+    const spans = placeholderSpans(value, alloc.trusted);
     re.lastIndex = 0;
     return value.replace(re, (m: string, offset: number) => {
       if (overlapsAny(offset, offset + m.length, spans)) return m;

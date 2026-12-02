@@ -19,6 +19,11 @@ export class PlaceholderAllocator {
   private readonly longShas: string[] = [];
   /** Format-only shape of the value behind each newly allocated placeholder (first occurrence). */
   readonly shapes = new Map<string, ReplacementShape>();
+  /**
+   * Every placeholder this allocator has handed out, plus any the owner adds (whole-string
+   * replacements, a prior pass's placeholders). Only these are skipped by later scans.
+   */
+  readonly trusted = new Set<string>();
 
   constructor(salt: Uint8Array = randomBytes(32)) {
     this.salt = salt;
@@ -54,6 +59,7 @@ export class PlaceholderAllocator {
       fresh = true;
     }
     const ph = `[REDACTED_${safe}_${n}]`;
+    this.trusted.add(ph);
     if (fresh && shape) {
       const s = shape();
       if (s) this.shapes.set(ph, s);

@@ -174,6 +174,45 @@ describe("codex adapter", () => {
   });
 });
 
+describe("codex agent version", () => {
+  it("keeps cli_version only when it looks like a version", async () => {
+    const { root, tmp } = await stageFixture("codex", "codex-home");
+    const file = join(root, "archived_sessions", `rollout-2026-10-01T09-00-00-${A}.jsonl`);
+    const parseWith = async (version: string) => {
+      const raw = await readFile(file, "utf8");
+      await writeFile(file, raw.replace(/"cli_version":"[^"]*"/, `"cli_version":"${version}"`));
+      const found = await discover({ home: tmp, env: { CODEX_HOME: root }, agents: ["codex"] });
+      return (await parseSession(found.find((r) => r.sessionId === A)!)).trace.source.agent_version;
+    };
+    expect(await parseWith("0.161.0-alpha.2")).toBe("0.161.0-alpha.2");
+    expect(await parseWith("0.161.0 built by jdoe on jdoe-laptop.corp")).toBeNull();
+    expect(await parseWith(`1.2.3-${"x".repeat(40)}`)).toBeNull();
+  });
+});
+
+describe("codex working directories", () => {
+  it("lists turn_context directories other than the session's as extra roots", async () => {
+    const { root, tmp } = await stageFixture("codex", "codex-home");
+    const file = join(root, "archived_sessions", `rollout-2026-10-01T09-00-00-${A}.jsonl`);
+    const raw = await readFile(file, "utf8");
+    const turn = raw.split("\n")[1]!;
+    await writeFile(
+      file,
+      raw.replace(turn, `${turn}\n${turn.replace("/workspace/old", "/srv/clientco/app")}`),
+    );
+    const found = await discover({ home: tmp, env: { CODEX_HOME: root }, agents: ["codex"] });
+    const r = await parseSession(found.find((x) => x.sessionId === A)!);
+    expect(r.projectRoot).toBe("/workspace/old");
+    expect(r.extraRoots).toEqual(["/srv/clientco/app"]);
+  });
+
+  it("has no extra roots when every record names the session directory", async () => {
+    const { root, tmp } = await stageFixture("codex", "codex-home");
+    const found = await discover({ home: tmp, env: { CODEX_HOME: root }, agents: ["codex"] });
+    expect((await parseSession(found.find((x) => x.sessionId === P)!)).extraRoots).toEqual([]);
+  });
+});
+
 describe("codex helpers", () => {
   it("classifies harness context", () => {
     expect(

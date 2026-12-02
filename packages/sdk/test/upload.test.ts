@@ -2,13 +2,18 @@ import { mkdir, readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { sessionKey as agentSessionKey } from "@traces-host/agent-protocol";
-import type { SessionRef } from "@traces-host/parsers";
+import { parseSession, type SessionRef } from "@traces-host/parsers";
+import type { NerBackend } from "@traces-host/redact";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
 import { type PreparedTrace, prepareTrace, RedactionContext } from "../src/core/redaction.js";
 import { discover, sessionState } from "../src/core/sessions.js";
 import { sourceKeyHash } from "../src/core/state.js";
-import { BlockedTraceError, uploadPrepared } from "../src/core/upload.js";
+import {
+  BlockedTraceError,
+  NerRequiredForPublishError,
+  uploadPrepared,
+} from "../src/core/upload.js";
 import { sha256Hex } from "../src/util/hash.js";
 import {
   FIXTURES,
@@ -103,7 +108,11 @@ describe("upload pipeline", () => {
   let refs: SessionRef[];
   let ref: SessionRef;
   let prepared: PreparedTrace;
-  const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, stubCollectHints as never);
+  // A deliberate --no-ner run, so these tests may publish.
+  const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, {
+    collect: stubCollectHints as never,
+    nerOptOut: true,
+  });
 
   beforeAll(async () => {
     const { tmp, root } = await stageFixture("claude-code", "claude");
@@ -121,6 +130,20 @@ describe("upload pipeline", () => {
     expect(prepared.json).not.toContain(ref.projectPath!);
     const again = await prepareTrace(ref, rctx);
     expect(again.sourceSha256).toBe(prepared.sourceSha256);
+  });
+
+  it("rewrites the other working directories the parser reports", async () => {
+    const p = await prepareTrace(ref, rctx, {
+      parse: async (r) => {
+        const parsed = await parseSession(r);
+        const m = parsed.trace.messages[0]!;
+        if (m.role === "user")
+          m.content.push({ type: "text", text: "see /srv/zz-client/rocket-wt/a.ts" });
+        return { ...parsed, extraRoots: ["/srv/zz-client/rocket-wt"] };
+      },
+    });
+    expect(p.json).toContain("/workspace/project-2/a.ts");
+    expect(p.json).not.toContain("zz-client");
   });
 
   it("uploads gzip with a matching sha256, forwards presigned headers and records state", async () => {
@@ -293,6 +316,124 @@ describe("upload pipeline", () => {
   });
 });
 
+describe("publishing needs name detection unless the user opted out", () => {
+  let ref: SessionRef;
+  beforeAll(async () => {
+    const { tmp, root } = await stageFixture("claude-code", "claude");
+    const refs = await discover({
+      home: tmp,
+      env: { CLAUDE_CONFIG_DIR: root },
+      agents: ["claude-code"],
+    });
+    ref = refs.find((r) => r.sessionId === SID)!;
+  });
+
+  const quiet: NerBackend = {
+    name: "fake-ner",
+    labels: ["person"],
+    detect: async (t) => t.map(() => []),
+  };
+  const broken: NerBackend = {
+    name: "broken-ner",
+    labels: ["person"],
+    detect: async () => Promise.reject(new Error("onnx exploded at /Users/jdoe/x")),
+  };
+  const cases: {
+    name: string;
+    ner: NerBackend | null;
+    opts: {
+      nerStatus?: "disabled" | "declined" | "not-downloaded" | "unavailable";
+      nerOptOut?: boolean;
+    };
+    publish: boolean;
+    flag: string;
+    message?: RegExp;
+  }[] = [
+    { name: "loaded", ner: quiet, opts: {}, publish: true, flag: "" },
+    {
+      name: "disabled on purpose",
+      ner: null,
+      opts: { nerStatus: "disabled", nerOptOut: true },
+      publish: true,
+      flag: "ner_disabled",
+    },
+    {
+      name: "declined",
+      ner: null,
+      opts: { nerStatus: "declined" },
+      publish: false,
+      flag: "ner_not_run",
+      message:
+        /you declined downloading the low-strength name detector, bert-base-NER \(~110 MB\).*--download-ner/,
+    },
+    {
+      name: "not downloaded",
+      ner: null,
+      opts: { nerStatus: "not-downloaded" },
+      publish: false,
+      flag: "ner_not_run",
+      message: /bert-base-NER \(~110 MB\), isn't downloaded.*--download-ner.*--no-ner/,
+    },
+    {
+      name: "unavailable",
+      ner: null,
+      opts: { nerStatus: "unavailable" },
+      publish: false,
+      flag: "ner_not_run",
+      message: /can't run on this computer.*--no-ner/,
+    },
+    {
+      name: "failed",
+      ner: broken,
+      opts: {},
+      publish: false,
+      flag: "ner_failed",
+      message: /failed while redacting.*--no-ner/,
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.name}: ${c.publish ? "publishes" : "refuses to publish"}, drafts always upload`, async () => {
+      const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", c.ner, {
+        collect: stubCollectHints as never,
+        ...c.opts,
+      });
+      const p = await prepareTrace(ref, rctx);
+      if (c.flag) expect(p.trace.redaction?.risk_flags?.map((f) => f.code)).toContain(c.flag);
+      const { ApiClient } = await import("../src/api/client.js");
+      const run = async (publish: boolean) => {
+        const ctx = await testContext({ env: { TRACES_TOKEN: "tok" } });
+        const server = fakeServer({ statuses: [publish ? "published" : "draft"] });
+        const result = uploadPrepared(p, {
+          client: new ApiClient({
+            baseUrl: API,
+            client: TEST_CLIENT,
+            fetch: server.fetch,
+            tokens: ctx.auth,
+          }),
+          state: ctx.state,
+          publish,
+          sleep: async () => {},
+        });
+        return { result, server, ctx };
+      };
+      const draft = await run(false);
+      expect((await draft.result).status).toBe("draft");
+      const pub = await run(true);
+      if (c.publish) {
+        expect((await pub.result).status).toBe("published");
+      } else {
+        const err = await pub.result.catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(NerRequiredForPublishError);
+        expect((err as Error).message).toMatch(c.message!);
+        expect((err as Error).message).not.toContain("/Users/jdoe");
+        expect(pub.server.calls).toHaveLength(0);
+        expect((await pub.ctx.state.read()).uploads).toEqual({});
+      }
+    });
+  }
+});
+
 /**
  * A Traces Code database (upstream's session tables, pinned in fixtures/traces-code/schema.sql)
  * holding a root session whose subagent made a signed inference request of its own.
@@ -364,7 +505,9 @@ describe("Traces Code sessions", () => {
       agents: ["traces-code"],
     });
     expect(refs.map((r) => r.sessionId)).toEqual(["ses_tc_root"]);
-    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, stubCollectHints as never);
+    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", null, {
+      collect: stubCollectHints as never,
+    });
     const prepared = await prepareTrace(refs[0]!, rctx);
     // The subagent is uploaded inside its root's trace (its id pseudonymized like any other).
     expect(prepared.trace.subagents).toHaveLength(1);

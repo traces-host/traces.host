@@ -1,5 +1,5 @@
 /**
- * Per-request signatures (docs/AGENT_PLAN.md §3). The agent signs every gateway request with the
+ * Per-request signatures (docs/plans/AGENT_PLAN.md §3). The agent signs every gateway request with the
  * signing secret it got alongside its token; static headers copied into another tool don't work.
  */
 import { b64urlEncode, hmacSha256, sha256Hex, timingSafeEqual } from "./encoding.js";

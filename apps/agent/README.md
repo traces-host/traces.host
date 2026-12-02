@@ -136,31 +136,41 @@ upstream ships OpenCode:
 Every package carries our MIT license followed by OpenCode's. The version lives in `apps/agent/package.json`; the
 binary reports it (`traces-code --version`, the `traces-code/<version>` client header the gateway gates on).
 
+Releases follow [AGENTS.md §5](../../AGENTS.md#5-versions-and-releases): feature PRs add a line under `## Unreleased`
+in [CHANGELOG.md](CHANGELOG.md); a release PR prepares the version; after the owner merges it,
+[`.github/workflows/release-agent.yml`](../../.github/workflows/release-agent.yml) publishes once the owner approves
+the `release` environment. The shared flow is in [`packages/release-tools`](../../packages/release-tools/README.md).
+
 ```sh
-pnpm --filter @traces-host/agent release                 # publish the version in apps/agent/package.json
-pnpm --filter @traces-host/agent release patch --dry-run # bump, build and pack everything, publish nothing
+pnpm --filter @traces-host/agent release prepare <patch|minor|x.y.z>  # the release PR, on t3/release-code-<version>
 pnpm --filter @traces-host/agent release --help
 ```
 
-The script (`scripts/release.mjs`) checks the git tree, the npm login and that the version is new for all 13
-packages, bumps `apps/agent/package.json`, lints and tests `apps/agent` and agent-core, prepares the tree, runs
-`bun install --frozen-lockfile` in it, runs `check.mjs`, then builds all 12 targets with upstream's
-`packages/cli/script/build.ts` (`OPENCODE_VERSION=<version>`, `OPENCODE_CHANNEL=latest`, or `next` for other
-dist-tags; both keep sessions in `opencode.db`, where the traces CLI reads them). It smoke-tests this machine's binary,
-packs and inspects every tarball, asks for confirmation, and publishes the platform packages before
-`@traces-host/code`.
+`prepare` bumps `apps/agent/package.json`, moves the changelog's Unreleased section into `## <version> - <date>`,
+lints and tests `apps/agent` and agent-core, prepares the tree, runs `bun install --frozen-lockfile` in it, runs
+`check.mjs`, then builds all 12 targets with upstream's `packages/cli/script/build.ts` (`OPENCODE_VERSION=<version>`,
+`OPENCODE_CHANNEL=latest`, or `next` for prereleases; both keep sessions in `opencode.db`, where the traces CLI reads
+them). It smoke-tests this machine's binary, packs and inspects every tarball and runs `npm publish --dry-run` on
+each. It commits and publishes nothing, and restores the version and changelog if a step fails. `--skip-build`
+reuses an existing build of that version; `--from <clone>` fetches the pinned commit from a local clone.
 
-Needs bun at upstream's version (on `PATH`, at `~/.bun/bin/bun` or as `BUN=`), several GB of disk, and the network
-for `bun install`. The release uses a real install in `.upstream`: node_modules mirrors made by `prepare.mjs --deps`
-are deleted first (they're symlinks into another checkout, which `bun install` would write into); run `prepare.mjs
---deps` again afterwards if you want them back. `--from <clone>` fetches the pinned commit from a local clone.
+The workflow does the same on `ubuntu-latest` (bun from upstream's `packageManager`, the linux-x64 smoke test), then
+publishes the platform packages before `@traces-host/code` with provenance through npm trusted publishing, tags
+`code-v<version>` and creates the GitHub release from the changelog. If publishing stops part-way, "Re-run failed
+jobs" publishes the rest from the same tarballs. A manual run (Actions → Release Traces Code) defaults to a dry run.
 
-If publishing stops part-way, the script asks for a new one-time password and retries. If it can't, it leaves the
-bumped version in place: `pnpm --filter @traces-host/agent release --resume --skip-build` publishes the packages still
-missing from the existing build. Afterwards commit `apps/agent/package.json` and tag `agent-v<version>` (the script
-prints the commands). To stop older versions from working, raise `MIN_AGENT_VERSION` in `.railway/railway.ts` and
-deploy (see `docs/DEPLOY.md`); it is `0.1.0`, the first npm release, so source runs (`0.0.0-local`) only work against
-a local stack.
+Emergencies only, by the owner: `release --local-publish [<bump>]` publishes from a laptop on `main` (bump, build,
+commit and tag, publish without provenance, `git push --atomic origin main code-v<version>`; `--resume
+--skip-build` finishes a partial publish).
+
+Building needs bun at upstream's version (on `PATH`, at `~/.bun/bin/bun` or as `BUN=`), several GB of disk, and the
+network for `bun install`. The build uses a real install in `.upstream`: node_modules mirrors made by `prepare.mjs
+--deps` are deleted first (they're symlinks into another checkout, which `bun install` would write into); run
+`prepare.mjs --deps` again afterwards if you want them back.
+
+To stop older versions from working, raise `MIN_AGENT_VERSION` in `.railway/railway.ts` and deploy (see
+`docs/DEPLOY.md`), only after the CI publish succeeds and npm's `latest` shows the release. It is `0.1.0`, the first
+npm release, so source runs (`0.0.0-local`) only work against a local stack.
 
 Builds bundle upstream's committed models.dev snapshot; `OPENCODE_MODELS_SNAPSHOT=<api.json>` bundles another.
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Readable, Transform, Writable } from "node:stream";
+import { pipeline as pipelineCb, type Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, gzipSync } from "node:zlib";
 
@@ -44,6 +44,24 @@ export async function gunzipGuarded(source: Readable, maxBytes: number): Promise
   });
   await pipeline(source, tap, createGunzip(), sink);
   return { data: Buffer.concat(out, size), compressedBytes, compressedSha256: hash.digest("hex") };
+}
+
+/**
+ * Gunzips `source` as a stream, without buffering it. The returned stream errors with
+ * DecompressedTooLargeError as soon as the output exceeds `maxBytes`; any error destroys the
+ * whole chain, so the caller only needs to consume (or destroy) the result.
+ */
+export function gunzipLimited(source: Readable, maxBytes: number): Readable {
+  let size = 0;
+  const counter = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      if (size > maxBytes) return cb(new DecompressedTooLargeError(maxBytes));
+      cb(null, chunk);
+    },
+  });
+  // Errors reach the consumer through `counter`; the callback only keeps them from being unhandled.
+  return pipelineCb(source, createGunzip(), counter, () => {});
 }
 
 export function gzipJson(value: unknown): { gz: Buffer; json: string; jsonBytes: number } {

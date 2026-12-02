@@ -166,10 +166,15 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
     return c.id;
   }
 
-  /** Verifies the PUT landed with the declared size, marks processing and enqueues trace.process. */
+  /**
+   * Verifies the PUT landed with the declared size, marks processing and enqueues trace.process.
+   * `minRedactorVersion` (the web's MIN_REDACTOR_VERSION) travels with the job: processing rejects
+   * a trace whose own `redaction.redactor_version` is older, since the header can be forged.
+   */
   async function completeUpload(
     userId: string,
     uploadId: string,
+    opts: { minRedactorVersion?: string } = {},
   ): Promise<{ traceId: string; status: TraceStatus }> {
     const now = clock.now();
     const [up] = await db
@@ -213,7 +218,13 @@ export function createUploadService(ctx: ServiceContext, deps: { rateLimit: Rate
         .returning({ status: traces.status });
       return t?.status ?? current();
     });
-    await ctx.queue.send(JOB_NAMES.traceProcess, { uploadId }, { singletonKey: uploadId });
+    await ctx.queue.send(
+      JOB_NAMES.traceProcess,
+      opts.minRedactorVersion
+        ? { uploadId, minRedactorVersion: opts.minRedactorVersion }
+        : { uploadId },
+      { singletonKey: uploadId },
+    );
     return { traceId: up.traceId, status };
   }
 

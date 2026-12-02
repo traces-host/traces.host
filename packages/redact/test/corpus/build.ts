@@ -1,10 +1,11 @@
-import { buildTrace, forEachTraceString, type Message, type Trace } from "@traces-host/format";
+import { buildTrace, type Message, type Trace } from "@traces-host/format";
 import { emptyHints, type IdentityHints } from "../../src/types.js";
 import {
   type FilePlant,
   filePlants,
   HINT_GENERATORS,
   IDENTITY,
+  LOOKALIKE_GENERATORS,
   PII_GENERATORS,
   type Plant,
   type PlantGroup,
@@ -22,6 +23,7 @@ export function corpusHints(): IdentityHints {
     emails: [IDENTITY.email],
     gitOwners: [IDENTITY.gitOwner],
     projectRoot: IDENTITY.projectRoot,
+    extraRoots: [IDENTITY.worktree],
     deny: [IDENTITY.deny],
   };
 }
@@ -72,7 +74,7 @@ export function buildRecallCorpus(
   const plants: CorpusPlant[] = [];
   const add = (
     group: PlantGroup,
-    gens: Record<string, (r: Rng) => { values: string[]; text: string; where?: Plant["where"] }>,
+    gens: Record<string, (r: Rng) => Omit<Plant, "group" | "kind">>,
     n: number,
   ) => {
     for (const [kind, gen] of Object.entries(gens)) {
@@ -85,6 +87,8 @@ export function buildRecallCorpus(
   add("secret", SECRET_GENERATORS, copies.secret);
   add("pii", PII_GENERATORS, copies.pii);
   add("hint", HINT_GENERATORS, copies.hint);
+  for (const [kind, gen] of Object.entries(LOOKALIKE_GENERATORS))
+    add(gen.group, { [kind]: gen }, gen.group === "secret" ? copies.secret : copies.hint);
   const files: (FilePlant & { id: number })[] = [];
   for (let i = 0; i < copies.file; i++)
     for (const f of filePlants(r)) files.push({ ...f, id: files.length });
@@ -106,13 +110,20 @@ export function buildRecallCorpus(
     const wheres = ["user", "assistant", "tool_result", "tool_args"] as const;
     ids.forEach((id, k) => {
       const p = plants[id]!;
-      const where = p.where ?? wheres[(id + k) % wheres.length]!;
+      const where =
+        p.args || p.toolName
+          ? "tool_args"
+          : p.command
+            ? "tool_result"
+            : p.model
+              ? "assistant"
+              : (p.where ?? wheres[(id + k) % wheres.length]!);
       const text = wrapText(r, p.text);
       if (where === "user") messages.push({ role: "user", content: [{ type: "text", text }] });
       else if (where === "assistant")
         messages.push({
           role: "assistant",
-          model: "claude-opus-4-5",
+          model: p.model ?? "claude-opus-4-5",
           usage: null,
           content: [{ type: "text", text }],
         });
@@ -128,7 +139,7 @@ export function buildRecallCorpus(
               id,
               name: "Bash",
               kind: "shell",
-              arguments: { command: "cat docs/notes.txt" },
+              arguments: { command: p.command ?? "cat docs/notes.txt" },
             },
           ],
         });
@@ -149,16 +160,16 @@ export function buildRecallCorpus(
             {
               type: "tool_call",
               id,
-              name: "Write",
-              kind: "write",
-              arguments: { file_path: "src/config.ts", content: text },
+              name: p.toolName ?? "Write",
+              kind: p.toolName ? "mcp" : "write",
+              arguments: p.args ?? { file_path: "src/config.ts", content: text },
             },
           ],
         });
         messages.push({
           role: "tool",
           tool_call_id: id,
-          name: "Write",
+          name: p.toolName ?? "Write",
           is_error: false,
           content: [{ type: "text", text: "File written." }],
         });
@@ -226,18 +237,23 @@ export function buildRecallCorpus(
   return { traces, plants, files };
 }
 
-/** Every string in a trace (including tool names) joined for leak checks. */
-export function allText(trace: Trace): string {
+/**
+ * Everything in a trace joined for leak checks: every string, object key and number anywhere in
+ * its JSON (the coverage of `JSON.stringify(trace)`, without JSON escaping, so a value is found
+ * exactly as planted).
+ */
+export function allText(trace: unknown): string {
   const parts: string[] = [];
-  forEachTraceString(trace, (v) => parts.push(v));
-  const names = (ms: Message[]) => {
-    for (const m of ms) {
-      if (m.role === "tool") parts.push(m.name);
-      if (m.role === "assistant")
-        for (const p of m.content) if (p.type === "tool_call") parts.push(p.name, p.id);
-    }
+  const walk = (v: unknown) => {
+    if (typeof v === "string") parts.push(v);
+    else if (typeof v === "number") parts.push(String(v));
+    else if (Array.isArray(v)) for (const x of v) walk(x);
+    else if (v && typeof v === "object")
+      for (const [k, x] of Object.entries(v)) {
+        parts.push(k);
+        walk(x);
+      }
   };
-  names(trace.messages);
-  for (const s of trace.subagents) names(s.messages);
+  walk(trace);
   return parts.join("\n\u0000\n");
 }

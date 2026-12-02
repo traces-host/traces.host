@@ -87,6 +87,7 @@ describe("manifests", () => {
     assert.match(manifest.description, /without AVX2.*musl/);
     assert.equal(manifest.license, "MIT");
     assert.equal(manifest.publishConfig.access, "public");
+    assert.equal(manifest.publishConfig.provenance, true);
     assert.deepEqual(
       platformManifest(
         TARGETS.find((t) => t.os === "win32"),
@@ -105,6 +106,7 @@ describe("manifests", () => {
       assert.equal(version, "1.2.3");
     assert.equal(manifest.scripts, undefined, "the main package must not need install scripts");
     assert.equal(manifest.dependencies, undefined);
+    assert.deepEqual(manifest.publishConfig, { access: "public", provenance: true });
   });
 
   it("names tarballs the way npm pack does", () => {

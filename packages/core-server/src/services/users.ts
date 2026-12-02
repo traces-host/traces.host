@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceContext } from "../context.js";
 import {
@@ -113,9 +113,11 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
     const gh = githubAccount(data);
     const now = clock.now();
     const existing = await getByClerkId(data.id);
-    const candidate = gh?.username ?? data.username ?? null;
-    const username =
-      candidate && USERNAME_RE.test(candidate) ? candidate : (existing?.username ?? null);
+    // Only GitHub's username is trusted: the Clerk username is user-editable, and taking it would
+    // let anyone without a linked GitHub username claim /u/<someone else>
+    // (docs/plans/BETA_READINESS_PLAN.md W3).
+    const fromGithub = gh?.username && USERNAME_RE.test(gh.username) ? gh.username : null;
+    const username = fromGithub ?? existing?.username ?? null;
     const displayName = [data.first_name, data.last_name].filter(Boolean).join(" ").trim() || null;
     const roleMeta = data.public_metadata?.role;
     const role: UserRole | undefined =
@@ -124,14 +126,26 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
     const user = await db.transaction(async (tx) => {
       const id = existing?.id ?? newId("user");
       const finalUsername = username ?? `user-${id.slice(2).toLowerCase()}`;
-      // GitHub usernames are unique at any moment, so another row holding this name is stale (renamed account).
-      await tx
-        .update(users)
-        .set({
-          username: sql`${users.username} || '-' || substr(${users.id}, 3, 6)`,
-          updatedAt: now,
-        })
-        .where(and(sql`lower(${users.username}) = lower(${finalUsername})`, ne(users.id, id)));
+      // GitHub usernames are unique at any moment, so another row holding this GitHub name is
+      // stale (a renamed account). Only a name GitHub vouches for moves another row aside, and
+      // never one of the same GitHub account.
+      if (fromGithub) {
+        await tx
+          .update(users)
+          .set({
+            username: sql`${users.username} || '-' || substr(${users.id}, 3, 6)`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              sql`lower(${users.username}) = lower(${finalUsername})`,
+              ne(users.id, id),
+              gh?.githubId
+                ? or(isNull(users.githubId), ne(users.githubId, gh.githubId))
+                : undefined,
+            ),
+          );
+      }
       const values = {
         githubId: gh?.githubId ?? existing?.githubId ?? null,
         githubUsername: gh?.username ?? existing?.githubUsername ?? null,

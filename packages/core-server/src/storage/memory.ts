@@ -8,7 +8,7 @@ import type {
   PresignPutOptions,
   PutOptions,
 } from "./blob-store.js";
-import { BlobNotFoundError } from "./blob-store.js";
+import { BlobNotFoundError, BucketNotFoundError } from "./blob-store.js";
 
 interface Entry {
   body: Buffer;
@@ -94,6 +94,13 @@ export class MemoryBlobStore implements BlobStore {
     const expires = this.now().getTime() + opts.expiresInSec * 1000;
     const name = opts.downloadName ? `&filename=${encodeURIComponent(opts.downloadName)}` : "";
     return `memory://bucket/${encodeURI(key)}?op=get&expires=${expires}${name}`;
+  }
+
+  /** Tests flip this to simulate a deleted bucket. */
+  missing = false;
+
+  async ping(): Promise<void> {
+    if (this.missing) throw new BucketNotFoundError("memory");
   }
 
   /** Test helper: key list. */

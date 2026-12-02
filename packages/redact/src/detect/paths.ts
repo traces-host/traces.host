@@ -1,5 +1,6 @@
 import { type Detection, lineAt, PRIORITY } from "./common.js";
 import type { CompiledHints } from "./hints.js";
+import { BOT_EMAILS } from "./pii.js";
 
 /**
  * Paths and infrastructure: home directories of any user, internal hostnames, git
@@ -12,7 +13,7 @@ import type { CompiledHints } from "./hints.js";
 
 const HOME_RE =
   /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home|export(?:\/|\\\/|%2F)home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)(?:Users|Documents and Settings)(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?![A-Za-z0-9._-]*[A-Za-z0-9_-])/gi;
-const NON_USER_HOMES = new Set([
+export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "shared",
   "linuxbrew",
   "user",
@@ -51,6 +52,100 @@ export function detectHomePaths(text: string, hints: CompiledHints, out: Detecti
       confidence: hints.usernames.has(lower) ? "high" : "medium",
       priority: PRIORITY.homePath,
       rewrite: "~",
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Server and mount roots: /srv/<client>, /opt/<company>, /Volumes/<disk> …
+// ---------------------------------------------------------------------------
+
+/**
+ * First segments under the server/mount roots that name software, conventions or system
+ * volumes rather than a client, company or person. Compared lowercase.
+ */
+export const PUBLIC_ROOT_SEGMENTS: ReadonlySet<string> = new Set(
+  `
+  homebrew linuxbrew local conda miniconda miniconda2 miniconda3 anaconda anaconda3 mamba
+  micromamba miniforge miniforge3 mambaforge pipx poetry pyenv venv virtualenvs uv python
+  python3 ruby node nodejs nvm go golang rust cargo java jdk openjdk graalvm gradle maven
+  android android-sdk flutter dart swift intel google microsoft nvidia cuda rocm amd
+  docker containerd cni kubernetes k8s puppetlabs chef ansible salt saltstack aws gcloud
+  azure x11 bin lib lib64 share etc var tmp cache logs log run include src build pkg tools
+  software apps app application applications plugins zsh oh-my-zsh ros splunk elasticsearch
+  kibana kafka zookeeper spark hadoop mssql oracle mongodb postgres postgresql mysql mariadb
+  redis nginx apache apache2 httpd tomcat jenkins gitlab gitlab-runner sonarqube buildkite
+  hostedtoolcache actions-runner circleci teamcity bamboo atlassian jetbrains vscode
+  vscode-server code-server cursor-server firefox chrome chromium google-chrome brave
+  libreoffice vagrant virtualbox vmware parallels hgfs
+  www http https ftp tftp sftp git svn nfs samba smb cifs web site sites public public_html
+  html htdocs default localhost vhosts cgi-bin static assets media uploads
+  data db database databases backup backups shared share storage store volume volumes vol
+  disk disks drive drives ext external internal usb cdrom dvd floppy ramdisk efs ebs nvme
+  ssd hdd raid scratch workspace workspaces work home user users models datasets repo repos
+  wsl wslg host mnt root system
+  macintosh macintosh-hd macintosh-hd-data recovery preboot vm update untitled time-machine-backups
+  time-machine googledrive google-drive onedrive dropbox icloud
+`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+/** `/Volumes/Macintosh HD` → `macintosh-hd` for the allowlist. */
+function rootSegmentKey(seg: string): string {
+  return seg
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-");
+}
+
+function publicRootSegment(root: string, seg: string): boolean {
+  const key = rootSegmentKey(seg);
+  if (PUBLIC_ROOT_SEGMENTS.has(key)) return true;
+  // WSL and Linux drive letters (/mnt/c), numbered disks (/data/1, /mnt/disk2, /data01).
+  if (/^[a-z]$/.test(key) && /^(?:mnt|media)$/i.test(root)) return true;
+  if (/^(?:[a-z-]{1,8})?\d{1,3}$/.test(key) && PUBLIC_ROOT_SEGMENTS.has(key.replace(/\d+$/, "")))
+    return true;
+  if (/^\d{1,3}$/.test(key)) return true;
+  // macOS system volumes: "Macintosh HD - Data", "Install macOS Sequoia", "com.apple.…".
+  if (/^(?:macintosh-hd\b|install-macos|com\.apple\.|com\.docker\.)/.test(key)) return true;
+  // VirtualBox shared folders (/media/sf_name) are named after the host folder: not public.
+  return false;
+}
+
+const SERVER_ROOT_RE =
+  /(?<![A-Za-z0-9_.~-])(?:\/|\\\/)(srv|opt|data|mnt|media|Volumes|var(?:\/|\\\/)www)(?:\/|\\\/)([A-Za-z0-9][A-Za-z0-9._-]{0,63}(?: [A-Za-z0-9-][A-Za-z0-9._-]{0,31}){0,4})(?=\/|\\|$|[\s"'`:,;)\]}>|])/g;
+
+/**
+ * The first segment under `/srv`, `/opt`, `/data`, `/mnt`, `/media`, `/Volumes` and
+ * `/var/www`, which often names a client, company or person (`/srv/clientco/app`), unless it's
+ * on `PUBLIC_ROOT_SEGMENTS` (docs/plans/BETA_READINESS_PLAN.md R8).
+ */
+export function detectServerRoots(text: string, out: Detection[]): void {
+  if (!/\/(?:srv|opt|data|mnt|media|Volumes|var)/.test(text)) return;
+  for (const m of text.matchAll(SERVER_ROOT_RE)) {
+    const root = m[1]!.replace(/\\/g, "");
+    let seg = m[2]!;
+    // Names with spaces only on /Volumes, and only when the path continues after them.
+    if (seg.includes(" ")) {
+      const after = text[m.index + m[0].length];
+      if (root !== "Volumes" || (after !== "/" && after !== "\\")) seg = seg.split(" ")[0]!;
+    }
+    seg = seg.replace(/\.+$/, "");
+    const next = text[m.index + m[0].length - m[2]!.length + seg.length];
+    // `/media/logo.png`: a file served from a web root, not a directory named after someone.
+    if (seg.includes(".") && next !== "/" && next !== "\\") continue;
+    if (!seg || publicRootSegment(root.replace(/\/.*/, ""), seg)) continue;
+    const start = m.index + m[0].length - m[2]!.length;
+    out.push({
+      category: "path",
+      rule: "server-root",
+      label: "PATH",
+      start,
+      end: start + seg.length,
+      key: seg.toLowerCase(),
+      confidence: "medium",
+      priority: PRIORITY.serverRoot,
     });
   }
 }
@@ -340,5 +435,82 @@ export function detectShas(text: string, gitContext: boolean, out: Detection[]):
       if (!lineCache.git) continue;
     }
     push(m.index, v);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// People in git output
+// ---------------------------------------------------------------------------
+
+/** A line start: the string start, a newline, or an escaped `\n` inside JSON-ish text. */
+const LINE_START = String.raw`(?<=^|\n|\\n)[ \t]*`;
+const GIT_TRAILER_RE = new RegExp(
+  `${LINE_START}(?:Author|Commit|Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Suggested-by|Helped-by)[ \\t]*:[ \\t]*([^\\n<>:]{1,80}?)[ \\t]*<([^\\s<>]{0,254})>`,
+  "gid",
+);
+/** `git blame`: `abc1234 (Jamie Doakes 2026-11-20 10:00:00 +0000 12) code`. */
+const GIT_BLAME_RE = new RegExp(
+  `${LINE_START}\\^?[0-9a-f]{7,40}(?: +[^\\s(]+)? +\\(([^\\n()]{1,80}?) +\\d{4}-\\d{2}-\\d{2}(?: \\d{2}:\\d{2}:\\d{2})? +[+-]\\d{4} +\\d+\\)`,
+  "gid",
+);
+/**
+ * `git blame --porcelain` and `git cat-file` headers, `git config --list`, and `git shortlog`
+ * (default, -s, -e).
+ */
+const GIT_CONTEXT_NAME_RES = [
+  new RegExp(`${LINE_START}(?:author|committer|tagger) ([^\\n<>]{1,80}?)(?: <[^\\n]*)?$`, "gimd"),
+  new RegExp(`${LINE_START}user\\.name=([^\\n]{1,80})$`, "gimd"),
+  new RegExp(`${LINE_START}([^\\n\\t()<>]{1,80}?) \\(\\d+\\):$`, "gimd"),
+  new RegExp(`${LINE_START}\\d+\\t([^\\n<>]{1,80}?)(?: <[^\\s<>]{0,254}>)?$`, "gimd"),
+];
+const PERSON_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_'’ .,-]*$/u;
+const NOT_PEOPLE = new Set(["github", "dependabot", "renovate", "gitlab", "copilot", "unknown"]);
+
+function isBotEmail(email: string): boolean {
+  const e = email.toLowerCase();
+  return BOT_EMAILS.has(e) || e.includes("[bot]") || /^noreply@/.test(e);
+}
+
+function personName(raw: string): string | null {
+  const name = raw.trim();
+  if (name.length < 2 || !PERSON_NAME_RE.test(name) || !/\p{L}/u.test(name)) return null;
+  const lower = name.toLowerCase();
+  if (NOT_PEOPLE.has(lower) || lower.includes("[bot]") || /\bbot$/.test(lower)) return null;
+  return name;
+}
+
+/**
+ * Author and committer names in git output (label PERSON): `Author:`/`Commit:` lines and
+ * trailers (`Co-authored-by:`, `Signed-off-by:` and the like) always; with `gitContext` also
+ * `git blame`, `git shortlog` and `user.name=` forms. Bots (noreply addresses, `[bot]` accounts,
+ * GitHub, dependabot) are kept.
+ */
+export function detectGitPeople(text: string, gitContext: boolean, out: Detection[]): void {
+  const push = (raw: string, start: number) => {
+    const name = personName(raw);
+    if (!name) return;
+    const offset = start + raw.indexOf(name);
+    out.push({
+      category: "person",
+      rule: "git-person",
+      label: "PERSON",
+      start: offset,
+      end: offset + name.length,
+      confidence: "high",
+      priority: PRIORITY.person,
+      key: name.toLowerCase(),
+    });
+  };
+  if (/(?:author|commit|-by)[ \t]*:/i.test(text)) {
+    for (const m of text.matchAll(GIT_TRAILER_RE)) {
+      if (isBotEmail(m[2]!)) continue;
+      push(m[1]!, m.indices![1]![0]);
+    }
+  }
+  if (!gitContext) return;
+  if (/\(/.test(text)) for (const m of text.matchAll(GIT_BLAME_RE)) push(m[1]!, m.indices![1]![0]);
+  for (const re of GIT_CONTEXT_NAME_RES) {
+    re.lastIndex = 0;
+    for (const m of text.matchAll(re)) push(m[1]!, m.indices![1]![0]);
   }
 }

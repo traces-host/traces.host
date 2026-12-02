@@ -25,6 +25,7 @@ export const PRIORITY = {
   email: 86,
   gitRemote: 85,
   hint: 80,
+  serverRoot: 78,
   creditCard: 68,
   iban: 67,
   ssn: 66,
@@ -43,11 +44,24 @@ export const PRIORITY = {
 /** Matches the placeholders this package emits (same source as PLACEHOLDER_RE). */
 export const PLACEHOLDER_SPAN_RE = /\[REDACTED_[A-Z0-9_]+(?:: [^\]\n]{1,80})?\]/g;
 
-/** Spans of existing placeholders in `text` (findings overlapping these are ignored). */
-export function placeholderSpans(text: string): [number, number][] {
-  if (!text.includes("[REDACTED_")) return [];
+/** A numbered placeholder and nothing else: `[REDACTED_EMAIL_1]`. */
+export const NUMBERED_PLACEHOLDER_RE = /^\[REDACTED_[A-Z0-9_]+_\d+\]$/;
+
+/** Placeholders that are known to be the redactor's own (see `placeholderSpans`). */
+export type TrustedPlaceholders = ReadonlySet<string>;
+
+export const NO_TRUSTED_PLACEHOLDERS: TrustedPlaceholders = new Set();
+
+/**
+ * Spans of trusted placeholders in `text`; findings overlapping these are ignored. Text that is
+ * merely shaped like a placeholder (`[REDACTED_X: /Users/ann/acme]` typed into a prompt or
+ * written by a tool) is not trusted, so whatever it contains is still scanned.
+ */
+export function placeholderSpans(text: string, trusted: TrustedPlaceholders): [number, number][] {
+  if (trusted.size === 0 || !text.includes("[REDACTED_")) return [];
   const out: [number, number][] = [];
-  for (const m of text.matchAll(PLACEHOLDER_SPAN_RE)) out.push([m.index, m.index + m[0].length]);
+  for (const m of text.matchAll(PLACEHOLDER_SPAN_RE))
+    if (trusted.has(m[0])) out.push([m.index, m.index + m[0].length]);
   return out;
 }
 
@@ -72,7 +86,8 @@ const PLACEHOLDER_VALUE_RES = [
   /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env|ENV|getenv|secrets|vars|config|settings|System\.getenv|Deno\.env)[.[(]/,
   /^(?:your|my|the)[-_ ]?(?:own[-_ ]?)?(?:api[-_ ]?|access[-_ ]?|secret[-_ ]?|auth[-_ ]?)?(?:key|token|secret|password|pass|pwd|value|here|id)\b/i,
   /^(?:example|sample|dummy|fake|placeholder|changeme|change[-_]?me|change[-_]?this|replace[-_]?me|insert[-_ ].*|todo|tbd|fixme|redacted|masked|hidden|secret|password|passwd|token|apikey|api[-_]key|none|null|nil|undefined|true|false|empty|string|str|text|required|optional)$/i,
-  /\[REDACTED_/,
+  // Exactly one numbered placeholder: a value merely containing "[REDACTED_" is still checked.
+  NUMBERED_PLACEHOLDER_RE,
 ];
 
 export function isPlaceholderValue(value: string): boolean {

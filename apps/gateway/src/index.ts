@@ -1,5 +1,5 @@
 /**
- * traces.host inference gateway (docs/AGENT_PLAN.md §4): the agent-only `/tc/1/*` API in front
+ * traces.host inference gateway (docs/plans/AGENT_PLAN.md §4): the agent-only `/tc/1/*` API in front
  * of the admin-configured Anthropic and OpenAI-compatible upstreams. Plain `node:http`, because
  * it holds long streams and scales differently from the Next.js app.
  */
@@ -8,6 +8,9 @@ import {
   createDb,
   createInferenceRuntimeService,
   createLogger,
+  dbProfileOptions,
+  errorReporterFromEnv,
+  safeError,
   serviceConfig,
   systemClock,
 } from "@traces-host/core-server";
@@ -18,10 +21,19 @@ import { createNodeListener } from "./node.js";
 /** In-flight streams get this long after SIGTERM (Railway `drainingSeconds` is 75). */
 const DRAIN_TIMEOUT_MS = 60_000;
 
+// First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
+const reporter = errorReporterFromEnv(process.env, {
+  onDrop: (count, reason) => console.warn(`error reports dropped: ${count} (${reason})`),
+});
+
 async function main(): Promise<void> {
   const env = loadGatewayEnv();
-  const log = createLogger({ level: env.logLevel, name: "gateway" });
-  const { db, close: closeDb } = createDb(env.databaseUrl, { max: 10 });
+  // error and fatal lines are reported to the error tracker too.
+  const log = createLogger({ level: env.logLevel, name: "gateway", onError: reporter.captureLog });
+  const { db, close: closeDb } = createDb(env.databaseUrl, {
+    ...dbProfileOptions("gateway"),
+    max: 10,
+  });
   const runtime = createInferenceRuntimeService({
     db,
     clock: systemClock,
@@ -65,6 +77,7 @@ async function main(): Promise<void> {
       // Aborted streams record their usage on the way out; wait for that, then flush key stamps.
       await gateway.close();
       await closeDb();
+      await reporter.close();
     } catch (err) {
       log.error({ err }, "error during shutdown");
       process.exitCode = 1;
@@ -75,7 +88,9 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
-main().catch((err) => {
-  console.error("gateway failed to start:", err);
+main().catch(async (err) => {
+  console.error("gateway failed to start:", safeError(err));
+  reporter.capture(err, { level: "fatal", label: "gateway failed to start" });
+  await reporter.flush();
   process.exit(1);
 });

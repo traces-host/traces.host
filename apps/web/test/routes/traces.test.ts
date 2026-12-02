@@ -1,9 +1,15 @@
-import { blobKeys } from "@traces-host/core-server";
-import { gzipTrace, sourceKey, type TestContext } from "@traces-host/core-server/testing";
+import { type BucketSpec, blobKeys } from "@traces-host/core-server";
+import {
+  gzipTrace,
+  sourceKey,
+  type TestContext,
+  uploadTrace,
+} from "@traces-host/core-server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
 
+import { GET as searchCollections } from "@/app/api/v1/collections/search/route";
 import { GET as getContent } from "@/app/api/v1/traces/[id]/content/route";
 import { GET as download } from "@/app/api/v1/traces/[id]/download/route";
 import { POST as publish } from "@/app/api/v1/traces/[id]/publish/route";
@@ -18,8 +24,11 @@ import { DELETE as unvote, PUT as vote } from "@/app/api/v1/traces/[id]/vote/rou
 import { GET as search } from "@/app/api/v1/traces/route";
 import { POST as completeUpload } from "@/app/api/v1/uploads/[id]/complete/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
+import { IP_RATE_LIMITS, localIpBuckets } from "@/server/http";
 import { call, createUser, makeTrace, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signInAs, signOut } from "../mocks/clerk-server";
+
+const CLI = { "x-traces-client": "cli/0.2.0 redact/0.1.0" };
 
 let t: TestContext;
 beforeEach(async () => {
@@ -36,7 +45,7 @@ describe("uploads", () => {
     const { body: gz, sha256 } = gzipTrace(makeTrace({ title: "Retry fix" }));
     const created = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
-      headers: { "x-traces-client": "cli/0.2.0 redact/0.1.0" },
+      headers: CLI,
       body: {
         agent: "claude-code",
         sourceKeyHash: sourceKey("claude-code:s1"),
@@ -51,6 +60,7 @@ describe("uploads", () => {
     await t.blobs.put(blobKeys.incoming(created.body.uploadId), gz);
     const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
       method: "POST",
+      headers: CLI,
       params: { id: created.body.uploadId },
     });
     expect(done.status).toBe(200);
@@ -68,6 +78,7 @@ describe("uploads", () => {
     await userAndSignIn(t, "octocat", "api_key");
     const r = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
+      headers: CLI,
       body: {
         agent: "codex",
         sourceKeyHash: sourceKey("codex:big"),
@@ -83,12 +94,82 @@ describe("uploads", () => {
     await userAndSignIn(t, "octocat", "api_key");
     const r = await call(createUpload, "/api/v1/uploads", {
       method: "POST",
+      headers: CLI,
       body: { agent: "vim" },
     });
     expect(r.status).toBe(400);
     expect(r.body.error.code).toBe("bad_request");
-    const bad = await call(createUpload, "/api/v1/uploads", { method: "POST", body: "{not json" });
+    const bad = await call(createUpload, "/api/v1/uploads", {
+      method: "POST",
+      headers: CLI,
+      body: "{not json",
+    });
     expect(bad.status).toBe(400);
+  });
+
+  it("answers 426 to uploads without a traces CLI x-traces-client header", async () => {
+    await userAndSignIn(t, "octocat", "api_key");
+    const { body: gz, sha256 } = gzipTrace(makeTrace());
+    const body = {
+      agent: "claude-code",
+      sourceKeyHash: sourceKey("claude-code:noheader"),
+      sizeBytes: gz.length,
+      sha256,
+    };
+    for (const headers of [
+      {},
+      { "x-traces-client": "" },
+      { "x-traces-client": "traces-code/0.1.1" },
+      { "x-traces-client": "cli/0.2.0" },
+      { "x-traces-client": "curl/8.0" },
+    ] as Record<string, string>[]) {
+      const r = await call(createUpload, "/api/v1/uploads", { method: "POST", headers, body });
+      expect(r.status, JSON.stringify(headers)).toBe(426);
+      expect(r.body.error.code).toBe("upgrade_required");
+      expect(r.body.error.details).toMatchObject({ reason: "client_required" });
+    }
+    const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
+      method: "POST",
+      params: { id: "upload_missing" },
+    });
+    expect(done.status).toBe(426);
+    expect(await t.pg.query("select id from uploads")).toMatchObject({ rows: [] });
+  });
+
+  it("fails processing when the trace's own redactor is below MIN_REDACTOR_VERSION", async () => {
+    vi.stubEnv("MIN_REDACTOR_VERSION", "0.2.0");
+    try {
+      await userAndSignIn(t, "octocat", "oauth_token");
+      // The header claims a new redactor; the trace says redact@0.1.0.
+      const headers = { "x-traces-client": "cli/0.3.0 redact/0.3.0" };
+      const { body: gz, sha256 } = gzipTrace(makeTrace());
+      const created = await call(createUpload, "/api/v1/uploads", {
+        method: "POST",
+        headers,
+        body: {
+          agent: "claude-code",
+          sourceKeyHash: sourceKey("claude-code:forged"),
+          sizeBytes: gz.length,
+          sha256,
+        },
+      });
+      expect(created.status).toBe(201);
+      await t.blobs.put(blobKeys.incoming(created.body.uploadId), gz);
+      const done = await call(completeUpload, "/api/v1/uploads/x/complete", {
+        method: "POST",
+        headers,
+        params: { id: created.body.uploadId },
+      });
+      expect(done.status).toBe(200);
+      await t.drain();
+      const detail = await call(getTrace, "/api/v1/traces/x", {
+        params: { id: created.body.traceId },
+      });
+      expect(detail.body).toMatchObject({ status: "failed" });
+      expect(detail.body.lastError).toMatch(/older than the minimum redact@0\.2\.0/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -133,6 +214,75 @@ describe("search", () => {
   });
 });
 
+describe("anonymous read limits", () => {
+  type Limits = Record<"search" | "collectionSearch" | "content", unknown>;
+  const limits = IP_RATE_LIMITS as unknown as Limits;
+  let saved: Limits;
+  beforeEach(() => {
+    saved = { ...limits };
+    localIpBuckets.clear();
+  });
+  afterEach(() => {
+    Object.assign(limits, saved);
+    localIpBuckets.clear();
+  });
+  const fromIp = (ip: string) => ({ headers: { "x-forwarded-for": ip } });
+
+  it("are off until the owner sets them", async () => {
+    expect([limits.search, limits.collectionSearch, limits.content]).toEqual([null, null, null]);
+    for (let i = 0; i < 5; i++)
+      expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+  });
+
+  it("limit searches per IP with 429 and retry-after", async () => {
+    limits.search = { capacity: 2, refillPerSec: 1 / 60 };
+    limits.collectionSearch = { capacity: 1, refillPerSec: 1 / 60 };
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+    const limited = await call(search, "/api/v1/traces", fromIp("203.0.113.1"));
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe("rate_limited");
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await call(search, "/api/v1/traces", fromIp("203.0.113.2"))).status).toBe(200);
+
+    const path = "/api/v1/collections/search";
+    expect((await call(searchCollections, path, fromIp("203.0.113.1"))).status).toBe(200);
+    expect((await call(searchCollections, path, fromIp("203.0.113.1"))).status).toBe(429);
+  });
+
+  it("weight content requests by the size of the trace sent", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    const {
+      rows: [row],
+    } = await t.pg.query<{ compressed_bytes: number }>(
+      "select compressed_bytes from traces where id = $1",
+      [id],
+    );
+    const size = Number(row!.compressed_bytes);
+    // Each 200 costs 1 + floor(4.5) = 5 tokens: two fit in 10, the third has to wait a second.
+    limits.content = { capacity: 10, refillPerSec: 1, bytesPerToken: size / 4.5 };
+    const opts = { params: { id }, ...fromIp("203.0.113.1") };
+    const first = await call(getContent, "/api/v1/traces/x/content", opts);
+    expect(first.status).toBe(200);
+    expect((await call(getContent, "/api/v1/traces/x/content", opts)).status).toBe(200);
+    const limited = await call(getContent, "/api/v1/traces/x/content", opts);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("1");
+    // A 304 costs only the request.
+    localIpBuckets.clear();
+    const etag = first.headers.get("etag")!;
+    for (let i = 0; i < 10; i++) {
+      const r = await call(getContent, "/api/v1/traces/x/content", {
+        params: { id },
+        headers: { "x-forwarded-for": "203.0.113.1", "if-none-match": etag },
+      });
+      expect(r.status).toBe(304);
+    }
+  });
+});
+
 describe("trace visibility and downloads", () => {
   it("hides drafts from everyone but the owner", async () => {
     const owner = await createUser(t, "owner");
@@ -166,6 +316,86 @@ describe("trace visibility and downloads", () => {
       headers: { "if-none-match": etag! },
     });
     expect(again.status).toBe(304);
+  });
+
+  it("streams the stored gzip as is when the client accepts gzip", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    const {
+      rows: [row],
+    } = await t.pg.query<{ blob_key: string }>("select blob_key from traces where id = $1", [id]);
+    const stored = await t.blobs.head(row!.blob_key);
+    const gz = await call(getContent, "/api/v1/traces/x/content", {
+      params: { id },
+      headers: { "accept-encoding": "gzip, deflate, br" },
+    });
+    expect(gz.status).toBe(200);
+    expect(gz.headers.get("content-encoding")).toBe("gzip");
+    expect(gz.headers.get("content-length")).toBe(String(stored!.size));
+    expect(gz.headers.get("vary")).toBe("accept-encoding");
+    expect(gz.headers.get("content-type")).toBe("application/json");
+    expect(gz.body.schema).toBe("traces.host/v1");
+
+    const cached = await call(getContent, "/api/v1/traces/x/content", {
+      params: { id },
+      headers: { "accept-encoding": "gzip", "if-none-match": gz.headers.get("etag")! },
+    });
+    expect(cached.status).toBe(304);
+  });
+
+  it("gunzips content for clients that don't accept gzip", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    for (const acceptEncoding of [undefined, "identity", "gzip;q=0, br"]) {
+      const r = await call(getContent, "/api/v1/traces/x/content", {
+        params: { id },
+        headers: acceptEncoding ? { "accept-encoding": acceptEncoding } : {},
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-encoding")).toBeNull();
+      expect(r.headers.get("vary")).toBe("accept-encoding");
+      expect(r.body.schema).toBe("traces.host/v1");
+    }
+  });
+
+  it("refuses to convert very large traces on download and serves the stored file", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    t.ctx.config.limits.maxSyncParseBytes = 10;
+    const big = await call(download, "/api/v1/traces/x/download?format=openai-chat", {
+      params: { id },
+    });
+    expect(big.status).toBe(409);
+    expect(big.body.error.details).toMatchObject({ reason: "too_large" });
+    const stored = await call(
+      download,
+      "/api/v1/traces/x/download?format=canonical&replacements=placeholders",
+      { params: { id } },
+    );
+    expect(stored.status).toBe(302);
+  });
+
+  it("rate-limits uncached conversions per IP once the convert limit is set", async () => {
+    const limits = IP_RATE_LIMITS as { convert: BucketSpec | null };
+    const before = limits.convert;
+    limits.convert = { capacity: 1, refillPerSec: 1 / 3600 };
+    try {
+      const owner = await createUser(t, "owner");
+      const id = await seedTrace(t, owner.id, { publish: true });
+      signOut();
+      const path = "/api/v1/traces/x/download?format=openai-chat";
+      expect((await call(download, path, { params: { id } })).status).toBe(302);
+      // Cached now, so it costs nothing.
+      expect((await call(download, path, { params: { id } })).status).toBe(302);
+      const other = await call(download, `${path}&includeReasoning=false`, { params: { id } });
+      expect(other.status).toBe(429);
+      expect(Number(other.headers.get("retry-after"))).toBeGreaterThan(0);
+    } finally {
+      limits.convert = before;
+    }
   });
 
   it("redirects downloads, or returns JSON with Accept: application/json", async () => {
@@ -204,6 +434,35 @@ describe("trace visibility and downloads", () => {
 });
 
 describe("owner actions", () => {
+  it("needs acknowledgeNerNotRun to publish a draft redacted without name detection", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_not_run", severity: "high" as const, message: "NER did not run" },
+        ],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace);
+    const refused = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_not_run" });
+    const ok = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true, acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe("published");
+  });
+
   it("requires the CC0 acceptance to publish", async () => {
     const owner = await userAndSignIn(t, "owner");
     const id = await seedTrace(t, owner.id);
@@ -264,6 +523,19 @@ describe("owner actions", () => {
     expect(r.body.redactionCounts.manual).toBe(1);
     const content = await call(getContent, "/api/v1/traces/x/content", { params: { id } });
     expect(JSON.stringify(content.body)).not.toContain("retry logic");
+  });
+
+  it("applies manual redactions to traces above maxSyncParseBytes", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const id = await seedTrace(t, owner.id);
+    t.ctx.config.limits.maxSyncParseBytes = 1;
+    const r = await call(patchTrace, "/api/v1/traces/x", {
+      method: "PATCH",
+      params: { id },
+      body: { redactStrings: ["retry logic"] },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.redactionCounts.manual).toBe(1);
   });
 
   it("deletes a trace", async () => {

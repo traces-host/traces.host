@@ -41,6 +41,7 @@ It still reads `opencode.json` and `.opencode/` in your projects, so your agents
 
 - **One provider.** traces.host chooses the available models and the providers behind them, and can change them at any time. You can't add your own API key or another provider.
 - **No web search.** The web search tool isn't available. Fetching a specific URL still works, and runs from your computer.
+- **No provider-side extras.** traces.host only forwards what Traces Code needs for a model request. Tools that would run on the provider's side (web search, code execution, MCP connectors), priced options such as fast mode or longer cache lifetimes, and unknown request fields are removed, and a response can't be longer than the model's output limit.
 - **No telemetry added.** Traces Code doesn't upload your sessions or code by itself. Only model requests go through traces.host, and a session is shared only when you run `/traces upload` or `/traces publish`. Commands, file access, URL fetches and MCP traffic run on your computer.
 
 ## Your usage
@@ -51,6 +52,12 @@ Inference is free, within two usage windows that keep things fair for everyone:
 - a **weekly** window.
 
 Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have credit. There's also a limit on how many requests can run at once.
+
+New accounts can have lower window limits. traces.host may treat an account as new when its GitHub account is younger than an age traces.host sets, or when it doesn't know the GitHub account's age. `/traces` and Settings → Usage show the limits that apply to you.
+
+traces.host also caps how much free inference everyone together can use in an hour or a day. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
+
+A request counts the tokens the provider reports. If it ends before the provider reports them (you stop it mid-answer, the connection drops, or the provider fails partway), traces.host counts an estimate instead: about one token per four characters of the request (images count a fixed amount) and one per three bytes of the answer you received. Reported counts are used wherever the provider sent them. A request that never reached a provider isn't counted.
 
 You can check your usage in two places:
 
@@ -72,13 +79,15 @@ A published session earns two amounts, added together:
 - an amount per million **input** tokens (uncached input only), and
 - an amount per million **output** tokens (reasoning included).
 
-Tokens read from or written to the prompt cache don't count. Subagent tokens do. Only tokens that traces.host actually served for that session count: the lower of the trace's own count and traces.host's records is used.
+Tokens read from or written to the prompt cache don't count. Subagent tokens do. Only tokens that traces.host actually served for that session count: the lower of the trace's own count and traces.host's records is used. Estimated tokens (see [Your usage](#your-usage)) never count.
 
 traces.host sets the rates and three limits:
 
 - **Per session:** the most one published session can earn in total.
 - **Per week:** the most you can earn in any 7 days.
 - **Balance:** new credit stops being added once your balance reaches this amount.
+
+New accounts (see [Your usage](#your-usage)) can earn a smaller share of these amounts, or none. When they do, the Traces Code page says so.
 
 The current rates and limits are on the [Traces Code page](/code#earn). Earning can also be turned off, in which case that page says so.
 
@@ -132,7 +141,7 @@ Then Traces Code walks you through the rest with a few questions:
 1. **Sign in.** If the CLI isn't signed in yet, you get a link and a code to sign in to traces.host. Sign in to the same account you use in Traces Code; uploads from another account work but don't earn credit, and the review warns you about it.
 2. **Name detector.** If your redaction settings use the name detector and it isn't downloaded yet, you're asked before it downloads.
 3. **Review.** The CLI redacts the session and you see what it replaced and any risk flags. Choose **Private draft** or **Publish now**. The first time, you also accept the disclaimer. A session where a likely secret survived redaction is blocked and never uploaded.
-4. **Publish.** Publishing asks you to confirm CC0-1.0, and to accept the Terms if you haven't accepted the current version.
+4. **Publish.** Publishing asks you to confirm CC0-1.0, and to accept the Terms if you haven't accepted the current version. If the name detector didn't run on the session (it isn't downloaded, you declined it, or it can't run on your computer), you choose first: download it and redact again, publish without name detection, or upload a private draft instead.
 5. **Done.** A notice shows the link to the draft or the published page.
 
 Nothing is uploaded until you've answered. Closing a question cancels the upload. The CLI uses its own sign-in and its own redaction settings (`redact.toml`), so `/traces upload` and `traces upload` in a terminal redact the same way. If the CLI isn't on your `PATH`, set `TRACES_CLI_PATH` to it.
@@ -165,6 +174,8 @@ traces.host keeps, for each request, usage records: the model, provider, token c
 **"No capacity for this model right now" or "The model provider failed".** A temporary provider problem. Try again shortly, or pick another model.
 
 **"Free inference is switched off right now".** traces.host has paused free inference. Traces Code tells you when it's available again.
+
+**"Free inference is paused right now".** Everyone's free inference together reached traces.host's hourly or daily cap. It resumes on its own as the window moves on. Try again later.
 
 **"Request timestamp is too far from server time".** Requests are signed with the current time. Fix your computer's clock.
 

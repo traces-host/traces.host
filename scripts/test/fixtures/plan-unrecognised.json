@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "changes": [
+    {
+      "op": "create",
+      "resource": "bucket.traces-blobs"
+    }
+  ]
+}

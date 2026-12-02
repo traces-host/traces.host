@@ -1,0 +1,11 @@
+{
+  "name": "@traces-host/release-tools",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The release flow (AGENTS.md §5) shared by the release scripts of @traces-host/cli and @traces-host/code. Node built-ins only.",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}

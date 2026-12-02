@@ -29,6 +29,8 @@ export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
   { name: JOB_NAMES.hotRefresh, cron: "*/15 * * * *", data: {} },
   // Re-estimates traces priced with an older price list (a no-op query when none are stale).
   { name: JOB_NAMES.pricingRecompute, cron: "0 4 * * *", data: {} },
+  // Bucket canary (docs/plans/BETA_READINESS_PLAN.md I3).
+  { name: JOB_NAMES.opsCanary, cron: "*/10 * * * *", data: {} },
 ];
 
 /** Per-queue local concurrency: processing is CPU bound (gunzip, validation, indexing), exports are IO heavy. */
@@ -72,10 +74,13 @@ export async function registerConsumers(
               "job done",
             );
           } catch (err) {
-            opts.logger.error(
-              { err, job: name, id: job.id, retryCount: job.retryCount },
-              "job failed",
-            );
+            const fields = { err, job: name, id: job.id, retryCount: job.retryCount };
+            // error and fatal lines are reported to the error tracker, so only the final
+            // attempt logs at error; a failing canary means the bucket may be gone.
+            if (!finalAttempt) opts.logger.warn(fields, "job failed, will retry");
+            else if (name === JOB_NAMES.opsCanary)
+              opts.logger.fatal(fields, "bucket canary failed");
+            else opts.logger.error(fields, "job failed");
             throw err; // pg-boss retries per queue policy
           }
         }

@@ -267,7 +267,28 @@ export const UpdateTraceRequest = z.object({
 });
 export type UpdateTraceRequest = z.infer<typeof UpdateTraceRequest>;
 
-export const PublishRequest = z.object({ acceptCc0: z.literal(true) });
+/** Risk flags meaning name detection (NER) didn't run, or failed, and the user didn't opt out. */
+export const NER_NOT_RUN_FLAGS = ["ner_not_run", "ner_failed"] as const;
+
+/** True when publishing these flags needs `acknowledgeNerNotRun` (see PublishRequest). */
+export function needsNerAcknowledgement(flags: readonly { code: string }[]): boolean {
+  return flags.some((f) => (NER_NOT_RUN_FLAGS as readonly string[]).includes(f.code));
+}
+
+export const PublishRequest = z.object({
+  acceptCc0: z.literal(true),
+  /**
+   * Required when the trace carries `ner_not_run` or `ner_failed`: the owner checked it for names
+   * themselves, since the name detector didn't run on their machine.
+   */
+  acknowledgeNerNotRun: z.literal(true).optional(),
+});
+
+/** Body of POST /traces/:id/pending/publish (may be empty). */
+export const PublishPendingRequest = z.object({
+  /** As in PublishRequest, when the pending update of a published trace was redacted without NER. */
+  acknowledgeNerNotRun: z.literal(true).optional(),
+});
 
 export const VoteRequest = z.object({ value: z.union([z.literal(1), z.literal(-1)]) });
 export const VoteResponse = z.object({

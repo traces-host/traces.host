@@ -1,9 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { PlaceholderAllocator } from "../src/placeholders.js";
 import { convertRe2 } from "../src/rules/re2.js";
 import { entropy } from "../src/util/entropy.js";
 import { hmacSha256, sha256, toHex } from "../src/util/sha256.js";
+import { REDACTOR_VERSION } from "../src/version.js";
 
 describe("utilities", () => {
   it("sha256 / hmac match node:crypto", () => {
@@ -42,5 +44,12 @@ describe("utilities", () => {
     expect(new RegExp(mixed.source, mixed.flags).test("xAB")).toBe(true);
     expect(new RegExp(mixed.source, mixed.flags).test("XAB")).toBe(false);
     expect(new RegExp(convertRe2("(?P<n>a)\\z").source).test("a")).toBe(true);
+  });
+});
+
+describe("REDACTOR_VERSION", () => {
+  it("matches packages/redact/package.json", async () => {
+    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+    expect(REDACTOR_VERSION).toBe(`redact@${pkg.version}`);
   });
 });

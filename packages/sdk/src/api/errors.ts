@@ -31,11 +31,15 @@ export class NotLoggedInError extends TracesError {
 
 export class UnauthorizedError extends ApiRequestError {
   override name = "UnauthorizedError";
-  constructor(serverMessage?: string) {
+  /** `fromEnv`: the rejected token came from TRACES_TOKEN, which `traces login` can't replace. */
+  constructor(serverMessage?: string, opts: { fromEnv?: boolean } = {}) {
+    const why = serverMessage ? ` (${serverMessage})` : "";
     super(
       401,
       "unauthorized",
-      `Your login is missing, expired or was revoked${serverMessage ? ` (${serverMessage})` : ""}. Run \`traces login\`.`,
+      opts.fromEnv
+        ? `The API key in TRACES_TOKEN is invalid, expired or was revoked${why}. Create a new key in Settings → CLI & API tokens and update TRACES_TOKEN.`
+        : `Your login is missing, expired or was revoked${why}. Run \`traces login\` again to sign in.`,
     );
   }
 }

@@ -69,11 +69,13 @@ Click **Publish…** on the draft page. The dialog reminds you what publishing m
 - you have the right to share it;
 - you reviewed it and accept the [Disclaimer](/disclaimer).
 
+If the CLI's name detector didn't run on the trace (risk flag `ner_not_run` or `ner_failed`), the dialog also asks you to confirm that you checked it for names of people and organizations yourself. The same applies to publishing an update to a published trace.
+
 You also need the current [Terms of Service](/terms) accepted. Accept them once at [Settings → Account](/settings/account), or from the CLI. You're asked again only when they change.
 
 After publishing, you land on the trace's public page at `/t/<id>`. It appears in [Explore](/explore) and search, and people can vote on it, download it and add it to collections.
 
-You can also publish at upload time with `traces upload --publish`, which skips the draft. Only do that for sessions you've already checked with `traces preview`.
+You can also publish at upload time with `traces upload --publish`, which skips the draft. Only do that for sessions you've already checked with `traces preview`. It needs the name detector, unless you pass `--no-ner`.
 
 A draft can't be published while it's quarantined.
 

@@ -1,5 +1,5 @@
 /**
- * Gateway tokens (docs/AGENT_PLAN.md §3).
+ * Gateway tokens (docs/plans/AGENT_PLAN.md §3).
  *
  * `tc1.<payload>.<mac>`: payload is base64url JSON, mac is HMAC-SHA256(secret, "tc1." + payload).
  * The per-token signing secret is HMAC-SHA256(secret, "sig." + token), so web can hand it to the

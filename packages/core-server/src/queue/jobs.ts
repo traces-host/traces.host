@@ -7,12 +7,18 @@ export const JOB_NAMES = {
   cleanup: "cleanup",
   githubRefresh: "github.refresh",
   pricingRecompute: "pricing.recompute",
+  /** Bucket canary (docs/plans/BETA_READINESS_PLAN.md I3). */
+  opsCanary: "ops.canary",
 } as const;
 
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
 
 export interface JobPayloads {
-  "trace.process": { uploadId: string };
+  /**
+   * minRedactorVersion: the web's MIN_REDACTOR_VERSION when the upload was completed; the trace's
+   * own `redaction.redactor_version` must meet it (absent on jobs queued before the check).
+   */
+  "trace.process": { uploadId: string; minRedactorVersion?: string };
   "export.build": { exportId: string };
   /** reweight: re-derive vote weights from current voter reputation before rebuilding. */
   "reputation.recompute": { reweight?: boolean };
@@ -21,6 +27,7 @@ export interface JobPayloads {
   "github.refresh": { userId: string };
   /** Re-estimates traces priced with an older PRICING_VERSION; continues after `afterId`. */
   "pricing.recompute": { afterId?: string | null };
+  "ops.canary": Record<string, never>;
 }
 
 export interface SendJobOptions {
@@ -43,6 +50,8 @@ export const JOB_POLICIES: Record<
   cleanup: { retryLimit: 1, retryDelay: 300, expireInSeconds: 30 * 60 },
   "github.refresh": { retryLimit: 3, retryDelay: 60, expireInSeconds: 60 },
   "pricing.recompute": { retryLimit: 2, retryDelay: 300, expireInSeconds: 30 * 60 },
+  // No retries: the next run is the retry, and every failure should alert.
+  "ops.canary": { retryLimit: 0, retryDelay: 0, expireInSeconds: 5 * 60 },
 };
 
 export interface JobQueue {

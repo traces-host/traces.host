@@ -52,7 +52,10 @@ export interface TracesOptions extends ContextOptions {
 export interface RedactionSettings {
   config: RedactConfig;
   strength: Strength;
-  /** NER wanted by both redact.toml (`ner`) and the caller (`ner: false` is `--no-ner`). */
+  /**
+   * NER wanted by both redact.toml (`ner`) and the caller (`ner: false` is `--no-ner`). When
+   * false, the user opted out on purpose and traces redacted without NER may be published.
+   */
   nerEnabled: boolean;
   /**
    * The user declined this strength's model download before. It isn't offered again unless the
@@ -180,21 +183,41 @@ export class Traces {
     } = {},
   ): Promise<{ context: RedactionContext; ner: NerStatus }> {
     const state = await this.context.state.read();
-    const { backend, status } = await loadNer({
-      enabled: settings.nerEnabled && (Boolean(opts.download) || !settings.declined),
+    const warn = opts.warn ?? (() => {});
+    // A declined download isn't offered again (models already downloaded still load), but it is
+    // not an opt-out: the run reports "declined" so publishing is refused. Only `ner: false` or
+    // redact.toml `ner = false` opts out.
+    const declined = settings.nerEnabled && settings.declined && !opts.download;
+    const held: string[] = [];
+    const loaded = await loadNer({
+      enabled: settings.nerEnabled,
       strength: settings.strength,
       modelsDir: this.context.paths.modelsDir,
-      warn: opts.warn ?? (() => {}),
+      warn: declined ? (m) => held.push(m) : warn,
       confirmDownload: opts.download ? async () => true : undefined,
       onProgress: opts.onProgress,
     });
+    const { backend } = loaded;
+    const status: NerStatus =
+      declined && loaded.status === "not-downloaded" ? "declined" : loaded.status;
+    if (status === "declined")
+      warn(
+        `You declined downloading the ${settings.strength}-strength name detector, so names are caught only by ` +
+          "identity hints and your deny list, and the trace can only be uploaded as a draft. " +
+          "Download it to publish, or turn name detection off on purpose.",
+      );
+    else for (const m of held) warn(m);
     if (status === "loaded" && state.nerDeclined.includes(settings.strength)) {
       await this.context.state.update((s) => {
         s.nerDeclined = s.nerDeclined.filter((v) => v !== settings.strength);
       });
     }
     return {
-      context: new RedactionContext(settings.config, state.githubUsername, backend),
+      context: new RedactionContext(settings.config, state.githubUsername, backend, {
+        nerStatus: status,
+        nerOptOut: !settings.nerEnabled,
+        strength: settings.strength,
+      }),
       ner: status,
     };
   }

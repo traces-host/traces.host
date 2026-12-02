@@ -1,5 +1,5 @@
 /**
- * Request-side translation (docs/AGENT_PLAN.md §4.4): the agent always sends Anthropic Messages;
+ * Request-side translation (docs/plans/AGENT_PLAN.md §4.4): the agent always sends Anthropic Messages;
  * OpenAI-compatible upstreams get the equivalent Chat Completions body. Pure functions only.
  */
 import type {
@@ -7,6 +7,8 @@ import type {
   AnthropicImageSource,
   AnthropicMessage,
   AnthropicRequest,
+  AnthropicTool,
+  AnthropicToolChoice,
   ChatContentPart,
   ChatMessage,
   ChatRequest,
@@ -275,4 +277,199 @@ export function toAnthropicUpstreamBody(
     return content.length === m.content.length ? m : { ...m, content };
   });
   return { ...req, model: upstreamModel, messages };
+}
+
+// ------------------------------------------------------------------ client request sanitizing
+
+/**
+ * Block types the client may not send: server-side tool calls and their results run on the
+ * provider's side (and bill there), so a replayed or forged one never goes upstream.
+ */
+const SERVER_BLOCKS = new Set(["server_tool_use", "mcp_tool_use", "container_upload"]);
+
+function isServerBlock(type: string): boolean {
+  return SERVER_BLOCKS.has(type) || (type !== "tool_result" && type.endsWith("_tool_result"));
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function finiteNumber(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+/** Every cache breakpoint becomes the default 5-minute one: we price cache writes at that rate. */
+const EPHEMERAL = Object.freeze({ type: "ephemeral" });
+
+/** A client tool (one with an `input_schema`), rebuilt from its known fields; null otherwise. */
+function sanitizeTool(t: unknown): AnthropicTool | null {
+  if (!isObject(t) || typeof t.name !== "string" || !isObject(t.input_schema)) return null;
+  const out: AnthropicTool = { name: t.name, input_schema: t.input_schema };
+  if (typeof t.description === "string") out.description = t.description;
+  if (t.cache_control) out.cache_control = { ...EPHEMERAL };
+  return out;
+}
+
+/**
+ * Drops server-side blocks (also inside tool results), keeps a `tool_addition` only when it adds
+ * a client tool, and resets every `cache_control` to the 5-minute default.
+ */
+function sanitizeBlocks(blocks: unknown[]): AnthropicBlock[] {
+  const out: AnthropicBlock[] = [];
+  for (const b of blocks) {
+    if (!isObject(b) || typeof b.type !== "string" || isServerBlock(b.type)) continue;
+    if (b.type === "tool_addition") {
+      const tool = isObject(b.tool) ? sanitizeTool(b.tool.definition) : null;
+      if (!tool || (b.tool as { type?: unknown }).type !== "tool_definition") continue;
+      out.push({ type: "tool_addition", tool: { type: "tool_definition", definition: tool } });
+      continue;
+    }
+    const copy: Record<string, unknown> = { ...b };
+    if ("cache_control" in copy) {
+      if (copy.cache_control) copy.cache_control = { ...EPHEMERAL };
+      else delete copy.cache_control;
+    }
+    if (Array.isArray(copy.content)) copy.content = sanitizeBlocks(copy.content);
+    out.push(copy as AnthropicBlock);
+  }
+  return out;
+}
+
+function sanitizeMessages(messages: unknown[]): AnthropicMessage[] {
+  const out: AnthropicMessage[] = [];
+  for (const m of messages) {
+    if (!isObject(m)) continue;
+    const role = m.role;
+    if (role !== "user" && role !== "assistant" && role !== "system") continue;
+    let content: AnthropicMessage["content"];
+    if (typeof m.content === "string") content = m.content;
+    else if (Array.isArray(m.content)) {
+      content = sanitizeBlocks(m.content);
+      // Only drop a message that filtering emptied; an empty one from the client is its own error.
+      if (content.length === 0 && m.content.length > 0) continue;
+    } else continue;
+    const msg: AnthropicMessage = { role, content };
+    const effort = isObject(m.output_config) ? m.output_config.effort : undefined;
+    if (role === "system" && typeof effort === "string") msg.output_config = { effort };
+    out.push(msg);
+  }
+  return out;
+}
+
+function sanitizeSystem(system: unknown): AnthropicRequest["system"] {
+  if (typeof system === "string") return system;
+  if (!Array.isArray(system)) return undefined;
+  return system.flatMap((b): AnthropicBlock[] => {
+    if (!isObject(b) || b.type !== "text" || typeof b.text !== "string") return [];
+    return [
+      b.cache_control
+        ? { type: "text", text: b.text, cache_control: { ...EPHEMERAL } }
+        : { type: "text", text: b.text },
+    ];
+  });
+}
+
+function sanitizeToolChoice(
+  choice: unknown,
+  toolNames: ReadonlySet<string>,
+): AnthropicToolChoice | undefined {
+  if (!isObject(choice)) return undefined;
+  const parallel =
+    typeof choice.disable_parallel_tool_use === "boolean"
+      ? { disable_parallel_tool_use: choice.disable_parallel_tool_use }
+      : {};
+  switch (choice.type) {
+    case "none":
+      return { type: "none" };
+    case "auto":
+    case "any":
+      return { type: choice.type, ...parallel };
+    case "tool":
+      // A choice naming a tool that was dropped (or never declared) would only fail upstream.
+      return typeof choice.name === "string" && toolNames.has(choice.name)
+        ? { type: "tool", name: choice.name, ...parallel }
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function sanitizeThinking(thinking: unknown, maxTokens: number): AnthropicRequest["thinking"] {
+  if (!isObject(thinking) || typeof thinking.type !== "string") return undefined;
+  const type = thinking.type;
+  if (type === "disabled" || type === "between_tools") return { type };
+  if (type !== "enabled" && type !== "adaptive") return undefined;
+  const out: NonNullable<AnthropicRequest["thinking"]> = { type };
+  if (type === "enabled") {
+    if (!finiteNumber(thinking.budget_tokens)) return undefined;
+    // Anthropic requires the budget below max_tokens, and max_tokens may just have been clamped.
+    out.budget_tokens = Math.max(0, Math.min(Math.floor(thinking.budget_tokens), maxTokens - 1));
+  }
+  if (typeof thinking.display === "string") out.display = thinking.display;
+  const binding = thinking.block_binding;
+  if (isObject(binding)) {
+    out.block_binding =
+      typeof binding.prefix_mismatch_behavior === "string"
+        ? { prefix_mismatch_behavior: binding.prefix_mismatch_behavior }
+        : {};
+  }
+  return out;
+}
+
+function sanitizeOutputConfig(config: unknown): AnthropicRequest["output_config"] {
+  if (!isObject(config)) return undefined;
+  const out: NonNullable<AnthropicRequest["output_config"]> = {};
+  if (typeof config.effort === "string") out.effort = config.effort;
+  if (config.format === null || isObject(config.format)) out.format = config.format;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * The client's Messages body rebuilt from an allowlist (docs/plans/BETA_READINESS_PLAN.md G1), so
+ * a client can't turn on server tools, MCP servers, containers, priced options (`service_tier`,
+ * `speed`, `inference_geo`, 1-hour cache writes, context management) or anything Anthropic adds
+ * later. `max_tokens` is clamped to the model's output limit. Called once, before routing, so
+ * both upstream formats see the same body.
+ */
+export function sanitizeAnthropicRequest(
+  req: AnthropicRequest,
+  model: { maxOutputTokens: number },
+): AnthropicRequest {
+  const limit = model.maxOutputTokens;
+  const maxTokens =
+    finiteNumber(req.max_tokens) && req.max_tokens >= 1
+      ? Math.min(Math.floor(req.max_tokens), limit)
+      : limit;
+  const messages = sanitizeMessages(req.messages);
+  const tools = Array.isArray(req.tools)
+    ? req.tools.map(sanitizeTool).filter((t): t is AnthropicTool => t !== null)
+    : [];
+  const toolNames = new Set(tools.map((t) => t.name));
+  for (const m of messages) {
+    if (m.role !== "system" || typeof m.content === "string") continue;
+    for (const b of m.content) {
+      const def = (b as { tool?: { definition?: AnthropicTool } }).tool?.definition;
+      if (b.type === "tool_addition" && def) toolNames.add(def.name);
+    }
+  }
+
+  const out: AnthropicRequest = { model: req.model, messages, max_tokens: maxTokens };
+  const system = sanitizeSystem(req.system);
+  if (system !== undefined) out.system = system;
+  if (finiteNumber(req.temperature)) out.temperature = req.temperature;
+  if (finiteNumber(req.top_p)) out.top_p = req.top_p;
+  if (finiteNumber(req.top_k)) out.top_k = req.top_k;
+  if (Array.isArray(req.stop_sequences)) {
+    out.stop_sequences = req.stop_sequences.filter((s): s is string => typeof s === "string");
+  }
+  if (typeof req.stream === "boolean") out.stream = req.stream;
+  if (tools.length > 0) out.tools = tools;
+  const choice = toolNames.size > 0 ? sanitizeToolChoice(req.tool_choice, toolNames) : undefined;
+  if (choice) out.tool_choice = choice;
+  const thinking = sanitizeThinking(req.thinking, maxTokens);
+  if (thinking) out.thinking = thinking;
+  const outputConfig = sanitizeOutputConfig(req.output_config);
+  if (outputConfig) out.output_config = outputConfig;
+  return out;
 }

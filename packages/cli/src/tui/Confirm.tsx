@@ -26,6 +26,8 @@ export interface ConfirmProps {
   loggedIn: boolean;
   login: LoginState;
   publish: boolean;
+  /** Publish is unavailable (name detection didn't run); shown instead of the toggle. */
+  publishDisabledReason?: string | null;
   onAcceptDisclaimer(): void;
   onLogin(): void;
   onTogglePublish(): void;
@@ -178,10 +180,18 @@ export function Confirm(props: ConfirmProps) {
         </Text>
         <Text>
           {"  "}
-          <Text inverse={props.publish} color={c(props.publish ? "yellow" : "gray")}>
+          <Text
+            inverse={props.publish}
+            dimColor={Boolean(props.publishDisabledReason)}
+            color={c(props.publish ? "yellow" : "gray")}
+          >
             {props.publish ? "› " : "  "}Publish now (public, CC0-1.0)
+            {props.publishDisabledReason ? " (unavailable)" : ""}
           </Text>
         </Text>
+        {props.publishDisabledReason ? (
+          <Text color={c("yellow")}>{props.publishDisabledReason}</Text>
+        ) : null}
         {props.publish ? (
           <Text color={c("yellow")}>
             Publishing skips the web review and releases the trace into the public domain (CC0-1.0).
@@ -213,7 +223,7 @@ export function Confirm(props: ConfirmProps) {
       {terms.busy ? <Text dimColor>Checking the Terms…</Text> : null}
       {terms.message ? <Text color={c("yellow")}>{terms.message}</Text> : null}
       <Text>
-        <KeyHint k="tab" label="toggle draft/publish" />
+        {props.publishDisabledReason ? null : <KeyHint k="tab" label="toggle draft/publish" />}
         {props.onCycleCollection && (props.collections?.length || props.collection) ? (
           <KeyHint k="c" label="change collection" />
         ) : null}

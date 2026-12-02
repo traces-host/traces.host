@@ -1,7 +1,8 @@
+import { buildTrace } from "@traces-host/format";
 import { describe, expect, it } from "vitest";
-import { type RedactResult, redactTrace, scanText } from "../src/index.js";
+import { emptyHints, type RedactResult, redactTrace, scanText } from "../src/index.js";
 import { allText, buildRecallCorpus, corpusHints } from "./corpus/build.js";
-import { buildFpCorpus } from "./corpus/fp.js";
+import { buildFpCorpus, type FpItem } from "./corpus/fp.js";
 import { IDENTITY } from "./corpus/plants.js";
 import { mask } from "./corpus/random.js";
 
@@ -73,17 +74,54 @@ describe("recall corpus", async () => {
   });
 });
 
+/**
+ * Categories the pipeline applied to an item's tool call: its arguments (keys and numbers
+ * included), tool name and model.
+ */
+async function pipelineFindings(it: FpItem): Promise<string[]> {
+  const t = buildTrace({
+    agent: "claude-code",
+    agentVersion: "2.3.1",
+    parserVersion: "parsers@test",
+    title: "fp",
+    messages: [
+      {
+        role: "assistant",
+        model: it.model ?? "claude-opus-4-5",
+        usage: null,
+        content: [
+          {
+            type: "tool_call",
+            id: "c1",
+            name: it.toolName ?? "Task",
+            kind: it.toolName ? "mcp" : "other",
+            arguments: it.args ?? {},
+          },
+        ],
+      },
+    ],
+  });
+  const r = await redactTrace(t, { hints: emptyHints(), mode: "client" });
+  if (JSON.stringify(r.trace.messages) === JSON.stringify(t.messages)) return [];
+  return Object.keys(r.report.counts);
+}
+
 describe("false-positive corpus", () => {
-  it("keeps benign high-entropy / structured content intact", () => {
+  it("keeps benign high-entropy / structured content intact", async () => {
     const items = buildFpCorpus();
     const offenders = new Map<string, number>();
     let fp = 0;
     for (const it of items) {
-      const findings = scanText(it.text).filter((f) => !(it.allow ?? []).includes(f.category));
+      const findings = scanText(it.text)
+        .filter((f) => !(it.allow ?? []).includes(f.category))
+        .map((f) => f.rule);
+      if (it.args || it.toolName || it.model)
+        for (const c of await pipelineFindings(it))
+          if (!(it.allow ?? []).includes(c)) findings.push(`call:${c}`);
       if (findings.length) {
         fp++;
         for (const f of findings)
-          offenders.set(`${it.name}: ${f.rule}`, (offenders.get(`${it.name}: ${f.rule}`) ?? 0) + 1);
+          offenders.set(`${it.name}: ${f}`, (offenders.get(`${it.name}: ${f}`) ?? 0) + 1);
       }
     }
     const rate = fp / items.length;

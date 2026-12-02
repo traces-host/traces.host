@@ -1,5 +1,6 @@
+import { badRequest, notFound as notFoundError, rateLimited } from "@traces-host/core-server";
 import type { Message, Subagent } from "@traces-host/format";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { moveItem } from "@/components/collection-editor";
 import { normalizeSelection, parseTags } from "@/components/drafts/draft-review";
 import { nextVoteState } from "@/components/trace/vote-buttons";
@@ -26,6 +27,7 @@ import {
   segmentTokens,
   splitPlaceholders,
 } from "@/lib/placeholders";
+import { requestIdFor } from "@/lib/request-id";
 import {
   activeFilterCount,
   daysAgo,
@@ -42,6 +44,11 @@ import {
   computeWindow,
   indexAt,
 } from "@/lib/windowing";
+import { acceptsGzip } from "@/server/content";
+import { reportError, setErrorReportersForTesting } from "@/server/error-sink";
+import { errorResponse, route } from "@/server/http";
+import { LocalTokenBuckets } from "@/server/local-rate-limit";
+import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
 
 describe("placeholder chips", () => {
   it("splits text into plain runs and placeholders", () => {
@@ -395,5 +402,121 @@ describe("docs helpers", () => {
       { depth: 3, text: "traces login", id: "traces-login" },
     ]);
     expect(slugify("Redaction settings!")).toBe("redaction-settings");
+  });
+});
+
+describe("errorResponse reporting (docs/plans/BETA_READINESS_PLAN.md I3)", () => {
+  let server: RecordingReporter;
+  beforeEach(() => {
+    server = recordingReporter();
+    setErrorReportersForTesting({ server, client: recordingReporter() });
+  });
+  afterEach(() => setErrorReportersForTesting(null));
+
+  it("reports an unexpected error once, with the request's method, path and id", async () => {
+    const handler = route(async () => {
+      throw new Error("kaboom");
+    });
+    const res = await handler(
+      new Request("https://traces.test/api/v1/things?secret=1", {
+        method: "POST",
+        headers: { "x-request-id": "req-abc-123" },
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(res.status).toBe(500);
+    expect(server.logs).toHaveLength(1);
+    expect(server.logs[0]).toMatchObject({
+      level: "error",
+      msg: "[api] unhandled error",
+      fields: { method: "POST", path: "/api/v1/things", reqId: "req-abc-123" },
+    });
+    expect(server.logs[0]?.err).toMatchObject({ message: "kaboom" });
+  });
+
+  it("does not report expected AppErrors", async () => {
+    for (const err of [badRequest("nope"), notFoundError("Trace"), rateLimited(1000)]) {
+      const res = errorResponse(err);
+      expect(res.status).toBeLessThan(500);
+    }
+    expect(server.logs).toHaveLength(0);
+  });
+
+  it("reportError reports unexpected errors and only logs AppErrors", () => {
+    reportError(notFoundError("Trace"), { label: "[x] lookup failed" });
+    expect(server.logs).toHaveLength(0);
+    reportError(new Error("db down"), { label: "[x] lookup failed" });
+    expect(server.logs.map((l) => l.msg)).toEqual(["[x] lookup failed"]);
+  });
+});
+
+describe("request ids", () => {
+  it("reuses a well-formed incoming id and replaces anything else", () => {
+    expect(requestIdFor("abc-123_4.5:6")).toBe("abc-123_4.5:6");
+    for (const bad of [null, "", "short", "has space here", "x".repeat(129), "<script>xx"]) {
+      expect(requestIdFor(bad)).toMatch(/^[0-9a-f-]{36}$/);
+    }
+  });
+});
+
+describe("content negotiation", () => {
+  it("accepts gzip only when the client lists it (or *) without q=0", () => {
+    expect(acceptsGzip("gzip, deflate, br, zstd")).toBe(true);
+    expect(acceptsGzip("br;q=1.0, gzip;q=0.8")).toBe(true);
+    expect(acceptsGzip("*")).toBe(true);
+    expect(acceptsGzip(null)).toBe(false);
+    expect(acceptsGzip("")).toBe(false);
+    expect(acceptsGzip("identity")).toBe(false);
+    expect(acceptsGzip("gzip;q=0")).toBe(false);
+    expect(acceptsGzip("*, gzip;q=0")).toBe(false);
+    expect(acceptsGzip("br, *;q=0")).toBe(false);
+  });
+});
+
+describe("in-process rate limiting", () => {
+  const spec = { capacity: 3, refillPerSec: 1 };
+
+  it("refills over time and reports when to retry", () => {
+    let now = 0;
+    const b = new LocalTokenBuckets(100, () => now);
+    for (let i = 0; i < 3; i++) expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    const denied = b.consume("ip", 1, spec);
+    expect(denied).toMatchObject({ allowed: false, retryAfterMs: 1000 });
+    now = 500;
+    expect(b.consume("ip", 1, spec)).toMatchObject({ allowed: false, retryAfterMs: 500 });
+    now = 1000;
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    // Never refills past the capacity.
+    now = 60_000;
+    expect(b.consume("ip", 1, spec).remaining).toBe(2);
+    // Other keys have their own bucket.
+    expect(b.consume("other", 1, spec).remaining).toBe(2);
+  });
+
+  it("caps a cost above the capacity so it can still go through", () => {
+    const b = new LocalTokenBuckets(100, () => 0);
+    expect(b.consume("ip", 10, spec)).toMatchObject({ allowed: true, remaining: 0 });
+    expect(b.consume("ip", 1, spec).allowed).toBe(false);
+  });
+
+  it("charges size costs as debt, down to minus the capacity", () => {
+    let now = 0;
+    const b = new LocalTokenBuckets(100, () => now);
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+    b.charge("ip", 100, spec);
+    expect(b.consume("ip", 1, spec)).toMatchObject({ allowed: false, retryAfterMs: 4000 });
+    now = 4000;
+    expect(b.consume("ip", 1, spec).allowed).toBe(true);
+  });
+
+  it("forgets the least recently used keys past maxKeys", () => {
+    const b = new LocalTokenBuckets(2, () => 0);
+    b.consume("a", 3, spec);
+    b.consume("b", 3, spec);
+    b.consume("a", 0, spec); // touch a, so b is the oldest
+    b.consume("c", 3, spec);
+    expect(b.size).toBe(2);
+    expect(b.consume("a", 1, spec).allowed).toBe(false);
+    expect(b.consume("b", 1, spec).allowed).toBe(true); // forgotten: starts full
   });
 });

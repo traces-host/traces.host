@@ -419,9 +419,11 @@ export default function TermsPage() {
         cost at the prices we set for each model. Each window starts with the first request that
         counts against it after the previous window ended. When a limit is reached, requests are
         refused until that window ends, unless you have credit. Admins set the limits and may change
-        them at any time, set different limits for individual accounts, or block an account from
-        inference. Other limits may also apply, such as how many requests you can make at once. You
-        can see your usage in <Link href="/settings/usage">Settings → Usage</Link>.
+        them at any time, set different limits for individual accounts or for new accounts, or block
+        an account from inference. We may pause free inference for everyone while total use is over
+        a cap we set. If a request ends before the model provider reports its token counts, we count
+        an estimate. Other limits may also apply, such as how many requests you can make at once.
+        You can see your usage in <Link href="/settings/usage">Settings → Usage</Link>.
       </p>
       <h3>Rules for using the gateway</h3>
       <p>
@@ -509,7 +511,9 @@ export default function TermsPage() {
           two. Traces from other agents, sessions served to other accounts, and sessions for which
           we no longer hold gateway records earn nothing. A session never earns more in total than
           its counted tokens are worth at the current rate: publishing an update earns only the
-          difference, and republishing or uploading the session again earns nothing more.
+          difference, and republishing or uploading the session again earns nothing more. Accounts
+          whose GitHub account is younger than an age Admins set, or whose age we don’t know, may
+          earn a reduced share of that credit or none. Estimated token counts never earn credit.
         </li>
         <li>
           <strong>Using.</strong> Credit is spent on Traces Code inference before your regular usage

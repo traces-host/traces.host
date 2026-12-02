@@ -1,4 +1,4 @@
-import { JOB_NAMES, type JobRunner, silentLogger } from "@traces-host/core-server";
+import { createLogger, JOB_NAMES, type JobRunner, silentLogger } from "@traces-host/core-server";
 import { describe, expect, it, vi } from "vitest";
 import { type BossLike, registerConsumers, SCHEDULES } from "../src/consumers.js";
 
@@ -59,5 +59,47 @@ describe("worker consumers", () => {
     await expect(handlers.get("cleanup")!([{ id: "1", data: {}, retryCount: 0 }])).rejects.toThrow(
       "boom",
     );
+  });
+});
+
+describe("failure logging (docs/plans/BETA_READINESS_PLAN.md I3)", () => {
+  function failingRunner() {
+    return Object.fromEntries(
+      Object.values(JOB_NAMES).map((n) => [
+        n,
+        async () => {
+          throw new Error(`${n} broke`);
+        },
+      ]),
+    ) as unknown as JobRunner;
+  }
+
+  it("reports only final failures (error), and a failing canary as fatal", async () => {
+    const reported: { level: string; job: unknown; msg?: string }[] = [];
+    const lines: string[] = [];
+    const logger = createLogger({
+      destination: { write: (l: string) => void lines.push(l) },
+      onError: (e) => reported.push({ level: e.level, job: e.fields.job, msg: e.msg }),
+    });
+    const { boss, handlers } = fakeBoss();
+    await registerConsumers(boss, failingRunner(), { concurrency: 1, logger });
+
+    // trace.process retries twice: the first two failures are warnings.
+    const run = (name: string, retryCount: number) =>
+      handlers.get(name)!([{ id: "1", data: {}, retryCount }]).catch(() => {});
+    await run("trace.process", 0);
+    await run("trace.process", 1);
+    expect(reported).toEqual([]);
+    await run("trace.process", 2);
+    await run("ops.canary", 0);
+    expect(reported).toEqual([
+      { level: "error", job: "trace.process", msg: "job failed" },
+      { level: "fatal", job: "ops.canary", msg: "bucket canary failed" },
+    ]);
+    expect(lines).toHaveLength(4);
+  });
+
+  it("schedules the bucket canary every 10 minutes", () => {
+    expect(SCHEDULES).toContainEqual({ name: "ops.canary", cron: "*/10 * * * *", data: {} });
   });
 });

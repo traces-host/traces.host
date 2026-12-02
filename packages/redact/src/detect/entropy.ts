@@ -20,6 +20,25 @@ const ALLOW_PREFIX_RE =
 const ASSET_SUFFIX_RE =
   /^\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|wasm|json|html?|txt|mp4|webm|mp3|pdf|zip|gz|tgz)\b/i;
 
+/**
+ * Bare hex keys (docs/plans/BETA_READINESS_PLAN.md R9): 32 or 48+ hex characters (40 is a git
+ * SHA) right after `=`, `:`, `Bearer` or an opening quote, unless the same line just before
+ * names a hash or an id.
+ */
+const HEX_VALUE_POSITION_RE = /(?:[=:]\s*["'`]?|\bBearer\s+|["'`])$/i;
+const HEX_NOT_KEY_RE =
+  /sha|md5|hash|digest|checksum|commit|etag|integrity|object|uuid|guid|(?<![A-Za-z])id(?![A-Za-z])/i;
+/** `requestId`, `traceID` (case-sensitive, so `valid` and `paid` don't count). */
+const HEX_CAMEL_ID_RE = /[a-z](?:Id|ID)(?![a-z])/;
+
+function bareHexKey(token: string, lineBefore: string): boolean {
+  const len = token.length;
+  if (len !== 32 && len < 48) return false;
+  if (!/[0-9]/.test(token) || !/[a-fA-F]/.test(token)) return false;
+  if (!HEX_VALUE_POSITION_RE.test(lineBefore)) return false;
+  return !HEX_NOT_KEY_RE.test(lineBefore) && !HEX_CAMEL_ID_RE.test(lineBefore);
+}
+
 /** Length-aware entropy threshold for tokens without a nearby keyword. */
 function threshold(len: number): number {
   return Math.min(4.5, Math.log2(len) * 0.92);
@@ -40,6 +59,26 @@ function segmentsLookLikeWords(token: string): boolean {
   return segs.every((s) =>
     /\d/.test(s) ? tokenRatio(s) >= 2.5 : s.length < 10 || tokenRatio(s) >= 2.5,
   );
+}
+
+/** The entropy rule a token trips on its own (with or without a nearby keyword), or null. */
+function scoredRule(token: string, near: boolean, hex: boolean): string | null {
+  const len = token.length;
+  const h = entropy(token);
+  if (!/[0-9]/.test(token) || !/[A-Za-z]/.test(token)) {
+    if (!near || hex) return null;
+  }
+  if (near) {
+    if (h < 3.0 || tokenRatio(token) >= 2.5 || segmentsLookLikeWords(token)) return null;
+    return "entropy-keyword";
+  }
+  if (len < 20 || hex) return null;
+  if (charClasses(token) < 3 && !/[+/]/.test(token)) return null;
+  if (h < threshold(len)) return null;
+  if (tokenRatio(token) >= 2.2 || segmentsLookLikeWords(token)) return null;
+  // Many slashes: a path, not a key.
+  if ((token.match(/\//g)?.length ?? 0) >= 3 && !/=$/.test(token)) return null;
+  return "entropy";
 }
 
 export function detectEntropy(text: string, out: Detection[]): void {
@@ -66,31 +105,51 @@ export function detectEntropy(text: string, out: Detection[]): void {
     if (ASSET_SUFFIX_RE.test(text.slice(start + len, start + len + 8))) continue;
     if (isPlaceholderValue(token)) continue;
     const lineStart = before.lastIndexOf("\n");
-    const near = KEYWORD_RE.test(lineStart >= 0 ? before.slice(lineStart + 1) : before);
+    const lineBefore = lineStart >= 0 ? before.slice(lineStart + 1) : before;
+    const near = KEYWORD_RE.test(lineBefore);
     const hex = HEX_RE.test(token);
-    const h = entropy(token);
-    if (!/[0-9]/.test(token) || !/[A-Za-z]/.test(token)) {
-      if (!near || hex) continue;
-    }
-    if (near) {
-      if (h < 3.0 || tokenRatio(token) >= 2.5 || segmentsLookLikeWords(token)) continue;
-    } else {
-      if (len < 20 || hex) continue;
-      if (charClasses(token) < 3 && !/[+/]/.test(token)) continue;
-      if (h < threshold(len)) continue;
-      if (tokenRatio(token) >= 2.2 || segmentsLookLikeWords(token)) continue;
-      // Many slashes: a path, not a key.
-      if ((token.match(/\//g)?.length ?? 0) >= 3 && !/=$/.test(token)) continue;
-    }
+    const rule = scoredRule(token, near, hex);
+    if (!rule) continue;
     out.push({
       category: "high_entropy",
-      rule: near ? "entropy-keyword" : "entropy",
+      rule,
       label: "HIGH_ENTROPY",
       start,
       end: start + len,
       confidence: "medium",
       priority: PRIORITY.entropy,
       key: token,
+    });
+  }
+  detectBareHex(text, out);
+}
+
+const HEX_TOKEN_RE = /(?<![0-9A-Za-z_+/-])[0-9a-fA-F]{32,}(?![0-9A-Za-z_+/-])/g;
+
+/**
+ * `entropy-hex`, as its own pass: the token scan above never starts a token right after `=`
+ * (it reads `=` as base64 padding), so `?key=<hex>` would never reach it.
+ */
+function detectBareHex(text: string, out: Detection[]): void {
+  if (!/[0-9a-fA-F]{32}/.test(text)) return;
+  for (const m of text.matchAll(HEX_TOKEN_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (out.some((d) => d.start < end && d.end > start)) continue;
+    const before = text.slice(Math.max(0, start - 48), start);
+    if (ALLOW_PREFIX_RE.test(before)) continue;
+    if (ASSET_SUFFIX_RE.test(text.slice(end, end + 8))) continue;
+    const lineStart = before.lastIndexOf("\n");
+    if (!bareHexKey(m[0], lineStart >= 0 ? before.slice(lineStart + 1) : before)) continue;
+    out.push({
+      category: "high_entropy",
+      rule: "entropy-hex",
+      label: "HIGH_ENTROPY",
+      start,
+      end,
+      confidence: "medium",
+      priority: PRIORITY.entropy,
+      key: m[0],
     });
   }
 }

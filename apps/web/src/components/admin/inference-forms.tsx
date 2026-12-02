@@ -14,6 +14,15 @@ export interface InferenceSettingsView {
   defaultLimit5hMicros: number | null;
   defaultLimitWeekMicros: number | null;
   maxConcurrentRequests: number;
+  globalLimitHourMicros: number | null;
+  globalLimitDayMicros: number | null;
+  /** The credit balance cap (set under Credit), shown beside the global caps. */
+  creditMaxBalanceMicros: number | null;
+  newAccountMinGithubAgeDays: number | null;
+  newAccountLimit5hMicros: number | null;
+  newAccountLimitWeekMicros: number | null;
+  newAccountCreditEarnPercent: number;
+  anthropicBetaAllowlist: string[];
 }
 
 export interface RouteView {
@@ -173,7 +182,13 @@ function TextField({
   );
 }
 
-function UsdField(props: { name: string; label: ReactNode; micros: number | null; hint: string }) {
+function UsdField(props: {
+  name: string;
+  label: ReactNode;
+  micros: number | null;
+  hint: ReactNode;
+  placeholder?: string;
+}) {
   return (
     <TextField
       name={props.name}
@@ -181,7 +196,7 @@ function UsdField(props: { name: string; label: ReactNode; micros: number | null
       hint={props.hint}
       defaultValue={usdInput(props.micros)}
       inputMode="decimal"
-      placeholder="Unlimited"
+      placeholder={props.placeholder ?? "Unlimited"}
     />
   );
 }
@@ -232,28 +247,31 @@ function useDialog<T extends string>() {
 // ------------------------------------------------------------------ settings
 
 export function InferenceSettingsForm({ settings }: { settings: InferenceSettingsView }) {
+  const betasId = useId();
   return (
     <AdminForm action={action} op="settings" submitLabel="Save settings" variant="primary">
       {/* Full-width block inside AdminForm's wrapping row; the submit button goes below it. */}
-      <div className="flex basis-full flex-col gap-4 pb-2">
+      <div className="flex basis-full flex-col gap-6 pb-2">
         <CheckField
           name="enabled"
           label="Inference enabled"
           defaultChecked={settings.enabled}
-          hint="Global switch. Off: the gateway refuses every request and Traces Code shows a notice."
+          hint="Global switch. Off: the gateway refuses every request and Traces Code shows a notice. Turning it on needs both default limits and at least one global spend cap."
         />
         <div className="grid w-full gap-4 sm:grid-cols-3">
           <UsdField
             name="defaultLimit5hUsd"
             label="Default 5-hour limit (USD)"
             micros={settings.defaultLimit5hMicros}
-            hint="Blank = unlimited."
+            hint="Per user. Required while inference is on."
+            placeholder="Not set"
           />
           <UsdField
             name="defaultLimitWeekUsd"
             label="Default weekly limit (USD)"
             micros={settings.defaultLimitWeekMicros}
-            hint="Blank = unlimited."
+            hint="Per user. Required while inference is on."
+            placeholder="Not set"
           />
           <TextField
             name="maxConcurrentRequests"
@@ -265,6 +283,92 @@ export function InferenceSettingsForm({ settings }: { settings: InferenceSetting
             required
           />
         </div>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="pb-1 text-sm font-medium">Global spend caps</legend>
+          <div className="grid w-full gap-4 sm:grid-cols-3">
+            <UsdField
+              name="globalLimitHourUsd"
+              label="Last hour (USD)"
+              micros={settings.globalLimitHourMicros}
+              hint="Everyone's spend, credit included. Blank = no cap."
+              placeholder="No cap"
+            />
+            <UsdField
+              name="globalLimitDayUsd"
+              label="Last 24 hours (USD)"
+              micros={settings.globalLimitDayMicros}
+              hint="Everyone's spend, credit included. Blank = no cap."
+              placeholder="No cap"
+            />
+            <div className="flex flex-col gap-1 text-sm">
+              <span className="font-medium">Credit balance cap</span>
+              <span className="tabular-nums">
+                {settings.creditMaxBalanceMicros === null
+                  ? "No cap"
+                  : formatMicros(settings.creditMaxBalanceMicros)}
+              </span>
+              <span className="text-xs leading-5 text-fg-subtle">
+                Set under Credit. Credit skips the per-user windows, so one user can spend this much
+                in a burst: keep the caps well above it.
+              </span>
+            </div>
+          </div>
+          <p className="text-xs leading-5 text-fg-subtle">
+            Over a cap the gateway pauses free inference (Traces Code shows a notice) until the
+            window rolls past enough spend; it logs an error at 80%. At least one cap is required
+            while inference is on.
+          </p>
+        </fieldset>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="pb-1 text-sm font-medium">New accounts</legend>
+          <div className="grid w-full gap-4 sm:grid-cols-2">
+            <TextField
+              name="newAccountMinGithubAgeDays"
+              label="GitHub account younger than (days)"
+              hint="Such accounts, and those whose GitHub age is unknown, get the limits and credit share below. Blank = no new-account rules."
+              type="number"
+              inputMode="numeric"
+              defaultValue={settings.newAccountMinGithubAgeDays ?? ""}
+              placeholder="Off"
+            />
+            <TextField
+              name="newAccountCreditEarnPercent"
+              label="Credit earned (% of normal)"
+              hint="0-100. Below 100 (with an age set), the Traces Code page tells people."
+              type="number"
+              inputMode="numeric"
+              defaultValue={settings.newAccountCreditEarnPercent}
+              required
+            />
+            <UsdField
+              name="newAccountLimit5hUsd"
+              label="5-hour limit (USD)"
+              micros={settings.newAccountLimit5hMicros}
+              hint="Blank = the default limit. A per-user override still wins."
+              placeholder="Default"
+            />
+            <UsdField
+              name="newAccountLimitWeekUsd"
+              label="Weekly limit (USD)"
+              micros={settings.newAccountLimitWeekMicros}
+              hint="Blank = the default limit. A per-user override still wins."
+              placeholder="Default"
+            />
+          </div>
+        </fieldset>
+        <Field
+          label="Allowed anthropic-beta values"
+          htmlFor={betasId}
+          hint="One per line. The gateway forwards only these to Anthropic upstreams and drops the rest; a value Traces Code needs that is missing here breaks that feature. Saving it blank keeps the current list."
+        >
+          <Textarea
+            id={betasId}
+            name="anthropicBetaAllowlist"
+            rows={4}
+            defaultValue={settings.anthropicBetaAllowlist.join("\n")}
+            className="font-mono text-xs"
+          />
+        </Field>
       </div>
     </AdminForm>
   );

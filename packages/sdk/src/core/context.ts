@@ -32,12 +32,16 @@ export interface TracesContext {
 
 export function createContext(opts: ContextOptions): TracesContext {
   const env = opts.env ?? process.env;
-  const apiBase = normalizeBaseUrl(opts.api || env.TRACES_API_URL || DEFAULT_API_URL);
+  const allowInsecureHttp = env.TRACES_ALLOW_INSECURE_HTTP === "1";
+  const apiBase = normalizeBaseUrl(opts.api || env.TRACES_API_URL || DEFAULT_API_URL, {
+    allowInsecureHttp,
+  });
   const paths = opts.paths ?? resolvePaths(env);
   const credentials = new CredentialStore(paths.credentials, opts.keyring ?? loadNativeKeyring);
   const auth = new AuthManager(apiBase, credentials, { env, fetch: opts.fetch, now: opts.now });
   const client = new ApiClient({
     baseUrl: apiBase,
+    allowInsecureHttp,
     client: opts.client,
     fetch: opts.fetch,
     tokens: auth,

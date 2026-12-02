@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import type { Dirent, Stats } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,6 +30,60 @@ export async function readTextSafe(path: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+const MIB = 1024 * 1024;
+
+/**
+ * The largest session the parsers will read, in bytes: Node's maximum string length. A file this
+ * size always decodes to a string that fits (UTF-8 never takes fewer bytes than UTF-16 code units),
+ * so every session that could be read before still can; larger ones used to crash the process.
+ */
+export const SESSION_BYTES_CEILING: number = bufferConstants.MAX_STRING_LENGTH;
+
+/**
+ * The session size limit: `TRACES_MAX_SESSION_MB` (a positive number of MiB), capped at
+ * {@link SESSION_BYTES_CEILING}, which is also the default. Invalid values fall back to the default.
+ */
+export function maxSessionBytes(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.TRACES_MAX_SESSION_MB?.trim();
+  const mb = raw ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(mb) || mb <= 0) return SESSION_BYTES_CEILING;
+  return Math.min(Math.floor(mb * MIB), SESSION_BYTES_CEILING);
+}
+
+function formatMb(bytes: number): string {
+  return `${(bytes / MIB).toFixed(bytes < 10 * MIB ? 1 : 0)} MB`;
+}
+
+/** A session file is larger than {@link maxSessionBytes}. */
+export class SessionTooLargeError extends Error {
+  override name = "SessionTooLargeError";
+  constructor(
+    readonly path: string,
+    readonly sizeBytes: number,
+    readonly limitBytes: number,
+  ) {
+    super(
+      `Session file ${path} is ${formatMb(sizeBytes)}, above the ${formatMb(limitBytes)} limit. ` +
+        (limitBytes < SESSION_BYTES_CEILING
+          ? `Raise TRACES_MAX_SESSION_MB (at most ${Math.floor(SESSION_BYTES_CEILING / MIB)}) to read it.`
+          : "That is the most Node.js can hold in memory as one string, so it can't be read."),
+    );
+  }
+}
+
+/**
+ * Reads a whole session file as UTF-8, refusing files above `max` bytes with
+ * {@link SessionTooLargeError} instead of exhausting memory or Node's string limit.
+ */
+export async function readSessionText(path: string, max = maxSessionBytes()): Promise<string> {
+  const st = await stat(path);
+  if (st.size > max) throw new SessionTooLargeError(path, st.size, max);
+  const buf = await readFile(path);
+  // The file may have grown since stat (a session still being written).
+  if (buf.length > max) throw new SessionTooLargeError(path, buf.length, max);
+  return buf.toString("utf8");
 }
 
 /** Reads at most `bytes` from the start of a file (cheap header reads during discovery). */

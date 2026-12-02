@@ -668,13 +668,32 @@ export const traceManualRedactions = pgTable("trace_manual_redactions", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
-// ---------------------------------------------------------------- inference (docs/AGENT_PLAN.md §2)
+// ---------------------------------------------------------------- inference (docs/plans/AGENT_PLAN.md §2)
 export type InferenceFormat = "anthropic" | "openai";
 export type InferenceKeyStatus = "active" | "invalid";
 export type UsageWindowKindValue = "5h" | "week";
 export type InferenceUsageStatus = "ok" | "error" | "aborted";
 
 /** Singleton (`id = 1`). Money is integer micro-USD; null limit = unlimited. */
+/**
+ * The `anthropic-beta` values Traces Code sends (docs/plans/BETA_READINESS_PLAN.md G1), the
+ * default of `inference_settings.anthropic_beta_allowlist`. From `requiredBetaHeaders` in
+ * OpenCode's `packages/ai/src/protocols/anthropic-messages.ts` at the pinned upstream commit
+ * (`apps/agent/upstream.json`):
+ * - `interleaved-thinking-2025-05-14`: sent on every request.
+ * - `mid-conversation-output-config-2026-07-01`: per-turn effort (Claude Opus 5+ and 5.1+ ids).
+ * - `inline-tools-2026-09-15`: tools added or removed mid-conversation (Opus 4.8+, Claude 5+ ids).
+ * - `thinking-binding-controls-2026-08-01`: `thinking.block_binding` (Claude 5.1+ ids).
+ * Left out: `compact-2026-01-12` (needs `context_management`, which the gateway strips) and the
+ * priced `fast-mode-2026-02-01` (needs `speed`, also stripped). Neither is set for this provider.
+ */
+export const DEFAULT_ANTHROPIC_BETA_ALLOWLIST: readonly string[] = Object.freeze([
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-output-config-2026-07-01",
+  "inline-tools-2026-09-15",
+  "thinking-binding-controls-2026-08-01",
+]);
+
 export const inferenceSettings = pgTable(
   "inference_settings",
   {
@@ -695,11 +714,36 @@ export const inferenceSettings = pgTable(
     creditMaxPerWeekMicros: bigint("credit_max_per_week_micros", { mode: "number" }),
     /** Most spendable credit a grant can bring a user to (null = no cap). */
     creditMaxBalanceMicros: bigint("credit_max_balance_micros", { mode: "number" }),
+    /**
+     * Global spend caps over the last hour and day, credit-funded spend included (null = no cap;
+     * BETA_READINESS_PLAN.md G3). Over either, the gateway pauses free inference.
+     */
+    globalLimitHourMicros: bigint("global_limit_hour_micros", { mode: "number" }),
+    globalLimitDayMicros: bigint("global_limit_day_micros", { mode: "number" }),
+    /**
+     * Accounts whose GitHub account is younger than this many days (or of unknown age) are new
+     * accounts (null = no new-account rules).
+     */
+    newAccountMinGithubAgeDays: integer("new_account_min_github_age_days"),
+    /** Default limits for new accounts (null = the default limits above apply). */
+    newAccountLimit5hMicros: bigint("new_account_limit_5h_micros", { mode: "number" }),
+    newAccountLimitWeekMicros: bigint("new_account_limit_week_micros", { mode: "number" }),
+    /** Share of the normal credit a new account earns, 0-100 (100 = the same as everyone). */
+    newAccountCreditEarnPercent: integer("new_account_credit_earn_percent").notNull().default(100),
+    /** `anthropic-beta` values the gateway forwards to Anthropic upstreams; the rest are dropped. */
+    anthropicBetaAllowlist: jsonb("anthropic_beta_allowlist")
+      .$type<string[]>()
+      .notNull()
+      .default([...DEFAULT_ANTHROPIC_BETA_ALLOWLIST]),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
   },
   (t) => [
     check("inference_settings_singleton_ck", sql`${t.id} = 1`),
+    check(
+      "inference_settings_spend_ck",
+      sql`coalesce(${t.globalLimitHourMicros}, 0) >= 0 and coalesce(${t.globalLimitDayMicros}, 0) >= 0 and coalesce(${t.newAccountMinGithubAgeDays}, 0) >= 0 and coalesce(${t.newAccountLimit5hMicros}, 0) >= 0 and coalesce(${t.newAccountLimitWeekMicros}, 0) >= 0 and ${t.newAccountCreditEarnPercent} between 0 and 100`,
+    ),
     check("inference_settings_concurrency_ck", sql`${t.maxConcurrentRequests} between 1 and 64`),
     check(
       "inference_settings_credit_ck",
@@ -878,6 +922,11 @@ export const inferenceUsage = pgTable(
     costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
     /** The part of `cost_micros` paid from credit (the rest went to the windows). */
     creditMicros: bigint("credit_micros", { mode: "number" }).notNull().default(0),
+    /**
+     * The token counts include an estimate because the upstream never reported usage in full
+     * (an interrupted or failed stream; BETA_READINESS_PLAN.md G2).
+     */
+    estimated: boolean("estimated").notNull().default(false),
     status: text("status").$type<InferenceUsageStatus>().notNull(),
     httpStatus: integer("http_status"),
     durationMs: integer("duration_ms"),
@@ -894,7 +943,7 @@ export const inferenceUsage = pgTable(
   ],
 );
 
-// ---------------------------------------------------------------- credit (docs/AGENT_PLAN.md §9, §10)
+// ---------------------------------------------------------------- credit (docs/plans/AGENT_PLAN.md §9, §10)
 export type CreditLotSource = "earned" | "admin";
 export type CreditEventKind =
   | "earn"

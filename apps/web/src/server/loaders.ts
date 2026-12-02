@@ -8,6 +8,7 @@ import {
 import { cache } from "react";
 import { getViewerOrNull } from "./auth";
 import { getServices } from "./context";
+import { reportError } from "./error-sink";
 
 /**
  * Per-request memoized loaders shared by `generateMetadata` and the page body (React `cache`
@@ -67,7 +68,7 @@ const NO_CREDIT: OwnerCreditEstimates = {
 
 /**
  * Credit amounts the owner's publish / unpublish / delete dialogs show for a Traces Code trace
- * (docs/AGENT_PLAN.md §9.2), computed on the server with the same math the hooks use. Zero for
+ * (docs/plans/AGENT_PLAN.md §9.2), computed on the server with the same math the hooks use. Zero for
  * other agents and non-owners. Estimates are informational: a failure is logged and shows
  * nothing rather than breaking the page. `claimed` estimates a pending revision's tokens.
  */
@@ -92,7 +93,7 @@ export async function ownerCreditEstimates(
       deleteMicros: del,
     };
   } catch (err) {
-    console.error("[credit] owner estimates failed", err);
+    reportError(err, { label: "[credit] owner estimates failed" });
     return NO_CREDIT;
   }
 }

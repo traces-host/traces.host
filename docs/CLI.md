@@ -16,6 +16,16 @@ traces --version
 
 The examples below use `traces`. With `npx`, write `npx @traces-host/cli` in its place.
 
+### The name detector's runtime
+
+The CLI runs its name detector (see [Redaction strength](#redaction-strength)) with `onnxruntime-node`, an optional dependency. On Linux x64, its install script also downloads GPU (CUDA) libraries from NuGet, which the CLI doesn't use. To skip that download, for example on a locked-down network or in CI, install with:
+
+```sh
+ONNXRUNTIME_NODE_INSTALL=skip npm install -g @traces-host/cli
+```
+
+The CPU runtime ships inside the package, so the name detector still works. If the runtime fails to install at all, the CLI still runs, but without name detection: `traces doctor` shows `onnxruntime unavailable`. Drafts can still be uploaded and reviewed; publishing needs name detection, or an explicit `--no-ner`.
+
 New to traces.host? [Getting started](GETTING_STARTED.md) walks through a first upload end to end.
 
 ## Supported agents
@@ -133,12 +143,15 @@ Each argument can be:
 | `--force` | Upload even if the session hasn't changed since its last upload. |
 | `--json` | Print one JSON result per session instead of text. |
 | `--agent <agent>` | Only match sessions from this agent when resolving ids. |
-| `--no-ner` | Skip the local name detector for this run. |
+| `--no-ner` | Skip the local name detector for this run. This is also how you publish without it. |
+| `--download-ner` | Download the name detector if it's missing, without asking, even with `--yes` or `--json`. |
 | `--strength <low\|high>` | Use this redaction strength for this run. |
 
 ### Unchanged sessions
 
 The CLI remembers what it uploaded. If you upload a session that hasn't changed since last time, it is skipped and reported as `unchanged`, so you can safely re-run the same command. With `--collection`, skipped sessions are still added to the collection. Use `--force` to upload anyway.
+
+A session also counts as changed when it would be redacted differently than last time: a new redactor version, a change to `deny`, `allow`, `keep_project_name`, `ner` or `strength` in `redact.toml` (or `--no-ner`/`--strength`), name detection running when it didn't before (or the reverse), or a change in the identity hints the CLI collects (your name, usernames, git identities, project path). Uploads recorded by CLIs before this check upload once more.
 
 There is one exception: `--publish` uploads a session again if its earlier upload was only a draft, so that it gets published.
 
@@ -252,7 +265,7 @@ keep_project_name = false   # true keeps your project folder name instead of /wo
 | `allow` | empty | Exact values that are never redacted, such as your open-source project's name. |
 | `ner` | `true` | Whether to run the local name detector. |
 | `strength` | `"low"` | How thoroughly the name detector looks: `"low"` or `"high"`. |
-| `keep_project_name` | `false` | Keep your project folder's name in paths: they become `/workspace/<folder-name>/…` instead of `/workspace/project/…`. |
+| `keep_project_name` | `false` | Keep your project folder's name in paths: they become `/workspace/<folder-name>/…` instead of `/workspace/project/…` (other folders the session ran in: `/workspace/<their-name>/…` instead of `/workspace/project-2/…`). |
 
 Each list holds up to 1000 entries of 1 to 200 characters. The file is strict: an unknown key is an error, which `traces doctor` reports.
 
@@ -290,7 +303,14 @@ Models are downloaded once, after asking, into `~/.cache/traces/models`, and che
 
 If you decline a download, the CLI stops asking for that strength. To be asked again, run `traces config set ner true`, set the strength again with `traces config set strength …`, or pass `--strength` on the command line.
 
-Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model. They run NER only if every model the strength needs is already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+Runs that can't ask (with `--yes` or `--json`, or without a terminal) never download a model unless you pass `--download-ner`. They run NER only if every model the strength needs is already downloaded, and otherwise redact without it and warn you. Without NER, names are only caught by your identity details and your deny list.
+
+**Publishing needs NER.** A trace redacted without it (the models aren't downloaded, you declined the download, NER can't run on your computer, or it failed) can only be uploaded as a private draft, which you review on traces.host before publishing. `traces upload --publish` stops before uploading anything and says why. To publish anyway:
+
+- pass `--download-ner` (or run the command in a terminal, which asks again even if you declined before), or
+- pass `--no-ner`, or set `ner = false`, to publish without name detection on purpose.
+
+The same rule applies in the picker (Publish is unavailable, with the reason) and in Traces Code (`/traces publish` asks what to do). Publishing a draft that was redacted without NER from the website asks you to confirm you checked it for names.
 
 Older versions of the CLI had a `ner_model` setting instead. `ner_model = "small"` is read as `strength = "low"` and `ner_model = "large"` as `strength = "high"`. The next time the CLI saves the file, it writes `strength`.
 
@@ -317,7 +337,7 @@ These options work with every command:
 
 | Option | Meaning |
 | --- | --- |
-| `--api <url>` | Use another traces.host server. Also `TRACES_API_URL`. The default is `https://traces.host`. |
+| `--api <url>` | Use another traces.host server. Also `TRACES_API_URL`. The default is `https://traces.host`. Plain `http://` is accepted only for `localhost`, `*.localhost`, `127.0.0.0/8` and `[::1]`, so your token never crosses a network unencrypted. |
 | `--debug` | Print debugging information to standard error. |
 | `-v`, `--version` | Print the CLI version. |
 
@@ -327,9 +347,11 @@ The CLI also reads these environment variables:
 | --- | --- |
 | `TRACES_TOKEN` | An API key to use instead of the stored login. |
 | `TRACES_API_URL` | The server, as `--api`. |
+| `TRACES_ALLOW_INSECURE_HTTP` | Set to `1` to allow a plain `http://` server that isn't on this machine. Your token is then sent unencrypted. |
 | `TRACES_CONFIG_DIR` | Where `redact.toml` and the fallback credentials file live. Default `~/.config/traces` (or `$XDG_CONFIG_HOME/traces`). |
 | `TRACES_STATE_DIR` | Where upload history lives. Default `~/.local/state/traces` (or `$XDG_STATE_HOME/traces`). |
 | `TRACES_CACHE_DIR` | Where NER models and cached session summaries live. Default `~/.cache/traces` (or `$XDG_CACHE_HOME/traces`). |
+| `TRACES_MAX_SESSION_MB` | The largest session file the CLI will read, in MB. Larger sessions fail with a clear error instead of running out of memory; compressed Codex rollouts are read up to the limit, with a warning. The default, and the maximum, is about 512 MB, the most Node.js can hold as one string. |
 | `NO_COLOR`, `FORCE_COLOR` | Turn colored output off or on. |
 
 `XDG_*` variables are only used when they hold an absolute path.
@@ -371,9 +393,13 @@ Through it, a program can check the sign-in and start one, find a session, redac
 
 **"The interactive picker needs a terminal."** You ran `traces` from a script or a pipe. Use `traces list` to find sessions and `traces upload <session…> --yes` to upload them.
 
+**"Not publishing …: … name detector … isn't downloaded".** Publishing needs the name detector. Pass `--download-ner`, upload a draft instead, or pass `--no-ner` to publish without it. See [Redaction strength](#redaction-strength).
+
 **"--publish needs --yes when not running interactively."** There's no terminal to ask for confirmation. Add `--yes` if you really mean to publish.
 
 **"… invalid TOML" or "unknown key(s)".** Your `redact.toml` has a mistake. Fix it with `traces config edit`.
+
+**`traces doctor` says "onnxruntime unavailable".** `onnxruntime-node` didn't install or can't load on this computer, so names aren't detected. Reinstall the CLI (with `ONNXRUNTIME_NODE_INSTALL=skip` if its NuGet download was what failed; see [The name detector's runtime](#the-name-detectors-runtime)), or pass `--no-ner` to publish without name detection.
 
 **"Could not reach traces.host."** Check your network connection, or the `--api` URL if you set one.
 

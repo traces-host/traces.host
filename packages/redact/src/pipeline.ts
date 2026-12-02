@@ -1,4 +1,6 @@
 import {
+  cleanAgentVersion,
+  cleanImageMime,
   DEFAULT_MAX_TOOL_RESULT_BYTES,
   forEachTraceString,
   type Message,
@@ -12,7 +14,13 @@ import {
   truncateToolResults,
   utf8Length,
 } from "@traces-host/format";
-import { type Detection, maskValue, placeholderSpans } from "./detect/common.js";
+import {
+  type Detection,
+  maskValue,
+  PRIORITY,
+  placeholderSpans,
+  type TrustedPlaceholders,
+} from "./detect/common.js";
 import {
   classifyToolCall,
   isSensitiveContentArg,
@@ -20,6 +28,7 @@ import {
   type SensitiveAccess,
 } from "./detect/files.js";
 import { type CompiledHints, compileHints } from "./detect/hints.js";
+import { isPublicMcpServer, mcpServerSpan, normalizeModel } from "./detect/names.js";
 import { commentSpans, entityToDetection } from "./detect/ner.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
 import { resolveDetections } from "./resolve.js";
@@ -34,6 +43,7 @@ import type {
   RiskFlag,
   VerificationFinding,
 } from "./types.js";
+import { literalCheck } from "./verify-literal.js";
 import { REDACTOR_VERSION } from "./version.js";
 
 const NATURAL_FIELDS = new Set<StringContext["field"]>([
@@ -44,10 +54,9 @@ const NATURAL_FIELDS = new Set<StringContext["field"]>([
   "event_text",
   "title",
 ]);
-const HINTS_ONLY_FIELDS = new Set<StringContext["field"]>(["model", "tool_name"]);
-const SKIP_FIELDS = new Set<StringContext["field"]>(["agent_version"]);
+/** Tool names stay structural: only identity hints (and the MCP server rule) apply to them. */
+const HINTS_ONLY_FIELDS = new Set<StringContext["field"]>(["tool_name"]);
 const LONG_SHA_RE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g;
-const FILE_PLACEHOLDER_RE = /^\[REDACTED_FILE_CONTENT: [^\]\n]{1,80}\]$/;
 const DEFAULT_MAX_NER_BYTES = 2 * 1024 * 1024;
 const NER_BATCH_TEXTS = 32;
 const NER_BATCH_BYTES = 256 * 1024;
@@ -61,7 +70,6 @@ interface Item {
   dets: Detection[];
   /** Whole-string replacement (sensitive file content). */
   replaceWith?: string;
-  skip?: boolean;
 }
 
 /** Extracts the shell command text from a tool call, if any. */
@@ -97,6 +105,11 @@ function filePathOf(call: ToolCallPart | undefined): string | undefined {
 
 const GIT_CMD_RE = /(?:^|[\s;&|(])(?:git|gh)\s/;
 
+/** Scan context for an integer argument: digit-only checks, keyed by the argument's path. */
+function numericScan(ctx: StringContext): ScanContext {
+  return { numeric: true, argName: (ctx.argPath ?? "").replace(/\[\d+\]/g, "") };
+}
+
 function bump(counts: Counts, c: RedactionCategory, n = 1) {
   counts[c] = (counts[c] ?? 0) + n;
 }
@@ -122,12 +135,29 @@ class Redactor {
   readonly accessByCall = new Map<ToolCallPart, SensitiveAccess | null>();
   readonly sensitiveKinds = new Set<string>();
   readonly rulesApplied = new Map<string, number>();
+  /** Detections per argument key: the same few keys repeat across every tool call. */
+  private readonly keyDetections = new Map<string, Detection[]>();
   nerPersons = 0;
   nerEntities = 0;
 
   constructor(readonly opts: RedactOptions) {
     this.hints = compileHints(opts.hints, opts.keepProjectName ?? false);
     this.scanner = new Scanner(this.hints);
+  }
+
+  /**
+   * Placeholders minted in this run, whole-string replacements, and (when re-redacting) the
+   * numbered placeholders of earlier passes. Nothing else that looks like a placeholder is
+   * skipped by detection or verification.
+   */
+  get trusted(): TrustedPlaceholders {
+    return this.alloc.trusted;
+  }
+
+  /** Trusts the numbered placeholders an earlier pass left in `trace` (never the `: text` form). */
+  trustPriorPass(trace: Trace): void {
+    if (!trace.redaction) return;
+    for (const ph of placeholdersIn(trace)) this.alloc.trusted.add(ph);
   }
 
   access(call: ToolCallPart): SensitiveAccess | null {
@@ -142,19 +172,13 @@ class Redactor {
   prepare(value: string, ctx: StringContext): Item {
     const call = ctx.toolCall;
     const item: Item = { value, ctx, scan: {}, dets: [] };
-    if (SKIP_FIELDS.has(ctx.field)) {
-      item.skip = true;
-      return item;
-    }
-    if (FILE_PLACEHOLDER_RE.test(value)) {
-      item.skip = true;
-      return item;
-    }
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args")) {
       const access = this.access(call);
-      if (access) {
+      // Keys and numbers are scanned like any value but never replaced as file content.
+      if (access && !ctx.argKey && !ctx.numeric) {
         if (ctx.field === "tool_result" || isSensitiveContentArg(call, ctx.argPath, access)) {
           item.replaceWith = `[REDACTED_FILE_CONTENT: ${placeholderKind(this.safeKind(access.kind))}]`;
+          this.alloc.trusted.add(item.replaceWith);
           if (ctx.field === "tool_result") this.sensitiveKinds.add(this.safeKind(access.kind));
           return item;
         }
@@ -163,6 +187,18 @@ class Redactor {
       if (ctx.field === "tool_result") item.scan.filePath = filePathOf(call);
     }
     if (HINTS_ONLY_FIELDS.has(ctx.field)) item.scan.hintsOnly = true;
+    if (ctx.field === "model") item.scan.model = true;
+    if (ctx.numeric) Object.assign(item.scan, numericScan(ctx));
+    if (ctx.argKey) {
+      const k = `${item.scan.gitContext ? 1 : 0}\u0000${value}`;
+      let dets = this.keyDetections.get(k);
+      if (!dets) {
+        dets = this.scanner.detect(value, item.scan);
+        this.keyDetections.set(k, dets);
+      }
+      item.dets = [...dets];
+      return item;
+    }
     item.dets = this.scanner.detect(value, item.scan);
     return item;
   }
@@ -185,20 +221,22 @@ class Redactor {
 
   /** Applies an item's detections, rescanning when overlap resolution dropped something. */
   apply(item: Item, value: string): string {
-    if (item.skip) return value;
     if (item.replaceWith !== undefined) {
       if (value !== item.replaceWith) bump(this.counts, "file_content");
       return item.replaceWith;
     }
     if (item.dets.length === 0) return value;
-    const { accepted, dropped } = resolveDetections(item.dets, placeholderSpans(value));
+    const { accepted, dropped } = resolveDetections(
+      item.dets,
+      placeholderSpans(value, this.trusted),
+    );
     const first = applyDetections(value, accepted, this.alloc);
     this.tally(first.applied);
     let text = first.text;
     let needRescan = dropped > 0;
     for (let round = 0; needRescan && round < 2; round++) {
       const again = this.scanner.detect(text, item.scan).filter((d) => !d.fakeSha);
-      const r = resolveDetections(again, placeholderSpans(text));
+      const r = resolveDetections(again, placeholderSpans(text, this.trusted));
       if (r.accepted.length === 0) break;
       const ap = applyDetections(text, r.accepted, this.alloc);
       this.tally(ap.applied);
@@ -208,11 +246,27 @@ class Redactor {
     return text;
   }
 
-  /** Hints-only redaction for structural strings (tool names). */
-  redactName(name: string): string {
+  /**
+   * Tool names: identity hints only, plus the server part of `mcp__<server>__<tool>` unless
+   * the server is on the public allowlist (docs/plans/BETA_READINESS_PLAN.md R7).
+   */
+  redactToolName(name: string): string {
     const dets = this.scanner.detect(name, { hintsOnly: true });
+    const mcp = privateMcpServer(name);
+    if (mcp) dets.push(mcp);
     if (dets.length === 0) return name;
-    const { accepted } = resolveDetections(dets, placeholderSpans(name));
+    const { accepted } = resolveDetections(dets, placeholderSpans(name, this.trusted));
+    const r = applyDetections(name, accepted, this.alloc);
+    this.tally(r.applied);
+    return r.text;
+  }
+
+  /** Model ids outside messages (subagent model lists): normalized, then fully scanned. */
+  redactModel(model: string): string {
+    const name = normalizeModel(model);
+    const dets = this.scanner.detect(name, { model: true });
+    if (dets.length === 0) return name;
+    const { accepted } = resolveDetections(dets, placeholderSpans(name, this.trusted));
     const r = applyDetections(name, accepted, this.alloc);
     this.tally(r.applied);
     return r.text;
@@ -239,13 +293,13 @@ class Redactor {
       jobs.push({ item, offset, text, bytes });
     };
     items.forEach((it, i) => {
-      if (!it.skip && it.replaceWith === undefined && NATURAL_FIELDS.has(it.ctx.field))
+      if (it.replaceWith === undefined && NATURAL_FIELDS.has(it.ctx.field))
         consider(i, 0, it.value);
     });
     items.forEach((it, i) => {
-      if (it.skip || it.replaceWith !== undefined) return;
+      if (it.replaceWith !== undefined) return;
       if (it.ctx.field !== "tool_result" && it.ctx.field !== "tool_args") return;
-      if (it.value.length < 20) return;
+      if (it.ctx.numeric || it.value.length < 20) return;
       for (const span of commentSpans(it.value))
         consider(i, span.start, it.value.slice(span.start, span.end));
     });
@@ -282,7 +336,7 @@ class Redactor {
     } catch (e) {
       flags.push({
         code: "ner_failed",
-        severity: "warn",
+        severity: "high",
         message: `NER failed and was skipped: ${(e as Error).message}`.slice(0, 200),
       });
     }
@@ -290,7 +344,44 @@ class Redactor {
   }
 }
 
-/** Re-keys tool-call and subagent ids and redacts tool names (identity hints only). */
+/**
+ * Free-form session metadata that is only kept in its expected shape: `agent_version` must
+ * look like a version and image media types like `image/png`; anything else becomes null.
+ * Model ids lose their account parts (`normalizeModel`). (Kept values are still scanned like
+ * any other string.)
+ */
+function sanitizeMetadata(trace: Trace): Trace {
+  const mapMessages = (messages: Message[]): Message[] =>
+    messages.map((m) => {
+      let out = m;
+      if (out.role === "assistant" && out.model !== null && normalizeModel(out.model) !== out.model)
+        out = { ...out, model: normalizeModel(out.model) };
+      if (out.content.some((p) => p.type === "image"))
+        out = {
+          ...out,
+          content: out.content.map((p) =>
+            p.type === "image" ? { ...p, mime: cleanImageMime(p.mime) } : p,
+          ),
+        } as Message;
+      return out;
+    });
+  const mapSubs = (subs: Subagent[]): Subagent[] =>
+    subs.map((s) => ({
+      ...s,
+      models: s.models.map(normalizeModel),
+      messages: mapMessages(s.messages),
+      subagents: mapSubs(s.subagents),
+    }));
+  return {
+    ...trace,
+    source: { ...trace.source, agent_version: cleanAgentVersion(trace.source.agent_version) },
+    models: trace.models.map(normalizeModel),
+    messages: mapMessages(trace.messages),
+    subagents: mapSubs(trace.subagents),
+  };
+}
+
+/** Re-keys tool-call and subagent ids and redacts tool names and subagent model lists. */
 function rekeyMetadata(trace: Trace, r: Redactor): Trace {
   const callIds = new Map<string, string>();
   const callId = (id: string) => {
@@ -308,12 +399,12 @@ function rekeyMetadata(trace: Trace, r: Redactor): Trace {
         return {
           ...m,
           content: m.content.map((p) =>
-            p.type === "tool_call" ? { ...p, id: callId(p.id), name: r.redactName(p.name) } : p,
+            p.type === "tool_call" ? { ...p, id: callId(p.id), name: r.redactToolName(p.name) } : p,
           ),
         };
       }
       if (m.role === "tool")
-        return { ...m, tool_call_id: callId(m.tool_call_id), name: r.redactName(m.name) };
+        return { ...m, tool_call_id: callId(m.tool_call_id), name: r.redactToolName(m.name) };
       return m;
     });
   const mapSubs = (subs: Subagent[]): Subagent[] =>
@@ -321,20 +412,51 @@ function rekeyMetadata(trace: Trace, r: Redactor): Trace {
       ...s,
       id: `agent_${++agentN}`,
       parent_tool_call_id: s.parent_tool_call_id === null ? null : callId(s.parent_tool_call_id),
-      models: s.models.map((x) => r.redactName(x)),
+      models: s.models.map((x) => r.redactModel(x)),
       messages: mapMessages(s.messages),
       subagents: mapSubs(s.subagents),
     }));
   const messages = mapMessages(trace.messages);
   const subagents = mapSubs(trace.subagents);
-  return { ...trace, messages, subagents, models: trace.models.map((x) => r.redactName(x)) };
+  return { ...trace, messages, subagents, models: trace.models.map((x) => r.redactModel(x)) };
+}
+
+/** Detection for the server part of an MCP tool name whose server isn't public, or null. */
+function privateMcpServer(name: string): Detection | null {
+  const span = mcpServerSpan(name);
+  if (!span) return null;
+  const server = name.slice(span.start, span.end);
+  if (isPublicMcpServer(server)) return null;
+  return {
+    ...span,
+    label: "MCP_SERVER",
+    category: "identity",
+    rule: "mcp-server-name",
+    confidence: "high",
+    key: server.toLowerCase(),
+    priority: PRIORITY.pathRoot,
+  };
+}
+
+/**
+ * Argument path for a finding: keys can be the leaked value itself, so any segment that isn't
+ * a plain word (`file_path`, `edits[0]`) is masked like a preview.
+ */
+function safeArgPath(path: string): string {
+  return path
+    .split(".")
+    .map((seg) => {
+      const idx = /(?:\[\d+\])*$/.exec(seg)?.[0] ?? "";
+      const base = seg.slice(0, seg.length - idx.length);
+      return (/^[A-Za-z_]{1,32}$/.test(base) ? base : maskValue(base)) + idx;
+    })
+    .join(".");
 }
 
 function verify(trace: Trace, r: Redactor): VerificationFinding[] {
   const findings: VerificationFinding[] = [];
   const check = (value: string, scan: ScanContext, field: string) => {
-    if (FILE_PLACEHOLDER_RE.test(value)) return;
-    const { accepted } = r.scanner.scan(value, scan);
+    const { accepted } = r.scanner.scan(value, scan, r.trusted);
     for (const d of accepted) {
       if (!isBlocking(d)) continue;
       const original = value.slice(d.start, d.end);
@@ -344,23 +466,45 @@ function verify(trace: Trace, r: Redactor): VerificationFinding[] {
     }
   };
   forEachTraceString(trace, (value, ctx) => {
-    if (SKIP_FIELDS.has(ctx.field)) return;
     const call = ctx.toolCall;
-    const scan: ScanContext = { hintsOnly: HINTS_ONLY_FIELDS.has(ctx.field) };
+    const scan: ScanContext = {
+      hintsOnly: HINTS_ONLY_FIELDS.has(ctx.field),
+      model: ctx.field === "model",
+    };
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args"))
       scan.gitContext = GIT_CMD_RE.test(` ${commandText(call)}`);
-    check(value, scan, ctx.argPath ? `${ctx.field}.${ctx.argPath}` : ctx.field);
+    if (ctx.numeric) Object.assign(scan, numericScan(ctx));
+    const where = ctx.argPath ? `${ctx.field}.${safeArgPath(ctx.argPath)}` : ctx.field;
+    check(value, scan, ctx.argKey ? `${where} (key)` : where);
   });
+  const checkTool = (name: string) => {
+    check(name, { hintsOnly: true }, "tool_name");
+    const mcp = privateMcpServer(name);
+    if (mcp && placeholderSpans(name, r.trusted).every(([a, b]) => b <= mcp.start || a >= mcp.end))
+      if (findings.length < 200)
+        findings.push({
+          category: mcp.category,
+          rule: mcp.rule,
+          field: "tool_name",
+          preview: maskValue(name.slice(mcp.start, mcp.end)),
+        });
+  };
   const names = (messages: Message[], subs: Subagent[]) => {
     for (const m of messages) {
       if (m.role === "assistant")
-        for (const p of m.content)
-          if (p.type === "tool_call") check(p.name, { hintsOnly: true }, "tool_name");
-      if (m.role === "tool") check(m.name, { hintsOnly: true }, "tool_name");
+        for (const p of m.content) if (p.type === "tool_call") checkTool(p.name);
+      if (m.role === "tool") checkTool(m.name);
     }
-    for (const s of subs) names(s.messages, s.subagents);
+    for (const s of subs) {
+      for (const x of s.models) check(x, { model: true }, "subagent_model");
+      names(s.messages, s.subagents);
+    }
   };
   names(trace.messages, trace.subagents);
+  for (const x of trace.models) check(x, { model: true }, "models");
+  // Independent of the scanner above: identity literals and home paths anywhere in the trace.
+  for (const f of literalCheck(trace, r.opts.hints, r.trusted))
+    if (findings.length < 200) findings.push(f);
   return findings;
 }
 
@@ -416,11 +560,18 @@ function riskFlags(
       severity: "warn",
       message: `NER found ${r.nerPersons} person name${r.nerPersons === 1 ? "" : "s"}`,
     });
-  if (!opts.ner)
+  if (!opts.ner && opts.nerOptOut)
     flags.push({
       code: "ner_disabled",
       severity: "info",
       message: "NER did not run; names of people/organizations may remain",
+    });
+  else if (!opts.ner)
+    flags.push({
+      code: "ner_not_run",
+      severity: "high",
+      message:
+        "Name detection (NER) did not run (its model is missing or could not load); names of people/organizations may remain",
     });
   if (nerStats.skippedBytes > 0)
     flags.push({
@@ -470,7 +621,9 @@ export function verifyTrace(
   trace: Trace,
   opts: Pick<RedactOptions, "hints" | "keepProjectName">,
 ): VerificationFinding[] {
-  return verify(trace, new Redactor({ ...opts, mode: "server" }));
+  const r = new Redactor({ ...opts, mode: "server" });
+  r.trustPriorPass(trace);
+  return verify(trace, r);
 }
 
 /**
@@ -496,8 +649,9 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       if (c.field === "tool_result" && before[i++] !== v) truncated++;
     });
   }
-  let trace = refreshDerived(truncatedTrace);
+  let trace = refreshDerived(sanitizeMetadata(truncatedTrace));
   const r = new Redactor(opts);
+  r.trustPriorPass(trace);
   const extraFlags: RiskFlag[] = [];
 
   // Pass 1: classify and detect on every string (same traversal order as pass 2).

@@ -9,8 +9,11 @@ CLI creates or updates an environment to match that file.
 | `web`      | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy |
 | `worker`   | this repo, `main` branch       | pg-boss job consumers and schedules                           |
 | `gateway`  | this repo, `main` branch       | agent-only inference gateway for Traces Code (`/tc/1/*`)      |
+| `errors`   | this repo, `main` branch       | error tracker for admins ([apps/errors](../apps/errors/README.md)), runs its own migrations |
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
+| `errors-postgres` | Railway Postgres        | the error tracker's issues and events only                    |
 | `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
+| `backup`   | this repo, `ops/backup/Dockerfile`, cron | off-site copy of Postgres and the bucket ([RUNBOOK.md](RUNBOOK.md)); declared once `BACKUP_CRON_SCHEDULE` is set |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
@@ -21,10 +24,31 @@ Use two environments, **staging** and **production**. The same file describes bo
 
 The file owns the whole environment: a resource that is not in it is **deleted** by
 `railway config apply`, and variables are managed (a literal value changed in the dashboard is
-reverted on the next apply). Always run `plan` before `apply`.
+reverted on the next apply).
+
+**Apply only through [`scripts/railway-apply.mjs`](../scripts/railway-apply.mjs)**, never with a
+bare `railway config apply`. The script refuses unless the working tree is clean and `HEAD` is
+`origin/main` (so an uncommitted edit in some worktree can't be applied), pins the plan with
+`railway config plan --out`, refuses any plan that creates or destroys a bucket, database or
+volume unless each is named with `--allow=<name>`, and then applies exactly the pinned plan
+(`railway config apply --plan`):
+
+```sh
+node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
+node scripts/railway-apply.mjs --environment staging             # then apply (asks to confirm)
+```
+
+`--yes` and `--confirm-destructive` are passed through to `railway config apply`. Restores,
+backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
 
 ## What the file sets
 
+- **Deploys wait for CI.** Every GitHub source sets `checkSuites: true`, so Railway deploys a
+  `main` commit only after its GitHub checks pass. CI ([`ci.yml`](../.github/workflows/ci.yml))
+  runs the same build commands as Railway, checks the start files exist, and runs
+  [`scripts/check-railway.ts`](../scripts/check-railway.ts), which evaluates this file for
+  staging and production offline and checks it (CI gating, healthchecks, no literal secrets,
+  start files, minimum versions no higher than the repo's). A red `main` blocks deploys.
 - **Builder: Railpack** (Railway's default). It installs with pnpm (version from
   `packageManager`) and Node 24 (pinned in the root [`railpack.json`](../railpack.json), because
   `engines.node` is a range and would otherwise win).
@@ -34,6 +58,7 @@ reverted on the next apply). Always run `plan` before `apply`.
     `.next/static` into the standalone bundle.
   - Pre-deploy: `node packages/core-server/scripts/migrate.ts` applies the Drizzle migrations.
     If it fails, the deploy stops and the previous version keeps serving.
+    Lock timeout, retries, rollback and expand/contract: [MIGRATIONS.md](MIGRATIONS.md).
   - Start: [`scripts/start-standalone.mjs`](../apps/web/scripts/start-standalone.mjs) starts the
     standalone server on `$PORT`, listening on `::` (IPv4 and IPv6).
   - Healthcheck: `GET /api/health` (120 s timeout) returns 200 once the server is up and its
@@ -43,6 +68,10 @@ reverted on the next apply). Always run `plan` before `apply`.
   - Start: `node apps/worker/dist/index.js`. On SIGTERM it stops taking jobs and gives active
     ones 60 s; `drainingSeconds: 75` leaves room for that before SIGKILL.
   - It runs no migrations. It owns the pg-boss schema and creates it on first start.
+  - Healthcheck: `GET /healthz` on `$PORT` (60 s timeout) returns 200 once its consumers are
+    polling and Postgres answers `select 1` within 2 s. After 5 minutes unhealthy the worker
+    exits itself so the restart policy replaces it (healthchecks only gate deploys).
+  - One replica: its schedules and pool sizes assume a single process.
 - **`gateway`** ([apps/gateway](../apps/gateway/README.md))
   - Build: `pnpm --filter @traces-host/gateway build` (tsdown → `apps/gateway/dist/index.js`).
   - Start: `node apps/gateway/dist/index.js`, listening on `$PORT`.
@@ -50,7 +79,17 @@ reverted on the next apply). Always run `plan` before `apply`.
   - On SIGTERM it stops accepting connections, gives in-flight streams 60 s, records their
     usage and flushes key stamps; `drainingSeconds: 75` leaves room for that.
   - It needs Postgres but not the bucket, and runs no migrations (`web` does).
-- All three restart on failure, up to 10 times (Railway's default).
+  - One replica: the per-user in-flight cap is held in process memory.
+- **`errors`** ([apps/errors](../apps/errors/README.md), see [Error tracker](#error-tracker))
+  - Build: `pnpm --filter @traces-host/errors build` (tsdown → `apps/errors/dist/index.js`).
+  - Pre-deploy: `node apps/errors/scripts/migrate.ts` applies its own migrations to
+    `errors-postgres`.
+  - Start: `node apps/errors/dist/index.js` on `PORT=8080` (fixed, because the other services'
+    private ingest URL names it). Healthcheck `GET /healthz` (process up, database answers).
+  - Its GitHub source waits for CI (`checkSuites`).
+- All four restart whenever they exit (`restartPolicyType: "ALWAYS"`, no retry cap). Railway's
+  default, on failure with up to 10 retries, would leave a service down for good after a bad
+  hour.
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
   changes do not redeploy the worker or the gateway; CLI-only changes do not redeploy `web`.
 
@@ -72,6 +111,11 @@ reverted on the next apply). Always run `plan` before `apply`.
 | `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.1.0` (one constant in the file)         |
 | `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
 | `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |
+| `ERRORS_INGEST_URL`                                                  | web, worker, gateway | `http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest` |
+| `ERRORS_OAUTH_CLIENT_ID`                                             | web, errors          | `traces-errors` (one constant in the file) |
+| `ERRORS_OAUTH_REDIRECT_URI`                                          | web                  | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback` |
+| `ERRORS_PUBLIC_URL`, `TRACES_URL`                                    | errors               | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}`, `https://${{web.RAILWAY_PUBLIC_DOMAIN}}` |
+| `DATABASE_URL`, `PORT`                                               | errors               | `${{errors-postgres.DATABASE_URL}}`, `8080` |
 
 To change one of these, edit the file and apply it. Full lists with comments:
 [`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example),
@@ -87,11 +131,20 @@ Railway, and apply leaves it alone.
 | `CLERK_SECRET_KEY`                  | web     | yes                                        |
 | `CLERK_WEBHOOK_SIGNING_SECRET`      | web     | yes                                        |
 | `CLERK_FRONTEND_API`                | web     | yes, e.g. `https://clerk.traces.host`      |
-| `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk)     |
+| `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk). OAuth tokens from any other client are rejected, and all of them while it's unset; a wrong value locks out device-grant users |
 | `ADMIN_GITHUB_IDS`                  | web     | no                                         |
 | `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
 | `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
 | `AGENT_TOKEN_SECRET`                | web, gateway | yes for the gateway; web answers 503 at token mint without it. **Same value on both.** |
+| `ERRORS_INGEST_KEY`                 | web, worker, gateway | no; unset → that service reports nothing. Its own key from `ERRORS_INGEST_KEYS` |
+| `ERRORS_CLIENT_INGEST_KEY`          | web     | no; unset → browser errors are not forwarded (`web-client` key) |
+| `ERRORS_OAUTH_CLIENT_SECRET`        | web, errors | for tracker sign-in. **Same value on both.** Unset on web → `/oauth/*` answer 404 |
+| `ERRORS_INGEST_KEYS`                | errors  | yes for reporting (`service:key,…`)        |
+| `ERRORS_SESSION_SECRET`             | errors  | for tracker sign-in                        |
+| `ERRORS_SESSION_TTL_HOURS`          | errors  | for tracker sign-in (owner value)          |
+| `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
+| `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
+| `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | yes, once the `backup` service is declared ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
@@ -105,11 +158,18 @@ that redeploy is what picks them up.
 To add a new variable to the app: add it to the file (a literal, a reference or `preserve()`),
 then plan and apply. A variable that exists on Railway but not in the file is removed on apply.
 
+**Database timeouts (optional, per service).** `DB_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`,
+`DB_IDLE_IN_TX_TIMEOUT_MS` and `DB_QUEUE_TIMEOUT_SEC` set web's, the worker's and the gateway's
+session timeouts (`packages/core-server/src/db/profiles.ts`). Unset means no timeout. Set them as
+literals in each service's `env` in the file, so apply keeps them; `scripts/migrate.ts` ignores
+them. After a change, watch the logs for `57014` (statement cancelled) and `55P03` (lock timeout).
+
 ## First-time setup
 
-Needs the Railway CLI (5.42.1 or newer) and `pnpm install` (the file imports the `railway`
-package, a root dev dependency). Railway's GitHub app must have access to the repo. Run from the
-repo root:
+Needs the Railway CLI (5.42.1 or newer for the file; `scripts/railway-apply.mjs` also needs
+`config plan --out` and `config apply --plan`, which 5.77.1 has) and `pnpm install` (the file
+imports the `railway` package, a root dev dependency). Railway's GitHub app must have access to
+the repo. Run from the repo root:
 
 1. Link the project and create the environment if it does not exist:
 
@@ -118,15 +178,18 @@ repo root:
    railway environment new staging
    ```
 
-2. Preview, then create everything:
+2. Preview, then create everything. Creating the database and the bucket is exactly what the
+   apply guard refuses by default, so name them:
 
    ```sh
-   railway config plan  --environment staging
-   railway config apply --environment staging
+   node scripts/railway-apply.mjs --environment staging --dry-run
+   node scripts/railway-apply.mjs --environment staging --allow=Postgres,traces-blobs,errors-postgres
    ```
 
-   Expect `5 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`) and nothing to destroy.
-   The services start building as soon as they exist.
+   Expect `7 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`, `errors-postgres`,
+   `errors`) and nothing to destroy; name `errors-postgres` in `--allow` too. The services start
+   building as soon as they exist. The `backup` service is added once its schedule is set
+   ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)).
 
 3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
    `GATEWAY_URL` are built from them, and web and the worker refuse to start while `APP_URL` is
@@ -135,6 +198,7 @@ repo root:
    ```sh
    railway domain --service web --environment staging
    railway domain --service gateway --environment staging
+   railway domain --service errors --environment staging   # target port 8080
    ```
 
 4. Set the hand-managed variables from the table above. The first `web` build runs without
@@ -166,12 +230,12 @@ repo root:
    Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
    enqueue processing after the worker has started once and created the `pgboss` schema.
 
-After setup, a push to `main` redeploys the services whose watch paths match. Changes to the
-file itself take effect only when you run `railway config apply` again.
+After setup, a push to `main` redeploys the services whose watch paths match, once CI passes.
+Changes to the file itself take effect only when you run `node scripts/railway-apply.mjs` again.
 
 ## Inference gateway
 
-The gateway serves free inference to the Traces Code agent (design: [AGENT_PLAN.md](AGENT_PLAN.md)
+The gateway serves free inference to the Traces Code agent (design: [AGENT_PLAN.md](plans/AGENT_PLAN.md)
 §3–§4). It starts with inference **switched off**, so deploying it changes nothing for users until
 an admin turns it on.
 
@@ -223,9 +287,73 @@ and build tags are ignored, so `0.3.0-beta.1` and source runs reporting `0.0.0-l
 
 The minimum is `0.1.0`, the first release on npm (`@traces-host/code`). Source runs report
 `0.0.0-local`, so they get 426 from deployed environments; run them against a local stack, whose
-`.env.example` files keep `MIN_AGENT_VERSION=0.0.0`. Releasing a new agent version is
-`pnpm --filter @traces-host/agent release` (see `apps/agent/README.md`); raise the minimum only
-after that version is on npm.
+`.env.example` files keep `MIN_AGENT_VERSION=0.0.0`. A new agent version is released through a
+release PR (`pnpm --filter @traces-host/agent release prepare <bump>`) and published by
+`.github/workflows/release-agent.yml` after the owner approves the `release` environment (see
+[AGENTS.md §5](../AGENTS.md#5-versions-and-releases) and
+[packages/release-tools](../packages/release-tools/README.md), which also lists the one-time GitHub
+and npm setup). Raise `MIN_AGENT_VERSION` only after the CI publish succeeds and npm's `latest`
+shows that version; the same goes for `MIN_CLI_VERSION` and `release-cli.yml`.
+
+## Error tracker
+
+`errors` ([apps/errors](../apps/errors/README.md)) collects unexpected errors from web (server
+and browser), the worker and the gateway, groups them into issues and alerts a webhook. Only
+admins can open it: they sign in through traces.host, which acts as its OAuth server. It has its
+own Postgres. Until it is configured, the other services keep working and report nothing.
+
+1. **Deploy it.** `railway config apply` creates `errors` and `errors-postgres`. Generate its
+   domain (first-time setup, step 3), or attach a custom one: add `domains: ["errors.traces.host"]`
+   on `errors` for production (as for `web` under [Production](#production)), apply, add the DNS
+   records Railway returns, and wait for the certificate. `ERRORS_PUBLIC_URL` and web's
+   `ERRORS_OAUTH_REDIRECT_URI` follow `RAILWAY_PUBLIC_DOMAIN`, which a custom domain fills once
+   its DNS is verified. The service starts and passes `/healthz` with nothing else set.
+
+2. **Generate the secrets**, once per environment, and keep them out of shell history:
+
+   ```sh
+   openssl rand -base64 32   # one ingest key each for web, web-client, worker, gateway
+   openssl rand -base64 48   # ERRORS_OAUTH_CLIENT_SECRET
+   openssl rand -base64 48   # ERRORS_SESSION_SECRET
+   ```
+
+3. **Set them** (paste, then Ctrl-D). The tracker gets every key in one variable; each service
+   gets its own:
+
+   ```sh
+   # web:<k1>,web-client:<k2>,worker:<k3>,gateway:<k4>  (one line, no spaces)
+   railway variable set ERRORS_INGEST_KEYS --stdin --service errors --environment staging
+   railway variable set ERRORS_INGEST_KEY --stdin --service web --environment staging        # k1
+   railway variable set ERRORS_CLIENT_INGEST_KEY --stdin --service web --environment staging # k2
+   railway variable set ERRORS_INGEST_KEY --stdin --service worker --environment staging     # k3
+   railway variable set ERRORS_INGEST_KEY --stdin --service gateway --environment staging    # k4
+   for s in web errors; do
+     railway variable set ERRORS_OAUTH_CLIENT_SECRET --stdin --service $s --environment staging
+   done
+   railway variable set ERRORS_SESSION_SECRET --stdin --service errors --environment staging
+   ```
+
+4. **Owner values** on `errors`: `ERRORS_SESSION_TTL_HOURS` (sign-in stays off until it is set),
+   `ERRORS_EVENT_RETENTION_DAYS` (unset keeps every event; update the Privacy page's retention
+   table when you pick one) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
+   unset means no alerts).
+
+5. **Check it.** `curl https://<errors domain>/healthz` returns `{"ok":true}`. Open the domain,
+   sign in as an admin (`users.role = 'admin'` or a GitHub id in `ADMIN_GITHUB_IDS`); a non-admin
+   is turned away by traces.host. To see a first issue, trigger an error you know about or wait
+   for one; the issue list shows events dropped by the ingest rate limit, if any.
+
+Notes:
+
+- Ingest travels over Railway's private network (`errors.railway.internal:8080`), so it never
+  leaves the project. The tracker listens on `::`.
+- Rotating an ingest key: set the new key on both sides (in `ERRORS_INGEST_KEYS` and on the
+  service); that service's reports are refused between the two redeploys. Rotating
+  `ERRORS_SESSION_SECRET` signs every admin out. `ERRORS_OAUTH_CLIENT_SECRET` must stay the same
+  on `web` and `errors`.
+- Readiness for an external uptime monitor: `GET /api/health/ready` on web (Postgres and bucket,
+  cached 10 s), `/healthz` on the gateway and on `errors`. A monitor hosted on Railway can't tell
+  you Railway is down, so use an outside one.
 
 ## Production
 
@@ -246,6 +374,12 @@ The same steps with `--environment production`, plus:
 - **`web` healthcheck fails with HTTP 500 and the logs say `Clerk keys are missing`:** set the
   hand-managed Clerk variables (step 4) in that environment. The Clerk middleware runs on
   `/api/health` too, so no request succeeds without them.
+- **The error tracker shows "Sign-in is not configured":** set the variables it names on
+  `errors` ([Error tracker](#error-tracker), steps 2–4).
+- **Signing in to the error tracker ends on traces.host with a plain "Not found":** web's
+  `ERRORS_OAUTH_CLIENT_SECRET` is unset or shorter than 32 bytes, or `ERRORS_OAUTH_REDIRECT_URI`
+  doesn't resolve yet (no `errors` domain). "Redirect URI mismatch" means the two services
+  disagree about the tracker's domain.
 - **`gateway` restarts in a loop and the logs say `Invalid environment configuration`:** set
   `AGENT_TOKEN_SECRET` and `SECRETS_ENCRYPTION_KEY` on the gateway (see
   [Inference gateway](#inference-gateway)).
@@ -265,9 +399,10 @@ The same steps with `--environment production`, plus:
   2. Create a bucket under a new name, `railway bucket create <name> --region iad --environment
      <env>`, and pass that name to `bucket(...)` in the file. The old name keeps resolving to
      the deleted bucket.
-  3. `railway config plan` should now show only the bucket variables changing and nothing to
-     add. Apply it, and check that `railway variables --service web` shows a non-empty
-     `BUCKET`.
+  3. `node scripts/railway-apply.mjs --environment <env> --dry-run` should now show only the
+     bucket variables changing and nothing to add. Apply it with the script, and check that
+     `railway variables --service web` shows a non-empty `BUCKET`.
+  4. Restore the objects from the off-site copy ([RUNBOOK.md](RUNBOOK.md#restore-blobs)).
 - **Traces fail with `Bucket not found` (`BucketNotFoundError`):** `BUCKET`/`ENDPOINT` point at
   a bucket that does not exist. See the previous item.
 
@@ -283,7 +418,9 @@ In the Clerk dashboard, for each environment's Clerk instance:
 5. **Optional, CLI device grant:** create a public OAuth application ("traces CLI") with the
    device authorization grant enabled. Put its client id in `CLERK_OAUTH_CLIENT_ID` and set
    `CLERK_DEVICE_GRANT` to `true` in the file. Until then the CLI uses the fallback page at
-   `/cli/device`.
+   `/cli/device`. Web accepts OAuth access tokens only from that client and only with the
+   `profile` scope, so double-check the value: a wrong or missing `CLERK_OAUTH_CLIENT_ID` signs
+   out every device-grant user (API keys from the fallback page keep working).
 
 ## Not verified yet
 

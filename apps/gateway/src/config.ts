@@ -34,6 +34,8 @@ export interface GatewayConfig {
   affinityTouchIntervalMs: number;
   /** Batch interval for `last_used_at` key stamps. */
   keyTouchFlushMs: number;
+  /** How often the global spend totals (hour and day) are re-read from the database. */
+  globalSpendRefreshMs: number;
 }
 
 export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAgentVersion"> = {
@@ -46,6 +48,7 @@ export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAge
   affinityCacheSize: 50_000,
   affinityTouchIntervalMs: 10 * 60_000,
   keyTouchFlushMs: 60_000,
+  globalSpendRefreshMs: 30_000,
 };
 
 export function gatewayConfig(

@@ -1,0 +1,146 @@
+# Publishes @traces-host/cli to npm when a merged release PR changes packages/cli/package.json's version
+# (AGENTS.md §5, docs/plans/BETA_READINESS_PLAN.md I5). The publish job waits for the owner's approval on the
+# protected `release` environment, publishes through npm trusted publishing with provenance, then tags
+# cli-v<version> and creates the GitHub release from packages/cli/CHANGELOG.md.
+#
+# Manual run (Actions → Release CLI → Run workflow): dry run by default, on any branch; it packs and runs
+# `npm publish --dry-run` (still behind the `release` approval, since that job holds the OIDC permission). A manual
+# run with dry run unticked publishes, and only from main.
+name: Release CLI
+
+on:
+  push:
+    branches: [main]
+    paths: [packages/cli/package.json]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and run npm publish --dry-run; publish, tag and release nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release-cli
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Should this release?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.detect.outputs.release }}
+      version: ${{ steps.detect.outputs.version }}
+      git_tag: ${{ steps.detect.outputs.git_tag }}
+      prerelease: ${{ steps.detect.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # The version changed in this push and isn't on npm yet (a manual dry run always continues).
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            node packages/cli/scripts/release.mjs detect --base "$BEFORE"
+          elif [ "$DRY_RUN" = true ]; then
+            node packages/cli/scripts/release.mjs detect --manual --dry-run
+          else
+            node packages/cli/scripts/release.mjs detect --manual
+          fi
+
+  build:
+    name: Check, build and pack
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Lint, typecheck and test the CLI and what it bundles, build, smoke-test, pack and inspect the tarball.
+      - run: node packages/cli/scripts/release.mjs pack --dir "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cli
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish to npm
+    needs: [detect, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The owner approves this job in GitHub before it starts (required reviewer on the environment).
+    environment: release
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Trusted publishing needs npm 11.5.1 or later; release.mjs checks it too.
+      - run: npm install -g npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-cli
+          path: ${{ runner.temp }}/release
+      # Publishes exactly the tarball the build job packed (release.json holds its integrity and commit).
+      - env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            node packages/cli/scripts/release.mjs publish --dir "$RUNNER_TEMP/release" --dry-run
+          else
+            node packages/cli/scripts/release.mjs publish --dir "$RUNNER_TEMP/release"
+          fi
+      - name: Tag and create the GitHub release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.detect.outputs.version }}
+          TAG: ${{ needs.detect.outputs.git_tag }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          node packages/cli/scripts/release.mjs notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null) || existing=""
+          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG already exists at $existing, not $GITHUB_SHA"
+            exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "The release $TAG already exists."
+            exit 0
+          fi
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "@traces-host/cli $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

@@ -10,6 +10,12 @@ export interface FpItem {
   text: string;
   /** Detection categories that are expected by design for this item (e.g. git_sha in git logs). */
   allow?: string[];
+  /** Tool-call arguments checked through the full pipeline (keys and numbers) besides `text`. */
+  args?: Record<string, unknown>;
+  /** Tool name of that call (checked through the full pipeline). */
+  toolName?: string;
+  /** Model id of that call's message (checked through the full pipeline). */
+  model?: string;
 }
 
 const uuid = (r: Rng) =>
@@ -72,6 +78,11 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
   git_log: (r) => ({
     name: "git log oneline",
     text: `${r.str(HEX, 7)} fix: handle abort in retry loop\n${r.str(HEX, 7)} chore: bump vitest to 5.1.2\n${r.str(HEX, 7)} feat(cli): add --no-ner flag`,
+    allow: ["git_sha"],
+  }),
+  git_log_bots: (r) => ({
+    name: "git log with bot and Claude co-authors",
+    text: `commit ${r.str(HEX, 40)}\nAuthor: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nDate:   Tue Nov 18 10:00:00 2026 +0000\n\n    chore(deps): bump vitest from 5.1.1 to 5.1.2\n\n    Signed-off-by: dependabot[bot] <support@github.com>\n    Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>\n    Co-authored-by: GitHub <noreply@github.com>`,
     allow: ["git_sha"],
   }),
   git_status: () => ({
@@ -189,6 +200,116 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
     text: "std::vector<int> v; boost::asio::io_context ctx; Foo::Bar::baz(); a::b::c",
   }),
   times: () => ({ name: "times", text: "00:00:12:34 elapsed; 12:30:45 local; 1:2:3:4:5:6" }),
+  epoch_ms_args: (r) => ({
+    name: "epoch milliseconds in arguments",
+    text: "scheduled",
+    args: {
+      created_at: 1_700_000_000_000 + r.int(0, 90_000_000_000),
+      expires_at_ms: 1_760_000_000_000 + r.int(0, 90_000_000_000),
+      since: 1_700_000_000 + r.int(0, 90_000_000),
+    },
+  }),
+  pid_args: (r) => ({
+    name: "pids and ports in arguments",
+    text: "kill",
+    args: { pid: r.int(100, 4_194_304), ppid: r.int(1, 99_999), port: r.int(1024, 65_535) },
+  }),
+  byte_size_args: (r) => ({
+    name: "byte sizes in arguments",
+    text: "upload",
+    args: {
+      size: r.pick([
+        1_048_576, 104_857_600, 268_435_456, 1_073_741_824, 2_147_483_648, 4_294_967_296,
+      ]),
+      bytes: r.int(1_000_000, 9_900_000_000),
+      limits: { max_body_bytes: r.int(10_000_000, 5_000_000_000), timeout_ms: 600_000 },
+    },
+  }),
+  order_id_args: (r) => ({
+    name: "order and record ids in arguments",
+    text: "lookup",
+    args: {
+      order_id: r.int(5_000_000_000_000, 6_500_000_000_000),
+      order_number: r.int(1_000_000, 99_999_999),
+      line_items: [{ id: r.int(10_000_000_000, 40_000_000_000), quantity: r.int(1, 9) }],
+      issue_id: r.int(1_000_000_000, 3_000_000_000),
+    },
+  }),
+  object_keys_args: (r) => ({
+    name: "ordinary object keys",
+    text: "config",
+    args: {
+      headers: { "Content-Type": "application/json", "X-Request-Id": uuid(r) },
+      env: { NODE_ENV: "test", PORT: "3000", LOG_LEVEL: "debug" },
+      "src/http.ts": { line: r.int(1, 400) },
+      [`${r.int(2000, 2030)}-11-20`]: "release",
+    },
+  }),
+  hex_digests: (r) => ({
+    name: "hex digests, etags and object ids",
+    text: r.pick([
+      `MD5 (release.tar.gz) = ${r.hex(32)}`,
+      `md5: ${r.hex(32)}`,
+      `ETag: "${r.hex(32)}"`,
+      `etag = "${r.hex(32)}"`,
+      `{"_id": "${r.hex(24)}", "ownerId": "${r.hex(32)}"}`,
+      `ObjectId("${r.hex(24)}")`,
+      `${r.hex(64)}  dist/app.tar.gz`,
+      `${r.hex(32)}  ./build/index.js`,
+      `"requestId": "${r.hex(32)}"`,
+      `trace_id=${r.hex(32)} span_id=${r.hex(16)}`,
+      `sha256: ${r.hex(64)}`,
+      `"checksum": "${r.hex(64)}"`,
+      `commit: ${r.hex(40)}`,
+      `"uuid": "${r.hex(32)}"`,
+    ]),
+    // A 40-character hex after "commit" is a git SHA by design (replaced by a fake SHA).
+    allow: ["git_sha"],
+  }),
+  system_paths: (r) => ({
+    name: "system and toolchain paths",
+    text: r.pick([
+      "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH",
+      "which python3 -> /usr/local/bin/python3",
+      "Using /opt/conda/envs/py311/bin/python",
+      "ls /Volumes/Macintosh HD/Applications",
+      "mounted /mnt/c/Windows/System32",
+      "DocumentRoot /var/www/html",
+      "/opt/hostedtoolcache/node/20.11.0/x64/bin/node",
+      "data_dir = /data/postgres/16/main",
+      "cp dist/* /srv/www/htdocs/",
+      '<img src="/media/logo.png">',
+    ]),
+  }),
+  public_mcp_tools: (r) => ({
+    name: "public MCP tools",
+    text: "ok",
+    toolName: r.pick([
+      "mcp__github__create_pull_request",
+      "mcp__context7__get-library-docs",
+      "mcp__playwright__browser_navigate",
+      "mcp__sequential-thinking__sequentialthinking",
+      "mcp__claude_ai_Linear__list_issues",
+      "mcp__plugin_playwright_playwright__browser_click",
+      "mcp__sentry__get_issue_details",
+    ]),
+    args: { q: "retry" },
+  }),
+  public_models: (r) => ({
+    name: "public model ids",
+    text: "ok",
+    model: r.pick([
+      "claude-opus-4-5-20251101",
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "claude-sonnet-4-5@20250929",
+      "gpt-5.1-codex",
+      "~anthropic/claude-sonnet-latest",
+      "accounts/fireworks/models/llama-v3p1-70b-instruct",
+      "moonshotai/Kimi-K2-Instruct-0905",
+      "gemini-2.5-pro",
+    ]),
+    args: {},
+  }),
   storage_local: () => ({
     name: "js .local",
     text: "chrome.storage.local.get(['key']); this.local = true; settings.local.enabled",

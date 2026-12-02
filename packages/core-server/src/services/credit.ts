@@ -1,5 +1,5 @@
 /**
- * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
+ * Credit for published Traces Code traces (docs/plans/AGENT_PLAN.md §9) and credit flags (§10).
  *
  * - Earning: whenever a revision of a Traces Code trace becomes live while the trace is
  *   published, the session earns
@@ -42,6 +42,7 @@ import {
 } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { newId } from "../ids.js";
+import { isNewAccount } from "./new-account.js";
 import { requireAdmin, requireViewer, type Viewer, writeAudit } from "./shared.js";
 
 const DAY_MS = 86_400_000;
@@ -123,6 +124,23 @@ export interface CreditEarnTerms extends CreditRates {
   maxPerWeekMicros: number | null;
   /** Most spendable credit earning can bring a user to. */
   maxBalanceMicros: number | null;
+  /**
+   * Set only while new accounts earn less than everyone else (docs/plans/BETA_READINESS_PLAN.md
+   * G3): accounts whose GitHub account is younger than `minGithubAgeDays` (or of unknown age)
+   * earn `earnPercent`% of the normal amount.
+   */
+  newAccount: { minGithubAgeDays: number; earnPercent: number } | null;
+}
+
+/** The new-account earning restriction, or null when new accounts earn like everyone else. */
+function newAccountEarning(
+  s: Pick<CreditSettings, "newAccountMinGithubAgeDays" | "newAccountCreditEarnPercent">,
+): { minGithubAgeDays: number; earnPercent: number } | null {
+  if (s.newAccountMinGithubAgeDays === null || s.newAccountCreditEarnPercent >= 100) return null;
+  return {
+    minGithubAgeDays: s.newAccountMinGithubAgeDays,
+    earnPercent: Math.max(0, s.newAccountCreditEarnPercent),
+  };
 }
 
 /**
@@ -262,6 +280,8 @@ interface CreditSettings {
   creditMaxPerTraceMicros: number | null;
   creditMaxPerWeekMicros: number | null;
   creditMaxBalanceMicros: number | null;
+  newAccountMinGithubAgeDays: number | null;
+  newAccountCreditEarnPercent: number;
 }
 
 async function loadCreditSettings(db: Executor): Promise<CreditSettings> {
@@ -272,6 +292,8 @@ async function loadCreditSettings(db: Executor): Promise<CreditSettings> {
       creditMaxPerTraceMicros: inferenceSettings.creditMaxPerTraceMicros,
       creditMaxPerWeekMicros: inferenceSettings.creditMaxPerWeekMicros,
       creditMaxBalanceMicros: inferenceSettings.creditMaxBalanceMicros,
+      newAccountMinGithubAgeDays: inferenceSettings.newAccountMinGithubAgeDays,
+      newAccountCreditEarnPercent: inferenceSettings.newAccountCreditEarnPercent,
     })
     .from(inferenceSettings)
     .where(eq(inferenceSettings.id, 1));
@@ -282,6 +304,8 @@ async function loadCreditSettings(db: Executor): Promise<CreditSettings> {
       creditMaxPerTraceMicros: null,
       creditMaxPerWeekMicros: null,
       creditMaxBalanceMicros: null,
+      newAccountMinGithubAgeDays: null,
+      newAccountCreditEarnPercent: 100,
     }
   );
 }
@@ -451,7 +475,18 @@ export async function computeEarn(
   if (!creditEarningOn(rates)) return null;
   const verified = await verifiedTotals(db, subject.userId, subject.sourceKeyHash, now);
   const counted = countedTokens(subject, verified);
-  const gross = grossCredit(rates, counted);
+  let gross = grossCredit(rates, counted);
+  // New accounts may earn a share of the normal amount (G3); the session still publishes.
+  const restriction = newAccountEarning(settings);
+  if (gross > 0 && restriction) {
+    const [u] = await db
+      .select({ githubCreatedAt: users.githubCreatedAt })
+      .from(users)
+      .where(eq(users.id, subject.userId));
+    if (isNewAccount(settings, u?.githubCreatedAt ?? null, now)) {
+      gross = Math.floor((gross * restriction.earnPercent) / 100);
+    }
+  }
   if (gross <= 0) return null;
   const [session, week, balance, debt] = await Promise.all([
     sessionCredit(db, subject.userId, subject.sourceKeyHash),
@@ -1091,6 +1126,7 @@ export function createCreditService(ctx: Pick<ServiceContext, "db" | "clock">) {
       maxPerTraceMicros: s.creditMaxPerTraceMicros,
       maxPerWeekMicros: s.creditMaxPerWeekMicros,
       maxBalanceMicros: s.creditMaxBalanceMicros,
+      newAccount: newAccountEarning(s),
     };
   }
 

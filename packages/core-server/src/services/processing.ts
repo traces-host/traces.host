@@ -1,3 +1,4 @@
+import { compareVersions } from "@traces-host/api-contract";
 import { parseTrace, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates, type CostEstimateResult } from "@traces-host/pricing";
 import { and, eq, lt } from "drizzle-orm";
@@ -60,6 +61,25 @@ export function decideStatus(input: {
   if (input.previousStatus === "quarantined") return "quarantined";
   if (input.hadRevision && input.previousStatus === "published") return "published";
   return input.publishRequested ? "published" : "draft";
+}
+
+/**
+ * The trace's own `redaction.redactor_version` must be a traces redactor (`redact@x.y.z`) at least
+ * `min`. The `x-traces-client` header the web gates on can be forged; this reads what the client
+ * actually wrote into the trace. Neither proves the trace was redacted (a modified client can
+ * write any version), which docs/REDACTION.md states under Limitations.
+ */
+export function checkTraceRedactorVersion(trace: Trace, min: string | undefined): void {
+  if (!min || compareVersions(min, "0.0.0") <= 0) return;
+  const version = trace.redaction?.redactor_version ?? "";
+  if (!/^redact@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version))
+    throw new ProcessingError(
+      `Trace was not redacted by a recognised traces redactor (got "${version.slice(0, 40)}"); upgrade the traces CLI and upload again`,
+    );
+  if (compareVersions(version, min) < 0)
+    throw new ProcessingError(
+      `Trace was redacted by ${version}, older than the minimum redact@${min.replace(/^redact@/, "")}; upgrade the traces CLI (npm i -g @traces-host/cli@latest) and upload again`,
+    );
 }
 
 function isPermanent(err: unknown): boolean {
@@ -177,7 +197,7 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
    */
   async function processTrace(
     uploadId: string,
-    opts: { finalAttempt?: boolean } = {},
+    opts: { finalAttempt?: boolean; minRedactorVersion?: string } = {},
   ): Promise<ProcessOutcome> {
     const finalAttempt = opts.finalAttempt ?? true;
     const [up] = await db.select().from(uploads).where(eq(uploads.id, uploadId));
@@ -187,6 +207,7 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     let writtenKey: string | null = null;
     try {
       const input = await loadAndValidate(up.blobKey, up);
+      checkTraceRedactorVersion(input, opts.minRedactorVersion);
 
       const [current] = await db.select().from(traces).where(eq(traces.id, up.traceId));
       if (!current) return { result: "skipped", reason: "trace deleted" };

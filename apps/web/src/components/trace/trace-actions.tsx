@@ -536,21 +536,49 @@ export function TraceMoreMenu({
   );
 }
 
+/**
+ * The extra confirmation for a trace redacted without name detection (risk flag `ner_not_run` or
+ * `ner_failed`): publishing it sends `acknowledgeNerNotRun: true`.
+ */
+export function NerAcknowledgement({
+  checked,
+  onChange,
+  what = "this trace",
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  what?: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-danger/40 p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
+      <Checkbox checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+      <span>
+        Name detection didn&apos;t run on {what} when it was redacted, so names of people and
+        organizations may remain. I have checked it for names myself.
+      </span>
+    </label>
+  );
+}
+
 /** Publish dialog with the explicit CC0 confirmation (POST /api/v1/traces/:id/publish). */
 export function PublishButton({
   traceId,
   disabled,
   disabledReason,
   credit,
+  nerNotRun = false,
 }: {
   traceId: string;
   disabled?: boolean;
   disabledReason?: string;
   /** Traces Code credit publishing would earn, computed on the server (micro-USD). */
   credit?: { micros: number; repayMicros: number };
+  /** Redacted without name detection: publishing also needs NerAcknowledgement. */
+  nerNotRun?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [accepted, setAccepted] = useState(false);
+  const [nerAck, setNerAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
@@ -560,7 +588,7 @@ export function PublishButton({
     try {
       await api(`/traces/${encodeURIComponent(traceId)}/publish`, {
         method: "POST",
-        body: { acceptCc0: true },
+        body: nerNotRun ? { acceptCc0: true, acknowledgeNerNotRun: true } : { acceptCc0: true },
       });
       toast({
         title: "Published",
@@ -592,7 +620,7 @@ export function PublishButton({
             <Button variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={publish} loading={busy} disabled={!accepted}>
+            <Button onClick={publish} loading={busy} disabled={!accepted || (nerNotRun && !nerAck)}>
               Publish under CC0
             </Button>
           </>
@@ -610,6 +638,7 @@ export function PublishButton({
             </li>
           </ul>
           {credit && credit.micros > 0 ? <PublishCredit {...credit} /> : null}
+          {nerNotRun ? <NerAcknowledgement checked={nerAck} onChange={setNerAck} /> : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}

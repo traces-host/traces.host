@@ -29,6 +29,34 @@ importers:
 
   apps/agent: {}
 
+  apps/errors:
+    dependencies:
+      '@traces-host/core-server':
+        specifier: workspace:*
+        version: link:../../packages/core-server
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(pg@8.23.1)(postgres@4.1.1)
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+      postgres:
+        specifier: 4.1.1
+        version: 4.1.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: 0.6.1
+        version: 0.6.1
+      drizzle-kit:
+        specifier: 0.31.11
+        version: 0.31.11
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
   apps/gateway:
     dependencies:
       '@traces-host/agent-protocol':
@@ -115,7 +143,7 @@ importers:
         specifier: 19.3.3
         version: 19.3.3
       '@types/react-dom':
-        specifier: ^19.3.0
+        specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
       tailwindcss:
         specifier: 4.3.5
@@ -292,7 +320,7 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
       '@types/yazl':
-        specifier: ^3.3.1
+        specifier: 3.3.1
         version: 3.3.1
       aws-sdk-client-mock:
         specifier: 4.1.0
@@ -363,6 +391,8 @@ importers:
         specifier: 1.31.1
         version: 1.31.1
 
+  packages/release-tools: {}
+
   packages/sdk:
     dependencies:
       '@traces-host/api-contract':
@@ -394,6 +424,8 @@ importers:
       '@napi-rs/keyring':
         specifier: 2.1.2
         version: 2.1.2
+
+  scripts: {}
 
 packages:
 

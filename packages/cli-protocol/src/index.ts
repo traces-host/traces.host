@@ -70,6 +70,13 @@ export const RPC_ERROR = {
   cancelled: -32800,
   /** The operation failed; `data.name` says how. */
   failed: -32000,
+  /**
+   * `upload` with `publish: true` was refused: name detection (NER) didn't run on the prepared
+   * trace and the user didn't turn it off (`data.nerStatus` says why). Offer to download the
+   * models (`redaction.download`, then `prepare` again), to publish without name detection
+   * (`prepare` again with `ner: false`), or to upload a private draft. Older CLIs never send it.
+   */
+  nerRequired: -32001,
 } as const;
 
 /** Which failure it was, so clients can react without parsing messages. */
@@ -80,6 +87,7 @@ export type RpcErrorName =
   | "TermsRequiredError"
   | "ConsentRequiredError"
   | "BlockedTraceError"
+  | "NerRequiredForPublishError"
   | "NetworkError"
   | "ApiRequestError"
   | "DeviceFlowError"
@@ -95,6 +103,8 @@ export interface RpcErrorData {
   /** HTTP status and error code, for API errors. */
   status?: number;
   code?: string;
+  /** Why name detection didn't run, for `NerRequiredForPublishError`. */
+  nerStatus?: NerStatus | "failed";
 }
 
 // ------------------------------------------------------------------ shared shapes
@@ -134,8 +144,9 @@ export interface PreviousUpload {
   published: boolean;
   uploadedAt: string;
   /**
-   * The session's content is the same as then: uploading again only repeats it, unless the
-   * earlier upload was a draft and this one publishes.
+   * The session's content and the redaction settings (redactor version, NER, strength, identity
+   * hints and deny/allow lists) are the same as then: uploading again only repeats it, unless
+   * the earlier upload was a draft and this one publishes.
    */
   sameContent: boolean;
 }
@@ -242,7 +253,17 @@ export interface PrepareResult {
   /** A likely secret survived redaction: the CLI refuses to upload it. */
   blocked: boolean;
   findings: BlockedFinding[];
-  ner: { status: NerStatus; backend: string | null };
+  /**
+   * `optOut`: the user turned NER off on purpose (`ner: false` or redact.toml), so publishing
+   * without it is allowed. Absent from older CLIs.
+   */
+  ner: { status: NerStatus; backend: string | null; optOut?: boolean };
+  /**
+   * Publishing this prepared trace would be refused (`RPC_ERROR.nerRequired`): name detection
+   * didn't run or failed and the user didn't opt out. Drafts upload either way. Absent (treat as
+   * false) from older CLIs, which don't enforce it.
+   */
+  nerRequiredForPublish?: boolean;
   /** Redaction and parser warnings (e.g. why NER didn't run). */
   warnings: string[];
   previous: PreviousUpload | null;

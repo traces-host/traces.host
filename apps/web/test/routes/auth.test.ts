@@ -8,7 +8,14 @@ import { POST as createCollection } from "@/app/api/v1/collections/route";
 import { GET as me } from "@/app/api/v1/me/route";
 import { POST as acceptTerms } from "@/app/api/v1/me/terms/route";
 import { call, createUser, setup, teardown, userAndSignIn } from "../helpers";
-import { clerkUsers, resetClerk, signInAs, signInWithOrgKey } from "../mocks/clerk-server";
+import {
+  CLI_OAUTH,
+  clerkUsers,
+  resetClerk,
+  signInAs,
+  signInWithOAuth,
+  signInWithOrgKey,
+} from "../mocks/clerk-server";
 
 let t: TestContext;
 beforeEach(async () => {
@@ -42,6 +49,30 @@ describe("authentication", () => {
       expect(typeof r.body.canVote).toBe("boolean");
     },
   );
+
+  it("accepts OAuth tokens only from the traces CLI's OAuth app, with the profile scope", async () => {
+    await createUser(t, "octocat");
+    signInWithOAuth("clerk_octocat", CLI_OAUTH);
+    expect((await call(me, "/api/v1/me")).status).toBe(200);
+    signInWithOAuth("clerk_octocat", { ...CLI_OAUTH, clientId: "oauth_other_app" });
+    expect((await call(me, "/api/v1/me")).status).toBe(401);
+    signInWithOAuth("clerk_octocat", { ...CLI_OAUTH, scopes: ["email"] });
+    expect((await call(me, "/api/v1/me")).status).toBe(401);
+    signInWithOAuth("clerk_octocat", { clientId: null, scopes: null });
+    expect((await call(me, "/api/v1/me")).status).toBe(401);
+  });
+
+  it("rejects every OAuth token while CLERK_OAUTH_CLIENT_ID is unset", async () => {
+    await createUser(t, "octocat");
+    vi.stubEnv("CLERK_OAUTH_CLIENT_ID", "");
+    signInWithOAuth("clerk_octocat", { ...CLI_OAUTH, clientId: "" });
+    expect((await call(me, "/api/v1/me")).status).toBe(401);
+    signInWithOAuth("clerk_octocat", CLI_OAUTH);
+    expect((await call(me, "/api/v1/me")).status).toBe(401);
+    // API keys (the fallback device flow) still work.
+    signInAs("clerk_octocat", "api_key");
+    expect((await call(me, "/api/v1/me")).status).toBe(200);
+  });
 
   it("does not accept organization-scoped API keys", async () => {
     signInWithOrgKey("org_123");

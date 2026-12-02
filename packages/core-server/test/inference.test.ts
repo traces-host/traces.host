@@ -5,6 +5,7 @@ import {
   buildCatalog,
   costMicros,
   effectiveLimits,
+  isNewAccount,
   normalizeBaseUrl,
   windowState,
 } from "../src/services/inference.js";
@@ -23,6 +24,9 @@ beforeEach(async () => {
   user = { id: u.id, username: u.username };
 });
 afterEach(() => t.close());
+
+/** What enabling inference requires (G3): both default limits and at least one global cap. */
+const ENABLEABLE = { defaultLimit5hUsd: 100, defaultLimitWeekUsd: 500, globalLimitDayUsd: 1000 };
 
 describe("pure helpers", () => {
   it("computes cost in micro-USD from per-1M prices", () => {
@@ -45,6 +49,31 @@ describe("pure helpers", () => {
       "5h": 1,
       week: 20_000_000,
     });
+  });
+
+  it("applies new-account limits under the override", () => {
+    const s = {
+      defaultLimit5hMicros: 5_000_000,
+      defaultLimitWeekMicros: 20_000_000,
+      newAccountLimit5hMicros: 1_000_000,
+      newAccountLimitWeekMicros: null,
+    };
+    expect(effectiveLimits(s, null, true)).toEqual({ "5h": 1_000_000, week: 20_000_000 });
+    expect(effectiveLimits(s, null, false)).toEqual({ "5h": 5_000_000, week: 20_000_000 });
+    expect(effectiveLimits(s, { limit5hMicros: 7, limitWeekMicros: null }, true)).toEqual({
+      "5h": 7,
+      week: 20_000_000,
+    });
+  });
+
+  it("counts young and unknown GitHub accounts as new only when a threshold is set", () => {
+    const now = new Date("2026-12-01T00:00:00Z");
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000);
+    const on = { newAccountMinGithubAgeDays: 30 };
+    expect(isNewAccount(on, null, now)).toBe(true);
+    expect(isNewAccount(on, daysAgo(29), now)).toBe(true);
+    expect(isNewAccount(on, daysAgo(30), now)).toBe(false);
+    expect(isNewAccount({ newAccountMinGithubAgeDays: null }, null, now)).toBe(false);
   });
 
   it("treats elapsed windows as inactive", () => {
@@ -166,7 +195,7 @@ describe("admin service", () => {
       name: "Unrouted",
       enabled: true,
     });
-    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true });
+    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, ...ENABLEABLE });
     let catalog = buildCatalog(await t.services.inference.loadSnapshot());
     expect(catalog.enabled).toBe(true);
     expect(catalog.models.map((m) => m.id)).toEqual(["claude-x"]);
@@ -223,11 +252,173 @@ describe("admin service", () => {
       durationMs: 1200,
       startedAt: t.clock.now(),
     });
+    await t.services.inference.recordUsage({
+      userId: user.id,
+      modelId: "claude-x",
+      providerId: provider.id,
+      keyId: key.id,
+      sessionKey: "s",
+      inputTokens: 40,
+      outputTokens: 10,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: 270,
+      estimated: true,
+      reported: { inputTokens: 0, outputTokens: 2 },
+      status: "aborted",
+      httpStatus: 200,
+      durationMs: 300,
+      startedAt: t.clock.now(),
+    });
     const s = await t.services.inferenceAdmin.usageSummary(admin, { hours: 24 });
-    expect(s.totals.requests).toBe(1);
-    expect(s.totals.costMicros).toBe(1050);
+    expect(s.totals.requests).toBe(2);
+    expect(s.totals.costMicros).toBe(1320);
+    expect(s.totals.estimated).toBe(1);
+    expect(s.byProvider).toEqual([
+      expect.objectContaining({ providerId: provider.id, requests: 2, estimated: 1 }),
+    ]);
+    const rows = await t.db.select().from(schema.inferenceUsage);
+    expect(rows.map((r) => r.estimated).sort()).toEqual([false, true]);
+    // The session's earning totals grow by what the upstream reported, not the estimate.
+    const [totals] = await t.db.select().from(schema.inferenceSessionTotals);
+    expect(totals).toMatchObject({ inputTokens: 100, outputTokens: 52, requestCount: 2 });
     expect(s.byModel[0]!.modelId).toBe("claude-x");
     expect(s.topUsers[0]!.username).toBe("alice");
+  });
+});
+
+describe("spend caps and new accounts (G3)", () => {
+  it("refuses to enable inference without both default limits and a global cap", async () => {
+    const a = t.services.inferenceAdmin;
+    await expect(a.updateSettings(admin, { enabled: true })).rejects.toThrow(/default 5-hour/);
+    await expect(
+      a.updateSettings(admin, { enabled: true, defaultLimit5hUsd: 1, defaultLimitWeekUsd: 5 }),
+    ).rejects.toThrow(/global spend cap/);
+    expect((await a.getSettings(admin)).enabled).toBe(false);
+    await a.updateSettings(admin, {
+      enabled: true,
+      defaultLimit5hUsd: 1,
+      defaultLimitWeekUsd: 5,
+      globalLimitHourUsd: 20,
+    });
+    // While enabled, a required value can't be cleared either.
+    await expect(a.updateSettings(admin, { defaultLimitWeekUsd: null })).rejects.toThrow(
+      /default 5-hour/,
+    );
+    await expect(a.updateSettings(admin, { globalLimitHourUsd: null })).rejects.toThrow(
+      /global spend cap/,
+    );
+    await a.updateSettings(admin, { globalLimitDayUsd: 100, globalLimitHourUsd: null });
+    // Switching off never needs them.
+    await a.updateSettings(admin, { enabled: false, defaultLimit5hUsd: null });
+  });
+
+  it("validates and stores the new settings, with today's defaults", async () => {
+    const a = t.services.inferenceAdmin;
+    const before = await t.services.inference.loadSettings();
+    expect(before).toMatchObject({
+      globalLimitHourMicros: null,
+      globalLimitDayMicros: null,
+      newAccountMinGithubAgeDays: null,
+      newAccountLimit5hMicros: null,
+      newAccountLimitWeekMicros: null,
+      newAccountCreditEarnPercent: 100,
+      anthropicBetaAllowlist: [...schema.DEFAULT_ANTHROPIC_BETA_ALLOWLIST],
+    });
+    const row = await a.updateSettings(admin, {
+      globalLimitHourUsd: 12.5,
+      globalLimitDayUsd: 100,
+      newAccountMinGithubAgeDays: 30,
+      newAccountLimit5hUsd: 0.5,
+      newAccountLimitWeekUsd: 2,
+      newAccountCreditEarnPercent: 25,
+      anthropicBetaAllowlist: [
+        " interleaved-thinking-2025-05-14 ",
+        "interleaved-thinking-2025-05-14",
+        "",
+      ],
+    });
+    expect(row).toMatchObject({
+      globalLimitHourMicros: 12_500_000,
+      globalLimitDayMicros: 100_000_000,
+      newAccountMinGithubAgeDays: 30,
+      newAccountLimit5hMicros: 500_000,
+      newAccountLimitWeekMicros: 2_000_000,
+      newAccountCreditEarnPercent: 25,
+      anthropicBetaAllowlist: ["interleaved-thinking-2025-05-14"],
+    });
+    await expect(a.updateSettings(admin, { globalLimitDayUsd: -1 })).rejects.toThrow(/between/);
+    await expect(a.updateSettings(admin, { newAccountCreditEarnPercent: 101 })).rejects.toThrow(
+      /between 0 and 100/,
+    );
+    await expect(a.updateSettings(admin, { newAccountMinGithubAgeDays: 1.5 })).rejects.toThrow(
+      /integer/,
+    );
+    await expect(
+      a.updateSettings(admin, { anthropicBetaAllowlist: ["Bad Value"] }),
+    ).rejects.toThrow(/Invalid anthropic-beta/);
+    // An empty allowlist is allowed: no beta values are forwarded at all.
+    expect(
+      (await a.updateSettings(admin, { anthropicBetaAllowlist: [] })).anthropicBetaAllowlist,
+    ).toEqual([]);
+  });
+
+  it("gives new accounts their own limits; a per-user override still wins", async () => {
+    const a = t.services.inferenceAdmin;
+    await a.updateSettings(admin, {
+      defaultLimit5hUsd: 5,
+      defaultLimitWeekUsd: 25,
+      newAccountMinGithubAgeDays: 30,
+      newAccountLimit5hUsd: 1,
+    });
+    // GitHub age not known (yet): counts as new.
+    await t.db
+      .update(schema.users)
+      .set({ githubCreatedAt: null })
+      .where(eq(schema.users.id, user.id));
+    let st = await t.services.inference.userState(user.id);
+    expect(st).toMatchObject({ newAccount: true, limits: { "5h": 1_000_000, week: 25_000_000 } });
+    await t.db
+      .update(schema.users)
+      .set({ githubCreatedAt: new Date(t.clock.now().getTime() - 31 * 86_400_000) })
+      .where(eq(schema.users.id, user.id));
+    st = await t.services.inference.userState(user.id);
+    expect(st).toMatchObject({ newAccount: false, limits: { "5h": 5_000_000, week: 25_000_000 } });
+    await t.db
+      .update(schema.users)
+      .set({ githubCreatedAt: new Date(t.clock.now().getTime() - 2 * 86_400_000) })
+      .where(eq(schema.users.id, user.id));
+    await a.setUserLimits(admin, "alice", { limit5hUsd: 9, limitWeekUsd: null, blocked: false });
+    st = await t.services.inference.userState(user.id);
+    expect(st!.limits).toEqual({ "5h": 9_000_000, week: 25_000_000 });
+  });
+
+  it("sums the last hour and day of spend for the global caps", async () => {
+    const record = (cost: number) =>
+      t.services.inference.recordUsage({
+        userId: user.id,
+        modelId: "m",
+        providerId: null,
+        keyId: null,
+        sessionKey: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costMicros: cost,
+        status: "ok",
+        httpStatus: 200,
+        durationMs: 1,
+        startedAt: t.clock.now(),
+      });
+    await record(1000);
+    t.clock.advanceHours(2);
+    await record(30);
+    t.clock.advance(59 * 60_000);
+    await record(200);
+    expect(await t.services.inference.globalSpend()).toEqual({ hourMicros: 230, dayMicros: 1230 });
+    t.clock.advanceHours(23);
+    expect(await t.services.inference.globalSpend()).toEqual({ hourMicros: 0, dayMicros: 230 });
   });
 });
 
@@ -282,7 +473,11 @@ describe("runtime service", () => {
   });
 
   it("reports usage in USD with resets", async () => {
-    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, defaultLimit5hUsd: 2 });
+    await t.services.inferenceAdmin.updateSettings(admin, {
+      enabled: true,
+      ...ENABLEABLE,
+      defaultLimit5hUsd: 2,
+    });
     await record(500_000, t.clock.now());
     const u = await t.services.inference.usageFor(user.id);
     expect(u).toEqual({
@@ -297,7 +492,7 @@ describe("runtime service", () => {
         },
         {
           kind: "week",
-          limitUsd: null,
+          limitUsd: 500,
           spentUsd: 0.5,
           resetsAt: new Date(t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
         },

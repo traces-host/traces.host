@@ -56,6 +56,16 @@ describe("redaction and agent flags on subcommands", () => {
     });
   });
 
+  it("upload passes --download-ner through", async () => {
+    await run("upload", "abcd1234", "--publish", "--yes", "--download-ner");
+    expect(calls.upload[0]).toMatchObject({
+      publish: true,
+      yes: true,
+      downloadNer: true,
+      ner: true,
+    });
+  });
+
   it("upload keeps NER on and the model unset by default", async () => {
     await run("upload", "abcd1234");
     expect(calls.upload[0]).toMatchObject({ ner: true, strength: undefined, agent: undefined });

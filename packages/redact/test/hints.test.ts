@@ -85,6 +85,46 @@ describe("identity hints", () => {
     );
   });
 
+  it("rewrites every other working directory to its own project target", () => {
+    const h = hints({
+      ...H,
+      extraRoots: [
+        "/Users/jmarlow/.t3/worktrees/rocket/t3-1/",
+        "/srv/clientco/app",
+        "/srv/clientco/app/sub", // inside another extra root
+        "/Users/jmarlow/code/rocket/packages/a", // inside the project
+        "/Users/jmarlow", // the home directory itself
+        "/srv", // too short
+      ],
+    });
+    expect(
+      redact(
+        "cd /Users/jmarlow/.t3/worktrees/rocket/t3-1/src && cp /srv/clientco/app/sub/x /Users/jmarlow/code/rocket/packages/a/y",
+        h,
+      ),
+    ).toBe(
+      "cd /workspace/project-2/src && cp /workspace/project-3/sub/x /workspace/project/packages/a/y",
+    );
+    expect(redact("-Users-jmarlow--t3-worktrees-rocket-t3-1/s.jsonl", h)).toBe(
+      "-workspace-project-2/s.jsonl",
+    );
+    expect(redact("/Users/jmarlow/Downloads/x", h)).toBe("~/Downloads/x");
+  });
+
+  it("keeps extra root folder names apart when keeping project names", () => {
+    const h = hints({
+      ...H,
+      extraRoots: ["/Users/jmarlow/.t3/worktrees/rocket", "/srv/clientco/rocket", "/srv/web/api"],
+    });
+    expect(
+      redact(
+        "/Users/jmarlow/code/rocket/a /Users/jmarlow/.t3/worktrees/rocket/b /srv/clientco/rocket/c /srv/web/api/d",
+        h,
+        true,
+      ),
+    ).toBe("/workspace/rocket/a /workspace/rocket-2/b /workspace/rocket-3/c /workspace/api/d");
+  });
+
   it("scanText reports hint findings without values", () => {
     const f = scanText("hi jmarlow", H);
     expect(f).toEqual([

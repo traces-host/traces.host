@@ -19,6 +19,9 @@ import {
 
 const REPO = "traces-host/traces.host";
 
+/** Deploy a `main` commit only after its GitHub checks (CI, which builds every service) pass. */
+const SOURCE = { branch: "main", checkSuites: true };
+
 /** Packages every app service builds from; a change here redeploys all of them. */
 const SHARED_WATCH = [
   "/packages/agent-protocol/**",
@@ -31,6 +34,7 @@ const SHARED_WATCH = [
   "/pnpm-lock.yaml",
   "/pnpm-workspace.yaml",
   "/railpack.json",
+  "/tsconfig.base.json",
 ];
 
 /**
@@ -39,6 +43,68 @@ const SHARED_WATCH = [
  * Prerelease tags are ignored (`meetsMinimumVersion`): `0.3.0-beta.1` meets `0.3.0`.
  */
 const MIN_AGENT_VERSION = "0.1.0";
+
+/**
+ * Error tracker (apps/errors, docs/plans/BETA_READINESS_PLAN.md I3). Web, the worker and the
+ * gateway post to its ingest endpoint over Railway's private network (plain HTTP inside the
+ * project); admins open it on its public domain and sign in through web's OAuth endpoints.
+ */
+const ERRORS_PORT = "8080";
+/** The port must match ERRORS_PORT. */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+const ERRORS_INGEST_URL = "http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest";
+/** Not a secret: names the tracker's OAuth client on both sides. */
+const ERRORS_OAUTH_CLIENT_ID = "traces-errors";
+
+/**
+ * Long-running services restart whenever they exit, with no retry cap (Railway's default,
+ * ON_FAILURE with 10 retries, gives up for good after a bad hour).
+ */
+const RESTART = "ALWAYS";
+
+/**
+ * When the off-site backup runs: a UTC cron expression, daily at a quiet hour. The owner sets it
+ * together with the backup service's OFFSITE_* variables and the retention on the Privacy page
+ * (docs/RUNBOOK.md); until then the `backup` service isn't declared.
+ */
+export const BACKUP_CRON_SCHEDULE: string | undefined = undefined;
+
+/**
+ * Off-site backup job (ops/backup, docs/RUNBOOK.md): dumps Postgres and syncs the bucket to a
+ * bucket outside Railway, then exits. Exported for scripts/check-railway.ts.
+ */
+export function backupService(
+  db: ReturnType<typeof postgres>,
+  storage: ReturnType<typeof bucket>,
+  schedule: string,
+) {
+  return service("backup", {
+    source: github(REPO, SOURCE),
+    build: {
+      builder: "DOCKERFILE",
+      dockerfilePath: "ops/backup/Dockerfile",
+      watchPatterns: ["/ops/backup/**"],
+    },
+    // A failed run is recorded and retried at the next scheduled time, never in a loop.
+    deploy: { cronSchedule: schedule, restartPolicyType: "NEVER" },
+    env: {
+      DATABASE_URL: ref(db, "DATABASE_URL"),
+      BUCKET: ref(storage, "BUCKET"),
+      ACCESS_KEY_ID: ref(storage, "ACCESS_KEY_ID"),
+      SECRET_ACCESS_KEY: ref(storage, "SECRET_ACCESS_KEY"),
+      REGION: ref(storage, "REGION"),
+      ENDPOINT: ref(storage, "ENDPOINT"),
+      // The off-site bucket (S3-compatible, outside Railway, versioned or object-locked).
+      OFFSITE_BUCKET: preserve(),
+      OFFSITE_ENDPOINT: preserve(),
+      OFFSITE_ACCESS_KEY_ID: preserve(),
+      OFFSITE_SECRET_ACCESS_KEY: preserve(),
+      OFFSITE_REGION: preserve(),
+      OFFSITE_PROVIDER: preserve(),
+      OFFSITE_FORCE_PATH_STYLE: preserve(),
+    },
+  });
+}
 
 export default defineRailway(() => {
   const db = postgres("Postgres");
@@ -66,7 +132,7 @@ export default defineRailway(() => {
   };
 
   const web = service("web", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/web build",
       watchPatterns: ["/apps/web/**", "/docs/**", ...SHARED_WATCH],
@@ -76,6 +142,7 @@ export default defineRailway(() => {
     start: "node apps/web/scripts/start-standalone.mjs",
     healthcheck: "/api/health",
     healthcheckTimeout: 120,
+    deploy: { restartPolicyType: RESTART },
     env: {
       ...common,
       // Per-environment Clerk instance (apps/web/.env.example).
@@ -91,33 +158,50 @@ export default defineRailway(() => {
       MIN_REDACTOR_VERSION: "0.1.0",
       ADMIN_GITHUB_IDS: preserve(),
       TRUSTED_PROXY_HOPS: "1",
-      // Inference gateway tokens (docs/AGENT_PLAN.md §3). Same secret as the gateway's.
+      // Inference gateway tokens (docs/plans/AGENT_PLAN.md §3). Same secret as the gateway's.
       AGENT_TOKEN_SECRET: preserve(),
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
       GATEWAY_URL: "https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}",
       MIN_AGENT_VERSION,
+      // Error tracker: server errors (web) and forwarded browser errors (web-client) use
+      // separate ingest keys; the OAuth client lets admins sign in to the tracker.
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
+      ERRORS_CLIENT_INGEST_KEY: preserve(),
+      ERRORS_OAUTH_CLIENT_ID,
+      ERRORS_OAUTH_CLIENT_SECRET: preserve(),
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      ERRORS_OAUTH_REDIRECT_URI: "https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback",
     },
   });
 
   const worker = service("worker", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/worker build",
       watchPatterns: ["/apps/worker/**", ...SHARED_WATCH],
     },
     start: "node apps/worker/dist/index.js",
+    // 200 once consumers are polling and Postgres answers (apps/worker/src/health.ts). After
+    // 5 minutes unhealthy the worker exits itself and the restart policy brings it back.
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
     // On SIGTERM the worker stops taking jobs and gives active ones 60 s before SIGKILL.
-    deploy: { drainingSeconds: 75 },
+    deploy: { drainingSeconds: 75, restartPolicyType: RESTART },
+    // One process: schedules and concurrency are sized for a single worker.
+    replicas: 1,
     env: {
       ...common,
       WORKER_CONCURRENCY: "2",
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
     },
   });
 
   // Agent-only inference gateway (apps/gateway). No bucket: it reads Postgres and calls
   // the upstream model providers.
   const gateway = service("gateway", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/gateway build",
       watchPatterns: ["/apps/gateway/**", ...SHARED_WATCH],
@@ -126,17 +210,71 @@ export default defineRailway(() => {
     healthcheck: "/healthz",
     healthcheckTimeout: 60,
     // On SIGTERM the gateway stops accepting and gives in-flight streams 60 s before SIGKILL.
-    deploy: { drainingSeconds: 75 },
+    deploy: { drainingSeconds: 75, restartPolicyType: RESTART },
+    // One process: the per-user in-flight cap is held in memory (apps/gateway/src/gateway.ts).
+    replicas: 1,
     env: {
       DATABASE_URL: db.env.DATABASE_URL,
       LOG_LEVEL: "info",
       AGENT_TOKEN_SECRET: preserve(),
       SECRETS_ENCRYPTION_KEY: preserve(),
       MIN_AGENT_VERSION,
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
+    },
+  });
+
+  // Error tracker (apps/errors) with its own Postgres: an error flood can't slow the app's
+  // database, and an outage of that database is when the tracker matters most.
+  const errorsDb = postgres("errors-postgres");
+  const errors = service("errors", {
+    source: github(REPO, SOURCE),
+    build: {
+      buildCommand: "pnpm --filter @traces-host/errors build",
+      watchPatterns: ["/apps/errors/**", ...SHARED_WATCH],
+    },
+    // The tracker's own migrations (apps/errors/drizzle), into its own database.
+    preDeploy: "node apps/errors/scripts/migrate.ts",
+    start: "node apps/errors/dist/index.js",
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
+    // One replica: the per-key ingest token buckets are held in process memory.
+    deploy: { restartPolicyType: RESTART },
+    replicas: 1,
+    env: {
+      DATABASE_URL: errorsDb.env.DATABASE_URL,
+      // Fixed so the other services' private ingest URL can name it.
+      PORT: ERRORS_PORT,
+      LOG_LEVEL: "info",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      ERRORS_PUBLIC_URL: "https://${{errors.RAILWAY_PUBLIC_DOMAIN}}",
+      // Switch to https://traces.host with APP_URL once the custom domain is attached.
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      TRACES_URL: "https://${{web.RAILWAY_PUBLIC_DOMAIN}}",
+      ERRORS_OAUTH_CLIENT_ID,
+      // Same value as web's.
+      ERRORS_OAUTH_CLIENT_SECRET: preserve(),
+      ERRORS_SESSION_SECRET: preserve(),
+      // `service:key,…` for web, web-client, worker and gateway.
+      ERRORS_INGEST_KEYS: preserve(),
+      // Owner values: unset alert webhook → no alerts; unset retention → keep every event;
+      // unset session lifetime → sign-in stays off (the UI says so).
+      ERRORS_ALERT_WEBHOOK_URL: preserve(),
+      ERRORS_EVENT_RETENTION_DAYS: preserve(),
+      ERRORS_SESSION_TTL_HOURS: preserve(),
     },
   });
 
   return project("traces.host", {
-    resources: [db, storage, web, worker, gateway],
+    resources: [
+      db,
+      storage,
+      web,
+      worker,
+      gateway,
+      errorsDb,
+      errors,
+      ...(BACKUP_CRON_SCHEDULE ? [backupService(db, storage, BACKUP_CRON_SCHEDULE)] : []),
+    ],
   });
 });

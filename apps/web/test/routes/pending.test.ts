@@ -44,6 +44,13 @@ describe("pending revisions over REST", () => {
     expect(pending.status).toBe(200);
     expect(pending.headers.get("etag")).toMatch(/^"p2-/);
     expect(JSON.stringify(pending.body)).toContain("pending answer");
+    const gz = await call(getContent, "/api/v1/traces/x/content?revision=pending", {
+      params: { id },
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(gz.headers.get("content-encoding")).toBe("gzip");
+    expect(gz.headers.get("etag")).toBe(pending.headers.get("etag"));
+    expect(JSON.stringify(gz.body)).toContain("pending answer");
     const cached = await call(getContent, "/api/v1/traces/x/content?revision=pending", {
       params: { id },
       headers: { "if-none-match": pending.headers.get("etag")! },
@@ -98,6 +105,38 @@ describe("pending revisions over REST", () => {
       params: { id },
     });
     expect(again.status).toBe(409);
+  });
+
+  it("forwards acknowledgeNerNotRun for an update redacted without name detection", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace({ reply: "live" }), {
+      key: "ner",
+      publish: true,
+    });
+    const base = makeTrace({ reply: "no ner" });
+    const flagged = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_not_run", severity: "high" as const, message: "NER did not run" },
+        ],
+      },
+    };
+    await uploadTrace(t, owner.id, flagged, { key: "ner" });
+    const refused = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_not_run" });
+    const ok = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+      body: { acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ status: "published", pendingRevision: null });
   });
 
   it("discards the pending revision", async () => {

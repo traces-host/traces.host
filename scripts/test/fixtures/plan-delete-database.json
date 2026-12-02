@@ -1,0 +1,21 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": true,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "delete",
+        "summary": "Delete database Postgres"
+      },
+      {
+        "kind": "delete",
+        "summary": "Delete variable DATABASE_URL on web"
+      }
+    ]
+  },
+  "diff": "Plan: 0 to add, 1 to change, 1 to destroy\n  - Delete database Postgres\n  ~ Delete variable DATABASE_URL on web\n"
+}

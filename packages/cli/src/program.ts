@@ -109,6 +109,10 @@ export function buildProgram(
     .option("--title <title>", "title for the trace (single session only)")
     .addOption(agentOption())
     .option("--no-ner", "skip local NER")
+    .option(
+      "--download-ner",
+      "download the name detector if it's missing, without asking (publishing needs it unless --no-ner)",
+    )
     .addOption(strengthOption())
     .option("--json", "print results as JSON")
     .option("--force", "upload even if the session hasn't changed since the last upload")

@@ -30,7 +30,17 @@ Requires Node.js 22 or newer.
 
 A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
 to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default
-`https://traces.host`) and `--debug`.
+`https://traces.host`) and `--debug`. Plain `http://` servers are accepted only on this machine
+(`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) unless `TRACES_ALLOW_INSECURE_HTTP=1`.
+
+### Installing without the GPU download
+
+Name detection runs on `onnxruntime-node` (an optional dependency). On Linux x64 its install
+script downloads CUDA libraries from NuGet that `traces` doesn't need; skip them with
+`ONNXRUNTIME_NODE_INSTALL=skip npm install -g @traces-host/cli`. The CPU runtime is bundled, so
+name detection still works. If the runtime can't install at all, `traces doctor` reports
+`onnxruntime unavailable`: drafts still upload, and publishing needs name detection or an explicit
+`--no-ner`.
 
 ### Picker keys
 
@@ -64,7 +74,10 @@ TRACES_TOKEN=… npx @traces-host/cli upload 0199ab12 --yes
     URLs, dates and secrets. Both models must be downloaded; otherwise the run has no NER.
 
   Choose with `strength` in `redact.toml` or `--strength low|high`; skip with `--no-ner` or
-  `ner = false`.
+  `ner = false`. **Publishing needs NER:** a trace redacted without it (models missing, download
+  declined, NER unavailable or failed) uploads only as a private draft. `upload --publish`
+  refuses it; pass `--download-ner` to fetch the models without a prompt (also under `--yes`),
+  or `--no-ner` to publish without name detection on purpose.
 - A verification pass re-scans the output. If anything high-confidence survives, the trace is
   **blocked** and never uploaded.
 - **This is the only redaction pass.** The server stores the trace as uploaded and does not
