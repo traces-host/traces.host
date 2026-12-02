@@ -16,6 +16,16 @@ traces --version
 
 The examples below use `traces`. With `npx`, write `npx @traces-host/cli` in its place.
 
+### The name detector's runtime
+
+The CLI runs its name detector (see [Redaction strength](#redaction-strength)) with `onnxruntime-node`, an optional dependency. On Linux x64, its install script also downloads GPU (CUDA) libraries from NuGet, which the CLI doesn't use. To skip that download, for example on a locked-down network or in CI, install with:
+
+```sh
+ONNXRUNTIME_NODE_INSTALL=skip npm install -g @traces-host/cli
+```
+
+The CPU runtime ships inside the package, so the name detector still works. If the runtime fails to install at all, the CLI still runs, but without name detection: `traces doctor` shows `onnxruntime unavailable`. Drafts can still be uploaded and reviewed; publishing needs name detection, or an explicit `--no-ner`.
+
 New to traces.host? [Getting started](GETTING_STARTED.md) walks through a first upload end to end.
 
 ## Supported agents
@@ -376,6 +386,8 @@ Through it, a program can check the sign-in and start one, find a session, redac
 **"--publish needs --yes when not running interactively."** There's no terminal to ask for confirmation. Add `--yes` if you really mean to publish.
 
 **"… invalid TOML" or "unknown key(s)".** Your `redact.toml` has a mistake. Fix it with `traces config edit`.
+
+**`traces doctor` says "onnxruntime unavailable".** `onnxruntime-node` didn't install or can't load on this computer, so names aren't detected. Reinstall the CLI (with `ONNXRUNTIME_NODE_INSTALL=skip` if its NuGet download was what failed; see [The name detector's runtime](#the-name-detectors-runtime)), or pass `--no-ner` to publish without name detection.
 
 **"Could not reach traces.host."** Check your network connection, or the `--api` URL if you set one.
 

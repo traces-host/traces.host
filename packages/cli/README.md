@@ -33,6 +33,15 @@ to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default
 `https://traces.host`) and `--debug`. Plain `http://` servers are accepted only on this machine
 (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) unless `TRACES_ALLOW_INSECURE_HTTP=1`.
 
+### Installing without the GPU download
+
+Name detection runs on `onnxruntime-node` (an optional dependency). On Linux x64 its install
+script downloads CUDA libraries from NuGet that `traces` doesn't need; skip them with
+`ONNXRUNTIME_NODE_INSTALL=skip npm install -g @traces-host/cli`. The CPU runtime is bundled, so
+name detection still works. If the runtime can't install at all, `traces doctor` reports
+`onnxruntime unavailable`: drafts still upload, and publishing needs name detection or an explicit
+`--no-ner`.
+
 ### Picker keys
 
 `↑↓`/`j k` move · `PgUp/PgDn` page · `space` select · `a` select all visible · `/` fuzzy filter ·
