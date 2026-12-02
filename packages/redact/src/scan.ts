@@ -9,7 +9,7 @@ import {
   detectShas,
   detectTildeUsers,
 } from "./detect/paths.js";
-import { detectPii } from "./detect/pii.js";
+import { detectNumericPii, detectPii } from "./detect/pii.js";
 import { resolveDetections } from "./resolve.js";
 import { scanSecrets } from "./rules/engine.js";
 
@@ -20,6 +20,10 @@ export interface ScanContext {
   filePath?: string;
   /** Only identity hints and paths (used for model names, tool names). */
   hintsOnly?: boolean;
+  /** The text is an integer argument in decimal (see StringContext.numeric). */
+  numeric?: boolean;
+  /** Key path of the argument the text belongs to (`contact.phone`), for numeric checks. */
+  argName?: string;
 }
 
 const PERSONA_LABELS = new Set(["EMAIL", "PERSON", "USERNAME", "GIT_OWNER"]);
@@ -32,6 +36,16 @@ export class Scanner {
     const out: Detection[] = [];
     if (text.length === 0) return out;
     const hints = this.hints;
+    if (ctx.numeric) {
+      // Hints and digit-only PII; any finding replaces the whole number.
+      hints.detectTerms(text, out);
+      for (const d of out) {
+        d.start = 0;
+        d.end = text.length;
+      }
+      detectNumericPii(text, ctx.argName ?? "", out);
+      return hints.isAllowed(text) ? [] : out;
+    }
     hints.detectPaths(text, out);
     hints.detectTerms(text, out);
     if (!ctx.hintsOnly) {

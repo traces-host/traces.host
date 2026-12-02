@@ -627,6 +627,94 @@ export function detectAddresses(text: string, out: Detection[]): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Integers in tool arguments (JSON numbers, see StringContext.numeric)
+// ---------------------------------------------------------------------------
+
+/** Lowercase words of an argument name (`cardNumber`, `card_number`, `card-number` → card, number). */
+function keyWords(key: string): string[] {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+const CARD_KEY_WORDS = new Set(
+  "card cc ccnum credit debit pan visa mastercard amex cardnumber creditcard".split(" "),
+);
+const PHONE_KEY_WORDS = new Set(
+  "phone phones telephone tel mobile cell cellphone fax sms whatsapp msisdn phonenumber contact".split(
+    " ",
+  ),
+);
+
+function isSsnKey(words: string[]): boolean {
+  const joined = words.join(" ");
+  return (
+    words.some((w) => w === "ssn" || w === "tin" || w === "taxid") ||
+    /\b(?:social security|soc sec|tax id)\b/.test(joined)
+  );
+}
+
+/** Phone check for a bare digit run: valid as a US number, or (11+ digits) with a leading `+`. */
+function numericPhoneValid(digits: string): boolean {
+  if (digits.length < 10 || digits.length > 15) return false;
+  if (validPhone(digits)) return true;
+  return digits.length >= 11 && validPhone(`+${digits}`);
+}
+
+/**
+ * Detectors for an integer argument (`digits` is its decimal form, optionally signed; `key` is
+ * the argument's name). A JSON number carries no separators or surrounding words, so only
+ * checks that stand on the digits alone run, never entropy:
+ * - payment cards: brand prefix, length and Luhn (high confidence when the key names a card);
+ * - phone numbers: 10–15 digits valid per libphonenumber, only when the key names a phone.
+ *   Like an unformatted digit run in text (which needs a keyword on its line), a bare 10-digit
+ *   number is a valid US phone number about 40% of the time (byte sizes, ids);
+ * - US SSNs: 9 valid digits, only when the key names one.
+ * Every detection covers the whole value.
+ */
+export function detectNumericPii(digits: string, key: string, out: Detection[]): void {
+  const d = digits.replace(/^-/, "");
+  if (!/^\d+$/.test(d) || /^(\d)\1+$/.test(d)) return;
+  const words = keyWords(key);
+  const whole = { start: 0, end: digits.length };
+  if (d.length >= 13 && d.length <= 19 && cardBrandOk(d) && luhn(d) && !TEST_CARDS.has(d)) {
+    out.push({
+      category: "credit_card",
+      rule: "credit-card-number",
+      label: "CREDIT_CARD",
+      ...whole,
+      confidence: words.some((w) => CARD_KEY_WORDS.has(w)) ? "high" : "medium",
+      priority: PRIORITY.creditCard,
+      key: d,
+    });
+  }
+  if (d.length === 9 && isSsnKey(words) && ssnValid(d.slice(0, 3), d.slice(3, 5), d.slice(5))) {
+    out.push({
+      category: "ssn",
+      rule: "ssn-number",
+      label: "SSN",
+      ...whole,
+      confidence: "high",
+      priority: PRIORITY.ssn,
+      key: d,
+    });
+  }
+  if (words.some((w) => PHONE_KEY_WORDS.has(w)) && numericPhoneValid(d)) {
+    out.push({
+      category: "phone",
+      rule: "phone-number",
+      label: "PHONE",
+      ...whole,
+      confidence: "high",
+      priority: PRIORITY.phone,
+      key: d.length === 10 ? `1${d}` : d,
+    });
+  }
+}
+
 export function detectPii(text: string, out: Detection[]): void {
   detectEmails(text, out);
   detectPhones(text, out);

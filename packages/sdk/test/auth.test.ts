@@ -1,4 +1,5 @@
 import type { CliConfig } from "@traces-host/api-contract";
+import { REDACTOR_VERSION } from "@traces-host/redact";
 import { describe, expect, it } from "vitest";
 import { ApiClient, isLoopbackHost, normalizeBaseUrl } from "../src/api/client.js";
 import { NotLoggedInError, UnauthorizedError, UpgradeRequiredError } from "../src/api/errors.js";
@@ -351,7 +352,9 @@ describe("token refresh and API errors", () => {
       "Bearer old-access",
       "Bearer fresh",
     ]);
-    expect(meCalls[0]!.headers["x-traces-client"]).toBe(`cli/${TEST_CLIENT.version} redact/0.2.0`);
+    expect(meCalls[0]!.headers["x-traces-client"]).toBe(
+      `cli/${TEST_CLIENT.version} redact/${REDACTOR_VERSION.replace(/^redact@/, "")}`,
+    );
   });
 
   it("maps 401 without a refresh path to UnauthorizedError and missing creds to NotLoggedInError", async () => {

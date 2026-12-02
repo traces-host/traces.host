@@ -15,7 +15,7 @@ Nothing is sent to a third party at any step. The name-detection models run loca
 
 ## What is detected
 
-The redactor looks at every string in the trace: prompts, replies, reasoning, tool arguments and tool output, in the main conversation and in subagents. All detectors run together, and where two matches overlap, the more specific one wins.
+The redactor looks at every string in the trace: prompts, replies, reasoning, tool arguments and tool output, in the main conversation and in subagents. In tool arguments that includes object keys (a path or an email used as a key is redacted like any value) and integers of 7 or more digits (see the card, phone and SSN notes below). All detectors run together, and where two matches overlap, the more specific one wins.
 
 ### Your identity
 
@@ -62,11 +62,11 @@ Secrets without a known format are caught by how random they look (their entropy
 | Detector | Notes |
 | --- | --- |
 | Emails | Except reserved example domains and bot `noreply` addresses. |
-| Phone numbers | Except fictional ranges like 555-01xx. |
+| Phone numbers | Except fictional ranges like 555-01xx. An integer in tool arguments (a JSON number) counts only when its argument's name says phone, mobile, fax and the like: four in ten 10-digit numbers are valid phone numbers. |
 | IP addresses | Public addresses only. Private, loopback, link-local and documentation ranges, and well-known public DNS resolvers like 8.8.8.8 and 1.1.1.1, are kept. |
 | MAC addresses | |
-| Credit card numbers | Checked with the Luhn algorithm and the card brand. Public test numbers are kept. |
-| US Social Security numbers | |
+| Credit card numbers | Checked with the Luhn algorithm and the card brand, also as integers in tool arguments. Public test numbers are kept. |
+| US Social Security numbers | As an integer in tool arguments, only when its argument's name says SSN or tax id. |
 | IBANs | Checksum-verified. Official example IBANs are kept. |
 | GPS coordinates | |
 | Street addresses | |

@@ -97,6 +97,11 @@ function filePathOf(call: ToolCallPart | undefined): string | undefined {
 
 const GIT_CMD_RE = /(?:^|[\s;&|(])(?:git|gh)\s/;
 
+/** Scan context for an integer argument: digit-only checks, keyed by the argument's path. */
+function numericScan(ctx: StringContext): ScanContext {
+  return { numeric: true, argName: (ctx.argPath ?? "").replace(/\[\d+\]/g, "") };
+}
+
 function bump(counts: Counts, c: RedactionCategory, n = 1) {
   counts[c] = (counts[c] ?? 0) + n;
 }
@@ -122,6 +127,8 @@ class Redactor {
   readonly accessByCall = new Map<ToolCallPart, SensitiveAccess | null>();
   readonly sensitiveKinds = new Set<string>();
   readonly rulesApplied = new Map<string, number>();
+  /** Detections per argument key: the same few keys repeat across every tool call. */
+  private readonly keyDetections = new Map<string, Detection[]>();
   nerPersons = 0;
   nerEntities = 0;
 
@@ -152,7 +159,8 @@ class Redactor {
     }
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args")) {
       const access = this.access(call);
-      if (access) {
+      // Keys and numbers are scanned like any value but never replaced as file content.
+      if (access && !ctx.argKey && !ctx.numeric) {
         if (ctx.field === "tool_result" || isSensitiveContentArg(call, ctx.argPath, access)) {
           item.replaceWith = `[REDACTED_FILE_CONTENT: ${placeholderKind(this.safeKind(access.kind))}]`;
           if (ctx.field === "tool_result") this.sensitiveKinds.add(this.safeKind(access.kind));
@@ -163,6 +171,17 @@ class Redactor {
       if (ctx.field === "tool_result") item.scan.filePath = filePathOf(call);
     }
     if (HINTS_ONLY_FIELDS.has(ctx.field)) item.scan.hintsOnly = true;
+    if (ctx.numeric) Object.assign(item.scan, numericScan(ctx));
+    if (ctx.argKey) {
+      const k = `${item.scan.gitContext ? 1 : 0}\u0000${value}`;
+      let dets = this.keyDetections.get(k);
+      if (!dets) {
+        dets = this.scanner.detect(value, item.scan);
+        this.keyDetections.set(k, dets);
+      }
+      item.dets = [...dets];
+      return item;
+    }
     item.dets = this.scanner.detect(value, item.scan);
     return item;
   }
@@ -245,7 +264,7 @@ class Redactor {
     items.forEach((it, i) => {
       if (it.skip || it.replaceWith !== undefined) return;
       if (it.ctx.field !== "tool_result" && it.ctx.field !== "tool_args") return;
-      if (it.value.length < 20) return;
+      if (it.ctx.numeric || it.value.length < 20) return;
       for (const span of commentSpans(it.value))
         consider(i, span.start, it.value.slice(span.start, span.end));
     });
@@ -330,6 +349,21 @@ function rekeyMetadata(trace: Trace, r: Redactor): Trace {
   return { ...trace, messages, subagents, models: trace.models.map((x) => r.redactName(x)) };
 }
 
+/**
+ * Argument path for a finding: keys can be the leaked value itself, so any segment that isn't
+ * a plain word (`file_path`, `edits[0]`) is masked like a preview.
+ */
+function safeArgPath(path: string): string {
+  return path
+    .split(".")
+    .map((seg) => {
+      const idx = /(?:\[\d+\])*$/.exec(seg)?.[0] ?? "";
+      const base = seg.slice(0, seg.length - idx.length);
+      return (/^[A-Za-z_]{1,32}$/.test(base) ? base : maskValue(base)) + idx;
+    })
+    .join(".");
+}
+
 function verify(trace: Trace, r: Redactor): VerificationFinding[] {
   const findings: VerificationFinding[] = [];
   const check = (value: string, scan: ScanContext, field: string) => {
@@ -349,7 +383,9 @@ function verify(trace: Trace, r: Redactor): VerificationFinding[] {
     const scan: ScanContext = { hintsOnly: HINTS_ONLY_FIELDS.has(ctx.field) };
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args"))
       scan.gitContext = GIT_CMD_RE.test(` ${commandText(call)}`);
-    check(value, scan, ctx.argPath ? `${ctx.field}.${ctx.argPath}` : ctx.field);
+    if (ctx.numeric) Object.assign(scan, numericScan(ctx));
+    const where = ctx.argPath ? `${ctx.field}.${safeArgPath(ctx.argPath)}` : ctx.field;
+    check(value, scan, ctx.argKey ? `${where} (key)` : where);
   });
   const names = (messages: Message[], subs: Subagent[]) => {
     for (const m of messages) {

@@ -5,6 +5,7 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 
 ## Unreleased
 
+<<<<<<< HEAD
 - `THIRD_PARTY_NOTICES.md` lists every workspace package bundled into the CLI (`sdk` and
   `cli-protocol` were missing).
 - A rejected login now says to run `traces login` again, or, when `TRACES_TOKEN` is set, to
@@ -17,6 +18,11 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 - Session files larger than `TRACES_MAX_SESSION_MB` (default and maximum about 512 MB, the most Node.js can hold as one string) fail with a clear error instead of crashing; compressed Codex rollouts are read up to the limit with a warning.
 - Re-uploading a session after changing `deny`, `allow`, `keep_project_name`, `ner` or `strength` (or after a redactor or identity change) uploads it again instead of skipping it as unchanged. Every session uploaded by an earlier CLI uploads once more the next time you upload it.
 - `--api` and `TRACES_API_URL` accept plain `http://` only for `localhost`, `*.localhost`, `127.0.0.0/8` and `[::1]`, so your token is never sent unencrypted; set `TRACES_ALLOW_INSECURE_HTTP=1` to override.
+=======
+- Redaction (`redact@0.3.0`): object keys in tool arguments are redacted and checked like
+  values, and integer arguments of 7+ digits are checked for card numbers (and, when the
+  argument's name says so, phone and Social Security numbers).
+>>>>>>> 9a842b9 (Redact object keys and integers in tool arguments)
 
 ## 0.3.0
 

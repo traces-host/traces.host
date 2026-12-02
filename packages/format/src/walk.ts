@@ -17,6 +17,17 @@ export interface StringContext {
   field: StringField;
   /** For tool_args: the dotted key path inside the arguments object. */
   argPath?: string;
+  /**
+   * For tool_args: the string is an object key (its own path is `argPath`), not a value.
+   * The mapper's result becomes the key; collisions keep the first and suffix later ones.
+   */
+  argKey?: boolean;
+  /**
+   * For tool_args: the string is an integer argument rendered in decimal (see
+   * `MIN_MAPPED_INTEGER_DIGITS`). Returning it unchanged keeps the number; anything else
+   * replaces the number with the returned string.
+   */
+  numeric?: boolean;
   /** For tool_args/tool_result: the tool call these belong to. */
   toolCall?: ToolCallPart;
   /** Subagent nesting depth (0 = top-level). */
@@ -33,12 +44,58 @@ function indexToolCalls(messages: Message[], into = new Map<string, ToolCallPart
   return into;
 }
 
-function mapUnknown(v: unknown, path: string, fn: (s: string, path: string) => string): unknown {
-  if (typeof v === "string") return fn(v, path);
+/**
+ * Integers with at least this many digits are passed to the mapper as decimal strings (card,
+ * phone and account numbers can arrive as JSON numbers). Smaller ones (counts, line numbers,
+ * ports, timeouts) are left alone. Integers beyond 2^53 are always passed.
+ */
+export const MIN_MAPPED_INTEGER_DIGITS = 7;
+
+type ArgKind = "value" | "key" | "numeric";
+
+/** Decimal digits of an integer argument worth mapping, or null. */
+function integerText(v: number): string | null {
+  if (!Number.isInteger(v)) return null;
+  if (Number.isSafeInteger(v)) {
+    const s = String(v);
+    return s.replace(/^-/, "").length >= MIN_MAPPED_INTEGER_DIGITS ? s : null;
+  }
+  // Beyond 2^53 the value is already rounded; scan the digits it still carries.
+  return BigInt(v).toString();
+}
+
+function mapUnknown(
+  v: unknown,
+  path: string,
+  fn: (s: string, path: string, kind: ArgKind) => string,
+): unknown {
+  if (typeof v === "string") return fn(v, path, "value");
+  if (typeof v === "number") {
+    const s = integerText(v);
+    if (s === null) return v;
+    const mapped = fn(s, path, "numeric");
+    return mapped === s ? v : mapped;
+  }
   if (Array.isArray(v)) return v.map((x, i) => mapUnknown(x, `${path}[${i}]`, fn));
   if (v && typeof v === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = mapUnknown(x, path ? `${path}.${k}` : k, fn);
+    for (const [k, x] of Object.entries(v)) {
+      const childPath = path ? `${path}.${k}` : k;
+      let key = fn(k, childPath, "key");
+      // Two keys can redact to the same text: the first keeps it, later ones get "#2", "#3"…
+      if (Object.hasOwn(out, key)) {
+        let n = 2;
+        while (Object.hasOwn(out, `${key}#${n}`)) n++;
+        key = `${key}#${n}`;
+      }
+      // defineProperty keeps a literal "__proto__" key as data instead of a prototype change.
+      Object.defineProperty(out, key, {
+        value: mapUnknown(x, childPath, fn),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
     return out;
   }
   return v;
@@ -59,8 +116,14 @@ function mapPart<T extends ContentPart>(
     case "compaction":
       return { ...part, text: fn(part.text, { field: "compaction", depth }) };
     case "tool_call": {
-      const args = mapUnknown(part.arguments, "", (s, argPath) =>
-        fn(s, { field: "tool_args", argPath, toolCall: part, depth }),
+      const args = mapUnknown(part.arguments, "", (s, argPath, kind) =>
+        fn(s, {
+          field: "tool_args",
+          argPath,
+          toolCall: part,
+          depth,
+          ...(kind === "key" ? { argKey: true } : kind === "numeric" ? { numeric: true } : {}),
+        }),
       ) as Record<string, unknown>;
       return { ...part, arguments: args };
     }

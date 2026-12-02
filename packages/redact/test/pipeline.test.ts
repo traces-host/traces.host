@@ -206,6 +206,51 @@ describe("redactTrace", () => {
     expect(twice.report.counts).toEqual({});
   });
 
+  it("redacts and verifies argument keys and integer arguments", async () => {
+    const tok = ghToken();
+    const card = 4539578763621486;
+    const t = trace(
+      tool(
+        "Write",
+        "write",
+        {
+          file_path: ".env",
+          content: "A=1",
+          [tok]: "x",
+          results: { "/Users/jmarlow/code/rocket/a.ts": 1, "/workspace/project/a.ts": 2 },
+          payment: { card_number: card, amount_cents: 129_900 },
+          phone: 4155552671,
+          size: 2_147_483_648,
+          created_at: 1_764_000_000_000,
+        },
+        "ok",
+      ),
+    );
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const call = r.trace.messages[0]!;
+    const args =
+      call.role === "assistant" && call.content[0]!.type === "tool_call"
+        ? call.content[0]!.arguments
+        : {};
+    const keys = Object.keys(args);
+    expect(keys.some((k) => k.includes(tok))).toBe(false);
+    expect(keys.find((k) => k.startsWith("[REDACTED_SECRET_"))).toBeDefined();
+    // Keys are scanned, never replaced as file content (the .env write content still is).
+    expect(args.content).toBe("[REDACTED_FILE_CONTENT: .env]");
+    expect(args.file_path).toBe(".env");
+    // Rewritten keys that collide keep the first and suffix the rest.
+    expect(args.results).toEqual({ "/workspace/project/a.ts": 1, "/workspace/project/a.ts#2": 2 });
+    expect(args.payment).toEqual({
+      card_number: "[REDACTED_CREDIT_CARD_1]",
+      amount_cents: 129_900,
+    });
+    expect(args.phone).toBe("[REDACTED_PHONE_1]");
+    expect(args.size).toBe(2_147_483_648);
+    expect(args.created_at).toBe(1_764_000_000_000);
+    expect(r.report.counts.credit_card).toBe(1);
+    expect(r.blocked).toBe(false);
+  });
+
   it("emits only placeholders matched by PLACEHOLDER_RE", async () => {
     const t = trace([
       user(`a ${ghToken()} b maria@fastmail.com`),
@@ -230,6 +275,21 @@ describe("verifyTrace", () => {
       expect(x.preview).toMatch(/…\(\d+ chars\)$/);
       expect(x.field).toBe("user_text");
     }
+  });
+});
+
+describe("verifyTrace on keys and numbers", () => {
+  it("blocks secrets left in argument keys and card numbers left in integers", () => {
+    const tok = ghToken();
+    const f = verifyTrace(
+      trace(tool("Task", "other", { env: { [tok]: true }, card: 4539578763621486 }, "ok")),
+      { hints: H },
+    );
+    expect(f.map((x) => [x.category, x.field])).toEqual([
+      ["secret", "tool_args.env.ghp_…(40 chars) (key)"],
+      ["credit_card", "tool_args.card"],
+    ]);
+    for (const x of f) expect(`${x.preview} ${x.field}`).not.toContain(tok);
   });
 });
 

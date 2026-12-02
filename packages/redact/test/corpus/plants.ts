@@ -25,11 +25,13 @@ export interface Plant {
   text: string;
   /** Preferred placement. */
   where?: "user" | "assistant" | "tool_result" | "tool_args";
+  /** Tool-call arguments to plant instead of `{ file_path, content: text }` (implies tool_args). */
+  args?: Record<string, unknown>;
 }
 
 const j = (...parts: string[]) => parts.join("");
 
-type Gen = (r: Rng) => { values: string[]; text: string; where?: Plant["where"] };
+type Gen = (r: Rng) => Omit<Plant, "group" | "kind">;
 
 const pemBody = (r: Rng, lines: number) =>
   Array.from({ length: lines }, () => r.str(B64, 64)).join("\n");
@@ -321,6 +323,14 @@ export const SECRET_GENERATORS: Record<string, Gen> = {
     const v = r.mixed(32);
     return { values: [v], text: `x-api-key: ${v}` };
   },
+  token_as_key: (r) => {
+    const v = j("gh", "p_", r.mixed(36));
+    return {
+      values: [v],
+      text: `tokens keyed by value: ${v}`,
+      args: { tokens: { [v]: { scopes: ["repo"] } } },
+    };
+  },
   age_key: (r) => {
     const v = j("AGE-SECRET-", "KEY-1", r.str("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58));
     return { values: [v], text: `# created: 2026-01-01\n${v}` };
@@ -405,6 +415,26 @@ export const PII_GENERATORS: Record<string, Gen> = {
     const lat = (r.next() * 120 - 60).toFixed(5);
     const lon = (r.next() * 300 - 150).toFixed(5);
     return { values: [lat, lon], text: `{"lat": ${lat}, "lng": ${lon}}` };
+  },
+  email_as_key: (r) => {
+    const v = `${r.str(LOWER, 5)}.${r.str(LOWER, 6)}@${r.pick(["fastmail.com", "proton.me", "gmail.com"])}`;
+    return { values: [v], text: `reviewer ${v}`, args: { reviewers: { [v]: "approved" } } };
+  },
+  card_as_number: (r) => {
+    const v = luhnComplete(r.pick(["4", "51", "55"]), 16, r);
+    return { values: [v], text: `card ${v}`, args: { customer: { card_number: Number(v) } } };
+  },
+  phone_as_number: (r) => {
+    const v = `${r.pick(["415", "212", "646", "312"])}${r.int(234, 987)}${r.str(DIGITS, 4)}`;
+    return { values: [v], text: `phone ${v}`, args: { contact: { phone: Number(v) } } };
+  },
+  intl_phone_as_number: (r) => {
+    const v = `4930${r.int(2000000, 8999999)}`;
+    return { values: [v], text: `mobile ${v}`, args: { mobile: Number(v), notify: true } };
+  },
+  ssn_as_number: (r) => {
+    const v = `${r.int(100, 665)}${r.int(10, 99)}${r.int(1000, 9999)}`;
+    return { values: [v], text: `ssn ${v}`, args: { applicant: { ssn: Number(v) } } };
   },
   address: (r) => {
     const v = `${r.int(10, 9999)} ${r.pick(["Maple", "Oak", "Cedar", "Willow", "Lakeview", "Sunset"])} ${r.pick(["Street", "Avenue", "Road", "Drive", "Lane"])}`;
@@ -493,6 +523,21 @@ export const HINT_GENERATORS: Record<string, Gen> = {
   git_owner_url: () => ({
     values: ["doakesworks"],
     text: "Opened https://github.com/doakesworks/falcon-api/pull/12",
+  }),
+  path_as_key: () => ({
+    values: ["/Users/jdoakes", "jdoakes"],
+    text: "per-file results",
+    args: {
+      results: {
+        "/Users/jdoakes/code/falcon-api/src/server.ts": "ok",
+        "/Users/jdoakes/Downloads/notes.txt": "skipped",
+      },
+    },
+  }),
+  email_hint_as_key: () => ({
+    values: ["jamie.doakes@doakesworks.io"],
+    text: "assignees",
+    args: { assignees: { "jamie.doakes@doakesworks.io": { role: "owner" } } },
   }),
   deny_term: () => ({
     values: ["Project Kestrel", "project-kestrel"],

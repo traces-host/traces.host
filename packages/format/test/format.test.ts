@@ -170,6 +170,85 @@ describe("walkers", () => {
     expect(JSON.stringify(trace)).toContain("/workspace/project");
   });
 
+  it("maps argument keys and large integers, keeping numbers nothing changed", () => {
+    const seen: string[] = [];
+    const t = buildTrace({
+      agent: "codex",
+      agentVersion: null,
+      parserVersion: "p",
+      messages: [
+        {
+          role: "assistant",
+          model: null,
+          usage: null,
+          content: [
+            {
+              type: "tool_call",
+              id: "c1",
+              name: "x",
+              kind: "other",
+              arguments: {
+                "/home/ann/a": 1,
+                "~/a": 2,
+                nested: { "/home/ann/b": [4111111111111112, 123456, 1234567] },
+                big: 2 ** 60,
+                float: 12345678.5,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const out = mapTraceStrings(t, (v, ctx) => {
+      if (ctx.field !== "tool_args") return v;
+      seen.push(`${ctx.argKey ? "key" : ctx.numeric ? "num" : "val"}:${ctx.argPath}:${v}`);
+      if (ctx.argKey) return v.replace("/home/ann", "~");
+      if (ctx.numeric && v === "4111111111111112") return "[REDACTED_CREDIT_CARD_1]";
+      return v;
+    });
+    expect(seen).toEqual([
+      "key:/home/ann/a:/home/ann/a",
+      "key:~/a:~/a",
+      "key:nested:nested",
+      "key:nested./home/ann/b:/home/ann/b",
+      "num:nested./home/ann/b[0]:4111111111111112",
+      "num:nested./home/ann/b[2]:1234567",
+      "key:big:big",
+      `num:big:${(2n ** 60n).toString()}`,
+      "key:float:float",
+    ]);
+    const call = out.messages[0]!.role === "assistant" ? out.messages[0]!.content[0] : null;
+    expect(call?.type === "tool_call" && call.arguments).toEqual({
+      "~/a": 1,
+      "~/a#2": 2,
+      nested: { "~/b": ["[REDACTED_CREDIT_CARD_1]", 123456, 1234567] },
+      big: 2 ** 60,
+      float: 12345678.5,
+    });
+  });
+
+  it("keeps a literal __proto__ argument key as data", () => {
+    const args = JSON.parse('{"__proto__": {"x": 1}}') as Record<string, unknown>;
+    const t = buildTrace({
+      agent: "codex",
+      agentVersion: null,
+      parserVersion: "p",
+      messages: [
+        {
+          role: "assistant",
+          model: null,
+          usage: null,
+          content: [{ type: "tool_call", id: "c1", name: "x", kind: "other", arguments: args }],
+        },
+      ],
+    });
+    const out = mapTraceStrings(t, (v) => v);
+    const call = out.messages[0]!.role === "assistant" ? out.messages[0]!.content[0] : null;
+    expect(JSON.stringify(call?.type === "tool_call" && call.arguments)).toBe(
+      '{"__proto__":{"x":1}}',
+    );
+  });
+
   it("truncates oversized tool results with a marker", () => {
     const t = truncateToolResults(trace, 1024);
     const m = t.messages[2]!;
