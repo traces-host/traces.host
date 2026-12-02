@@ -40,9 +40,10 @@ jobs:
       - run: pnpm --filter @traces-host/web build
       - run: pnpm --filter @traces-host/worker build
       - run: pnpm --filter @traces-host/gateway build
+      - run: pnpm --filter @traces-host/errors build
       - name: Start files exist and parse
         run: |
-          for f in apps/web/.next/standalone/apps/web/server.js apps/worker/dist/index.js apps/gateway/dist/index.js; do
+          for f in apps/web/.next/standalone/apps/web/server.js apps/worker/dist/index.js apps/gateway/dist/index.js apps/errors/dist/index.js; do
             test -f "$f"
             node --check "$f"
           done

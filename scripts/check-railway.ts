@@ -45,6 +45,7 @@ export const BUILD_OUTPUTS: Record<string, string[]> = {
   web: ["apps/web/.next/standalone/apps/web/server.js"],
   worker: ["apps/worker/dist/index.js"],
   gateway: ["apps/gateway/dist/index.js"],
+  errors: ["apps/errors/dist/index.js"],
 };
 
 /** Paths that only exist after a build; a start command may point into them only via BUILD_OUTPUTS. */
