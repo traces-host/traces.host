@@ -1,8 +1,6 @@
+import type { CollectionChoice, DevicePrompt } from "@traces-host/sdk";
+import { DISCLAIMER_LINES, type TermsLinks, termsNoticeLines } from "@traces-host/sdk";
 import { Box, Text, useInput } from "ink";
-import type { DevicePrompt } from "../api/oauth.js";
-import type { CollectionChoice } from "../core/collections.js";
-import { DISCLAIMER_LINES } from "../core/disclaimer.js";
-import { type TermsLinks, termsNoticeLines } from "../core/terms.js";
 import { KeyHint, useTheme } from "./theme.js";
 
 export interface LoginState {

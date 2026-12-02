@@ -226,6 +226,41 @@ export interface NerLoadOptions {
   importNer?: () => Promise<typeof import("@traces-host/redact-ner")>;
 }
 
+export interface NerModelStatus {
+  model: NerModelInfo;
+  /** Downloaded and verified in the models directory. */
+  cached: boolean;
+}
+
+/**
+ * Which of a strength's NER models are downloaded. `available` is false when local NER can't run
+ * on this system at all (its optional dependencies are missing). Never downloads anything.
+ */
+export async function nerModelStatus(
+  strength: Strength,
+  modelsDir: string,
+  importNer: () => Promise<typeof import("@traces-host/redact-ner")> = () =>
+    import("@traces-host/redact-ner"),
+): Promise<{ available: boolean; models: NerModelStatus[] }> {
+  const info = strengthInfo(strength);
+  let mod: typeof import("@traces-host/redact-ner");
+  try {
+    mod = await importNer();
+  } catch (err) {
+    debug("redact-ner import failed:", (err as Error).message);
+    return { available: false, models: info.models.map((model) => ({ model, cached: false })) };
+  }
+  const models: NerModelStatus[] = [];
+  for (const model of info.models) {
+    let cached = false;
+    try {
+      cached = await mod.isNerModelCached(model.id, modelsDir);
+    } catch {}
+    models.push({ model, cached });
+  }
+  return { available: true, models };
+}
+
 export type NerStatus = "disabled" | "loaded" | "unavailable" | "not-downloaded" | "declined";
 
 /** Said when NER can't run: nothing downstream catches what it would have found. */

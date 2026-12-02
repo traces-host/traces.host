@@ -1,27 +1,33 @@
 import type { Me } from "@traces-host/api-contract";
 import type { AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
-import { CliError, NotLoggedInError } from "../api/errors.js";
-import { fetchMe } from "../core/auth.js";
+import type { Strength, TracesContext } from "@traces-host/sdk";
 import {
+  acceptDisclaimer,
+  acceptTerms,
   addToCollection,
   type CollectionChoice,
-  resolveWritableCollection,
-} from "../core/collections.js";
-import type { Strength } from "../core/config.js";
-import type { CliContext } from "../core/context.js";
-import { DISCLAIMER_TEXT } from "../core/disclaimer.js";
-import { type PreparedTrace, prepareTrace } from "../core/redaction.js";
-import { discover, resolveSession } from "../core/sessions.js";
-import { acceptTerms, needsTermsAcceptance, termsLinks, termsNoticeLines } from "../core/terms.js";
-import {
+  DISCLAIMER_TEXT,
   describeResult,
+  disclaimerAccepted,
+  discover,
+  fetchMe,
+  mapPool,
+  NotLoggedInError,
+  needsTermsAcceptance,
+  type PreparedTrace,
+  prepareTrace,
+  resolveSession,
+  resolveWritableCollection,
+  TracesError,
+  termsLinks,
+  termsNoticeLines,
   UPLOAD_CONCURRENCY,
   type UploadResult,
+  unchangedUpload,
   uploadPrepared,
-} from "../core/upload.js";
+} from "@traces-host/sdk";
 import { renderBar, truncate } from "../util/format.js";
-import { mapPool } from "../util/pool.js";
 import { confirm, isInteractive, StatusLine } from "../util/prompt.js";
 import { err, out } from "../util/style.js";
 import { runLogin } from "./auth.js";
@@ -53,21 +59,20 @@ interface Outcome {
 
 /** Ensures the one-time disclaimer was accepted (interactively or via --yes). */
 export async function ensureDisclaimer(
-  ctx: CliContext,
+  ctx: TracesContext,
   yes: boolean | undefined,
   quiet = false,
 ): Promise<void> {
-  const st = await ctx.state.read();
-  if (st.disclaimerAcceptedAt) return;
+  if (await disclaimerAccepted(ctx.state)) return;
   if (!yes) {
     if (!isInteractive()) {
-      throw new CliError(
+      throw new TracesError(
         "First upload: re-run with --yes to accept the disclaimer (use at your own risk; CC0 on publish).",
       );
     }
     process.stderr.write(`\n${DISCLAIMER_TEXT}\n\n`);
     if (!(await confirm("Accept and continue?", false)))
-      throw new CliError("Disclaimer not accepted; nothing was uploaded.");
+      throw new TracesError("Disclaimer not accepted; nothing was uploaded.");
   } else if (!quiet) {
     process.stderr.write(
       err.dim(
@@ -75,9 +80,7 @@ export async function ensureDisclaimer(
       ),
     );
   }
-  await ctx.state.update((s) => {
-    s.disclaimerAcceptedAt = new Date().toISOString();
-  });
+  await acceptDisclaimer(ctx.state);
 }
 
 /**
@@ -86,7 +89,7 @@ export async function ensureDisclaimer(
  * GET /me; servers that don't send `termsAccepted` don't enforce Terms, so nothing happens.
  */
 export async function ensureTermsForPublish(
-  ctx: CliContext,
+  ctx: TracesContext,
   me: Me,
   yes: boolean | undefined,
   quiet = false,
@@ -95,14 +98,14 @@ export async function ensureTermsForPublish(
   const links = termsLinks(ctx.client.origin);
   if (!yes) {
     if (!isInteractive()) {
-      throw new CliError(
+      throw new TracesError(
         "Publishing requires accepting the traces.host Terms of Service and Disclaimer; nothing was uploaded. " +
           `Run the command in a terminal to review and accept them, pass --yes to accept them, or accept them at ${links.account}.`,
       );
     }
     process.stderr.write(`\n${termsNoticeLines(links).join("\n")}\n\n`);
     if (!(await confirm("Accept the Terms and continue?", false)))
-      throw new CliError(
+      throw new TracesError(
         "Terms not accepted; nothing was published. Run without --publish to upload private drafts.",
       );
   } else if (!quiet) {
@@ -115,7 +118,7 @@ export async function ensureTermsForPublish(
   await acceptTerms(ctx.client, me.termsVersion, links);
 }
 
-async function ensureLoggedIn(ctx: CliContext, jsonMode: boolean): Promise<void> {
+async function ensureLoggedIn(ctx: TracesContext, jsonMode: boolean): Promise<void> {
   if (await ctx.auth.getToken()) return;
   if (!jsonMode && isInteractive() && (await confirm("You're not logged in. Log in now?", true))) {
     await runLogin(ctx, { browser: true });
@@ -157,12 +160,12 @@ class ProgressBlock {
 }
 
 export async function runUpload(
-  ctx: CliContext,
+  ctx: TracesContext,
   sessions: string[],
   opts: UploadOptions,
 ): Promise<number> {
   if (opts.title && sessions.length > 1)
-    throw new CliError("--title can only be used with a single session.");
+    throw new TracesError("--title can only be used with a single session.");
   await ensureLoggedIn(ctx, Boolean(opts.json));
   // Resolve the collection before any (slow) redaction work, so a typo fails fast.
   const collection: CollectionChoice | null = opts.collection
@@ -222,13 +225,11 @@ export async function runUpload(
       });
       continue;
     }
-    const prev = state.uploads[p.keyHash];
-    if (
-      prev &&
-      prev.sourceSha256 === p.sourceSha256 &&
-      !opts.force &&
-      (!opts.publish || prev.published)
-    ) {
+    const prev = unchangedUpload(p, state, {
+      publish: Boolean(opts.publish),
+      force: opts.force,
+    });
+    if (prev) {
       outcomes.push({
         session: key,
         status: "unchanged",
@@ -243,11 +244,11 @@ export async function runUpload(
   if (ready.length > 0 && opts.publish) await ensureTermsForPublish(ctx, me, opts.yes, opts.json);
   if (ready.length > 0 && opts.publish && !opts.yes) {
     if (!isInteractive())
-      throw new CliError(
+      throw new TracesError(
         "--publish needs --yes when not running interactively (publishing releases traces under CC0-1.0).",
       );
     if (!(await confirm(`Publish ${ready.length} trace(s) publicly under CC0-1.0?`, false))) {
-      throw new CliError("Not published. Run without --publish to upload private drafts.");
+      throw new TracesError("Not published. Run without --publish to upload private drafts.");
     }
   }
 

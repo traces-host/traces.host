@@ -1,10 +1,8 @@
 import type { SessionRef } from "@traces-host/parsers";
 import type { RedactionReport } from "@traces-host/redact";
+import type { DisplaySummary, PreparedTrace, UploadResult } from "@traces-host/sdk";
 import { render } from "ink-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PreparedTrace } from "../src/core/redaction.js";
-import type { DisplaySummary } from "../src/core/sessions.js";
-import type { UploadResult } from "../src/core/upload.js";
 import { App } from "../src/tui/App.js";
 import { Confirm } from "../src/tui/Confirm.js";
 import { splitPlaceholders } from "../src/tui/content.js";

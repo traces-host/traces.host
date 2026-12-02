@@ -1,22 +1,31 @@
 import { Me, ROUTES } from "@traces-host/api-contract";
 import type { AgentId } from "@traces-host/format";
 import { detectAgents } from "@traces-host/parsers";
-import { CliError } from "../api/errors.js";
+import type { LocalState, Strength, TracesContext } from "@traces-host/sdk";
+import {
+  acceptDisclaimer,
+  acceptTerms,
+  type CollectionChoice,
+  disclaimerAccepted,
+  discover,
+  fetchMe,
+  listWritableCollections,
+  loadNer,
+  login,
+  needsTermsAcceptance,
+  prepareTrace,
+  RedactionContext,
+  rememberUsername,
+  resolveWritableCollection,
+  SummaryCache,
+  sessionState,
+  strengthInfo,
+  TracesError,
+  termsLinks,
+  uploadPrepared,
+} from "@traces-host/sdk";
 import { openUrl } from "../commands/auth.js";
 import { claudeRetentionDays, retentionWarning } from "../commands/doctor.js";
-import { fetchMe, login } from "../core/auth.js";
-import {
-  type CollectionChoice,
-  listWritableCollections,
-  resolveWritableCollection,
-} from "../core/collections.js";
-import type { Strength } from "../core/config.js";
-import type { CliContext } from "../core/context.js";
-import { loadNer, prepareTrace, RedactionContext, strengthInfo } from "../core/redaction.js";
-import { discover, SummaryCache, sessionState } from "../core/sessions.js";
-import type { LocalState } from "../core/state.js";
-import { acceptTerms, needsTermsAcceptance, termsLinks } from "../core/terms.js";
-import { uploadPrepared } from "../core/upload.js";
 import type { NerReadiness, TuiDeps } from "./types.js";
 
 export interface TuiOptions {
@@ -31,7 +40,7 @@ export interface TuiOptions {
 
 /** Wires the TUI to the real filesystem, parsers, redactor and API. */
 export async function createTuiDeps(
-  ctx: CliContext,
+  ctx: TracesContext,
   opts: TuiOptions,
 ): Promise<TuiDeps & { warnings: string[]; flush(): Promise<void> }> {
   const config = await ctx.loadConfig();
@@ -46,18 +55,15 @@ export async function createTuiDeps(
     try {
       const me = await ctx.client.get(ROUTES.me, { schema: Me, timeoutMs: 5000 });
       githubUsername = me.username;
-      if (state.githubUsername !== me.username) {
-        state = await ctx.state.update((s) => {
-          s.githubUsername = me.username;
-        });
-      }
+      await rememberUsername(ctx.state, me.username);
+      state = await ctx.state.read();
     } catch {}
   })();
 
   let initialCollection: CollectionChoice | null = null;
   if (opts.collection) {
     if (!(await ctx.auth.getToken().catch(() => null)))
-      throw new CliError("--collection needs a login: run `traces login` first.");
+      throw new TracesError("--collection needs a login: run `traces login` first.");
     initialCollection = await resolveWritableCollection(ctx.client, opts.collection);
   }
 
@@ -139,16 +145,14 @@ export async function createTuiDeps(
       try {
         const me = await fetchMe(ctx.client);
         githubUsername = me.username;
-        state = await ctx.state.update((s) => {
-          s.githubUsername = me.username;
-        });
+        await rememberUsername(ctx.state, me.username);
+        state = await ctx.state.read();
       } catch {}
     },
-    disclaimerAccepted: async () => Boolean((await ctx.state.read()).disclaimerAcceptedAt),
+    disclaimerAccepted: () => disclaimerAccepted(ctx.state),
     async acceptDisclaimer() {
-      state = await ctx.state.update((s) => {
-        s.disclaimerAcceptedAt = new Date().toISOString();
-      });
+      await acceptDisclaimer(ctx.state);
+      state = await ctx.state.read();
     },
     async termsToAccept() {
       // A fresh GET /me (not the best-effort background one): errors surface instead of skipping.

@@ -1,7 +1,6 @@
+import { isDebug, TracesError } from "@traces-host/sdk";
 import { CommanderError } from "commander";
-import { CliError } from "./api/errors.js";
 import { buildProgram } from "./program.js";
-import { isDebug } from "./util/log.js";
 import { err } from "./util/style.js";
 
 async function main(): Promise<void> {
@@ -14,7 +13,7 @@ async function main(): Promise<void> {
       process.exitCode = e.exitCode;
       return;
     }
-    if (e instanceof CliError) {
+    if (e instanceof TracesError) {
       process.stderr.write(`${err.red("error:")} ${e.message}\n`);
       process.exitCode = e.exitCode;
       return;

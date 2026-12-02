@@ -43,11 +43,6 @@ export function pad(text: string, width: number, align: "left" | "right" = "left
   return align === "left" ? t + fill : fill + t;
 }
 
-/** Collapses whitespace to single spaces (for one-line titles). */
-export function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 export function renderBar(fraction: number, width: number): string {
   const f = Math.max(0, Math.min(1, fraction));
   const full = Math.round(f * width);

@@ -1,6 +1,14 @@
 import { type AgentId, LOCAL_AGENT_IDS } from "@traces-host/format";
+import {
+  createContext,
+  DEFAULT_API_URL,
+  STRENGTHS,
+  type Strength,
+  setDebug,
+  type TracesContext,
+  TracesError,
+} from "@traces-host/sdk";
 import { Command, InvalidArgumentError, Option } from "commander";
-import { CliError } from "./api/errors.js";
 import { runLogin, runLogout, runWhoami } from "./commands/auth.js";
 import {
   runConfigEdit,
@@ -15,10 +23,7 @@ import { runList } from "./commands/list.js";
 import { runPreview } from "./commands/preview.js";
 import { runPull } from "./commands/pull.js";
 import { runUpload } from "./commands/upload.js";
-import { STRENGTHS, type Strength } from "./core/config.js";
-import { type CliContext, createContext, DEFAULT_API_URL } from "./core/context.js";
-import { setDebug } from "./util/log.js";
-import { CLI_VERSION } from "./version.js";
+import { CLI_CLIENT, CLI_VERSION } from "./version.js";
 
 interface GlobalOpts {
   api?: string;
@@ -62,13 +67,18 @@ export function redactionOpts(cmd: Command, own: Partial<RedactionOpts>): Redact
 
 /** Builds the commander program. `onExitCode` receives non-zero exit codes from actions. */
 export function buildProgram(
-  opts: { onExitCode?: (code: number) => void; makeContext?: (g: GlobalOpts) => CliContext } = {},
+  opts: {
+    onExitCode?: (code: number) => void;
+    makeContext?: (g: GlobalOpts) => TracesContext;
+  } = {},
 ) {
   const setExit = opts.onExitCode ?? ((code: number) => (process.exitCode = code));
-  const ctxFor = (cmd: Command): CliContext => {
+  const ctxFor = (cmd: Command): TracesContext => {
     const g = cmd.optsWithGlobals<GlobalOpts>();
     if (g.debug) setDebug(true);
-    return opts.makeContext ? opts.makeContext(g) : createContext({ api: g.api });
+    return opts.makeContext
+      ? opts.makeContext(g)
+      : createContext({ client: CLI_CLIENT, api: g.api });
   };
 
   const program = new Command("traces")
@@ -83,7 +93,7 @@ export function buildProgram(
     .allowExcessArguments(true)
     .action(async (o: { agent?: AgentId; ner: boolean; strength?: Strength }, cmd: Command) => {
       if (cmd.args.length > 0) {
-        throw new CliError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
+        throw new TracesError(`Unknown command "${cmd.args[0]}". Run \`traces --help\` for usage.`);
       }
       const { runTui } = await import("./tui/run.js");
       await runTui(ctxFor(cmd), { agent: o.agent ?? null, ner: o.ner, strength: o.strength });
@@ -110,7 +120,7 @@ export function buildProgram(
       const o = { ...own, ...redactionOpts(cmd, own) };
       if (sessions.length === 0) {
         if (o.json || o.yes)
-          throw new CliError(
+          throw new TracesError(
             "Pass at least one session to upload non-interactively (see `traces list`).",
           );
         const { runTui } = await import("./tui/run.js");

@@ -12,8 +12,7 @@ import {
 } from "../src/api/oauth.js";
 import { AuthManager, login } from "../src/core/auth.js";
 import { CredentialStore, type OAuthCredentials } from "../src/core/credentials.js";
-import { CLI_VERSION } from "../src/version.js";
-import { formBody, json, memoryKeyring, mockFetch, tempDir } from "./helpers.js";
+import { formBody, json, memoryKeyring, mockFetch, TEST_CLIENT, tempDir } from "./helpers.js";
 
 const CLERK = "https://clerk.traces.test";
 const API = "https://traces.test";
@@ -197,7 +196,7 @@ describe("device authorization grant (RFC 8628)", () => {
     });
     const s = await store();
     const auth = new AuthManager(API, s, { env: {}, fetch, now: c.now });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     const r = await login({ client, auth, onPrompt: () => {}, sleep: c.sleep, now: c.now });
     expect(r).toEqual({ flow: "device_grant", backend: "keychain" });
     expect(await auth.getToken()).toBe("at-9");
@@ -226,7 +225,7 @@ describe("fallback device flow", () => {
     });
     const s = await store();
     const auth = new AuthManager(API, s, { env: {}, fetch, now: c.now });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     let code = "";
     const r = await login({
       client,
@@ -268,7 +267,7 @@ describe("fallback device flow", () => {
     });
     const s = await store();
     const auth = new AuthManager(API, s, { env: {}, fetch, now: c.now });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     await expect(
       login({
         client,
@@ -343,7 +342,7 @@ describe("token refresh and API errors", () => {
     const s = await store();
     await s.save(API, oauthCreds({ expiresAt: 9_000_000 }));
     const auth = new AuthManager(API, s, { env: {}, fetch, now: c.now });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     const me = await client.get<{ username: string }>("/me");
     expect(me.username).toBe("jdoe");
     const meCalls = calls.filter((r) => r.url.endsWith("/api/v1/me"));
@@ -351,7 +350,7 @@ describe("token refresh and API errors", () => {
       "Bearer old-access",
       "Bearer fresh",
     ]);
-    expect(meCalls[0]!.headers["x-traces-client"]).toBe(`cli/${CLI_VERSION} redact/0.2.0`);
+    expect(meCalls[0]!.headers["x-traces-client"]).toBe(`cli/${TEST_CLIENT.version} redact/0.2.0`);
   });
 
   it("maps 401 without a refresh path to UnauthorizedError and missing creds to NotLoggedInError", async () => {
@@ -361,7 +360,7 @@ describe("token refresh and API errors", () => {
     });
     const s = await store();
     const auth = new AuthManager(API, s, { env: {}, fetch });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     await expect(client.get("/me")).rejects.toBeInstanceOf(NotLoggedInError);
     await s.save(API, { kind: "api_key", apiKey: "ak" });
     const err = (await client.get("/me").catch((e: unknown) => e)) as Error;
@@ -377,7 +376,7 @@ describe("token refresh and API errors", () => {
         }),
     });
     const auth = new AuthManager(API, await store(), { env: { TRACES_TOKEN: "env-key" }, fetch });
-    const client = new ApiClient({ baseUrl: API, fetch, tokens: auth });
+    const client = new ApiClient({ baseUrl: API, client: TEST_CLIENT, fetch, tokens: auth });
     const err = (await client.get("/me").catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(UpgradeRequiredError);
     expect(err.message).toContain("redactor 0.1.0 has a known bug");

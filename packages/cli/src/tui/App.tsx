@@ -1,12 +1,18 @@
 import type { SessionRef } from "@traces-host/parsers";
+import type { CollectionChoice } from "@traces-host/sdk";
+import {
+  approxMb,
+  type DisplaySummary,
+  mapPool,
+  type PreparedTrace,
+  STRENGTH_INFO,
+  sessionKey,
+  TaskQueue,
+  UPLOAD_CONCURRENCY,
+} from "@traces-host/sdk";
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CollectionChoice } from "../core/collections.js";
-import { approxMb, type PreparedTrace, STRENGTH_INFO } from "../core/redaction.js";
-import { type DisplaySummary, sessionKey } from "../core/sessions.js";
-import { UPLOAD_CONCURRENCY } from "../core/upload.js";
 import { formatBytes } from "../util/format.js";
-import { mapPool, TaskQueue } from "../util/pool.js";
 import { Confirm, IDLE_TERMS, type LoginState, type TermsState } from "./Confirm.js";
 import { Pager } from "./Pager.js";
 import { Picker } from "./Picker.js";

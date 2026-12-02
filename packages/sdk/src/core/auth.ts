@@ -6,7 +6,7 @@ import {
   ROUTES,
 } from "@traces-host/api-contract";
 import type { ApiClient, FetchLike, TokenProvider } from "../api/client.js";
-import { CliError } from "../api/errors.js";
+import { TracesError } from "../api/errors.js";
 import {
   DeviceFlowError,
   type DevicePrompt,
@@ -18,6 +18,7 @@ import {
 import type { Env } from "../paths.js";
 import { debug } from "../util/log.js";
 import type { CredentialBackend, CredentialStore, StoredCredentials } from "./credentials.js";
+import type { StateStore } from "./state.js";
 
 /** Refresh access tokens this long before they expire. */
 export const REFRESH_SKEW_MS = 2 * 60_000;
@@ -143,6 +144,17 @@ export async function fetchMe(client: ApiClient): Promise<Me> {
   return client.get(ROUTES.me, { schema: Me });
 }
 
+/**
+ * Keeps the account's GitHub username in local state, where offline runs (previews, the picker's
+ * titles) use it as a redaction hint.
+ */
+export async function rememberUsername(state: StateStore, username: string): Promise<void> {
+  if ((await state.read()).githubUsername === username) return;
+  await state.update((s) => {
+    s.githubUsername = username;
+  });
+}
+
 export interface LoginDeps {
   client: ApiClient;
   auth: AuthManager;
@@ -240,7 +252,7 @@ export async function fallbackDeviceLogin(
       case "approved":
         return r.apiKey;
       default:
-        throw new CliError("Unexpected login response.");
+        throw new TracesError("Unexpected login response.");
     }
   }
 }

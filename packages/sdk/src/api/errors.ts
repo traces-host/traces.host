@@ -1,7 +1,7 @@
-import { CLI_VERSION, NPM_PACKAGE } from "../version.js";
+import type { ClientIdentity } from "../identity.js";
 
-export class CliError extends Error {
-  override name = "CliError";
+export class TracesError extends Error {
+  override name = "TracesError";
   constructor(
     message: string,
     readonly exitCode = 1,
@@ -10,7 +10,7 @@ export class CliError extends Error {
   }
 }
 
-export class ApiRequestError extends CliError {
+export class ApiRequestError extends TracesError {
   override name = "ApiRequestError";
   constructor(
     readonly status: number,
@@ -22,7 +22,7 @@ export class ApiRequestError extends CliError {
   }
 }
 
-export class NotLoggedInError extends CliError {
+export class NotLoggedInError extends TracesError {
   override name = "NotLoggedInError";
   constructor() {
     super("You're not logged in. Run `traces login` (or set TRACES_TOKEN for CI).");
@@ -42,19 +42,19 @@ export class UnauthorizedError extends ApiRequestError {
 
 export class UpgradeRequiredError extends ApiRequestError {
   override name = "UpgradeRequiredError";
-  constructor(host: string, serverMessage?: string, details?: unknown) {
+  constructor(host: string, client: ClientIdentity, serverMessage?: string, details?: unknown) {
     super(
       426,
       "upgrade_required",
-      `This version of the traces CLI (${CLI_VERSION}) is no longer accepted by ${host}` +
+      `This version of the traces CLI (${client.version}) is no longer accepted by ${host}` +
         `${serverMessage ? `: ${serverMessage}` : ""}.\n` +
-        `Upgrade with \`npm install -g ${NPM_PACKAGE}@latest\` or run \`npx ${NPM_PACKAGE}@latest\`.`,
+        `Upgrade with \`npm install -g ${client.packageName}@latest\` or run \`npx ${client.packageName}@latest\`.`,
       details,
     );
   }
 }
 
-export class NetworkError extends CliError {
+export class NetworkError extends TracesError {
   override name = "NetworkError";
   constructor(url: string, cause: unknown) {
     const c = cause as { cause?: { code?: string; message?: string }; message?: string };
@@ -87,5 +87,16 @@ export class TermsRequiredError extends ApiRequestError {
         "when asked.",
       details,
     );
+  }
+}
+
+/** An action needs the user's explicit consent first (e.g. the one-time upload disclaimer). */
+export class ConsentRequiredError extends TracesError {
+  override name = "ConsentRequiredError";
+  constructor(
+    readonly consent: "disclaimer",
+    message = "Accept the traces.host disclaimer before uploading (use at your own risk; published traces are CC0-1.0).",
+  ) {
+    super(message);
   }
 }

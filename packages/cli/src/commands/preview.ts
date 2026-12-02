@@ -2,10 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { AgentId } from "@traces-host/format";
 import { applySurrogates } from "@traces-host/redact";
-import type { Strength } from "../core/config.js";
-import type { CliContext } from "../core/context.js";
-import { prepareTrace } from "../core/redaction.js";
-import { discover, resolveSession } from "../core/sessions.js";
+import type { Strength, TracesContext } from "@traces-host/sdk";
+import { discover, prepareTrace, resolveSession } from "@traces-host/sdk";
 import { formatBytes } from "../util/format.js";
 import { StatusLine } from "../util/prompt.js";
 import { err } from "../util/style.js";
@@ -25,7 +23,7 @@ export interface PreviewOptions {
  * and exports will read with synthetic values). No network calls; works logged out.
  */
 export async function runPreview(
-  ctx: CliContext,
+  ctx: TracesContext,
   session: string,
   opts: PreviewOptions,
 ): Promise<number> {

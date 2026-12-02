@@ -7,7 +7,7 @@ import {
 } from "@traces-host/api-contract";
 import { z } from "zod";
 import type { ApiClient } from "../api/client.js";
-import { ApiRequestError, CliError } from "../api/errors.js";
+import { ApiRequestError, TracesError } from "../api/errors.js";
 
 /** A collection the user can upload into (what the TUI picker and `--collection` work with). */
 export interface CollectionChoice {
@@ -28,12 +28,12 @@ export function toChoice(c: CollectionSummary): CollectionChoice {
 }
 
 /**
- * Parses `owner/name`, a collection URL or an id. Throws a CliError explaining the accepted forms.
+ * Parses `owner/name`, a collection URL or an id. Throws a TracesError explaining the accepted forms.
  */
 export function parseCollectionArg(input: string): CollectionRef {
   const ref = parseCollectionRef(input);
   if (!ref)
-    throw new CliError(
+    throw new TracesError(
       `Not a collection: "${input}". Use owner/name, a collection URL (https://traces.host/c/owner/name) or an id.`,
     );
   return ref;
@@ -55,7 +55,7 @@ export async function resolveCollection(
     });
   } catch (err) {
     if (err instanceof ApiRequestError && (err.status === 404 || err.status === 400)) {
-      throw new CliError(
+      throw new TracesError(
         `Collection "${input}" was not found, or you can't see it. (Servers older than repo-style collections can't resolve owner/name either.)`,
       );
     }
@@ -70,7 +70,7 @@ export async function resolveWritableCollection(
 ): Promise<CollectionChoice> {
   const c = await resolveCollection(client, input);
   if (!c.role) {
-    throw new CliError(
+    throw new TracesError(
       `You can't upload into ${c.name ? `${c.owner.username}/${c.name}` : c.id}: only its owner and contributors can.`,
     );
   }

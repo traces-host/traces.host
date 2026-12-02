@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { bareVersion, CLI_VERSION, clientHeaderValue } from "../src/version.js";
+import { bareVersion, CLI_VERSION, cliClientHeader } from "../src/version.js";
 
 describe("version", () => {
   it("matches package.json and formats the client header", async () => {
     const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
     expect(CLI_VERSION).toBe(pkg.version);
-    expect(clientHeaderValue()).toMatch(/^cli\/\d+\.\d+\.\d+ redact\/\d+\.\d+\.\d+$/);
+    expect(cliClientHeader()).toMatch(/^cli\/\d+\.\d+\.\d+ redact\/\d+\.\d+\.\d+$/);
     expect(bareVersion("redact@1.2.3")).toBe("1.2.3");
   });
 

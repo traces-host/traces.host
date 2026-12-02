@@ -1,8 +1,8 @@
 import { AGENT_IDS, type AgentId } from "@traces-host/format";
 import type { SessionRef } from "@traces-host/parsers";
+import type { DisplaySummary } from "@traces-host/sdk";
 import { Box, Text, useInput } from "ink";
 import { useEffect, useMemo, useState } from "react";
-import type { DisplaySummary } from "../core/sessions.js";
 import { compactNumber, pad, relativeTime } from "../util/format.js";
 import { fuzzyScore } from "../util/fuzzy.js";
 import { AGENT_LABEL, AgentBadge, KeyHint, useTheme } from "./theme.js";

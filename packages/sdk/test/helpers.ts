@@ -4,9 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emptyHints, type IdentityHints } from "@traces-host/redact";
 import type { FetchLike } from "../src/api/client.js";
-import { type CliContext, createContext } from "../src/core/context.js";
+import { createContext, type TracesContext } from "../src/core/context.js";
 import type { Keyring } from "../src/core/credentials.js";
+import type { ClientIdentity } from "../src/identity.js";
 import { resolvePaths } from "../src/paths.js";
+
+/** The identity test contexts report (`cli/<version>` in the client header). */
+export const TEST_CLIENT: ClientIdentity = { version: "0.2.3", packageName: "@traces-host/cli" };
 
 export const FIXTURES = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 
@@ -139,7 +143,7 @@ export async function testContext(
     api?: string;
     now?: () => number;
   } = {},
-): Promise<CliContext & { dir: string }> {
+): Promise<TracesContext & { dir: string }> {
   const dir = await tempDir();
   const env = { HOME: dir, ...opts.env };
   const paths = resolvePaths(
@@ -151,6 +155,7 @@ export async function testContext(
     dir,
   );
   const ctx = createContext({
+    client: TEST_CLIENT,
     api: opts.api ?? "https://traces.test",
     env,
     fetch: opts.fetch,
