@@ -1,5 +1,6 @@
 import type { Me } from "@traces-host/api-contract";
 import type { SessionRef } from "@traces-host/parsers";
+import { REDACTOR_VERSION } from "@traces-host/redact";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ConsentRequiredError } from "../src/api/errors.js";
 import { rememberUsername } from "../src/core/auth.js";
@@ -10,12 +11,14 @@ import {
   type PreparedTrace,
   prepareTrace,
   RedactionContext,
+  type RedactionFingerprintInput,
+  redactionFingerprint,
 } from "../src/core/redaction.js";
 import { discover } from "../src/core/sessions.js";
 import { StateStore } from "../src/core/state.js";
 import { unchangedUpload } from "../src/core/upload.js";
 import { Traces } from "../src/traces.js";
-import { stageFixture, stubCollectHints, tempDir, testContext } from "./helpers.js";
+import { stageFixture, stubCollectHints, TEST_HINTS, tempDir, testContext } from "./helpers.js";
 
 const SID = "11111111-1111-4111-8111-111111111111";
 
@@ -34,11 +37,23 @@ function me(over: Partial<Me> = {}): Me {
 }
 
 describe("unchangedUpload", () => {
-  const p = { keyHash: "k", sourceSha256: "s1" };
-  const state = (published: boolean, sourceSha256 = "s1") => ({
+  const p = { keyHash: "k", sourceSha256: "s1", redactionFingerprint: "f1" };
+  const state = (
+    published: boolean,
+    sourceSha256 = "s1",
+    /** null: recorded by an older CLI, without a fingerprint. */
+    redactionFingerprint: string | null = "f1",
+  ) => ({
     version: 1 as const,
     uploads: {
-      k: { traceId: "t_1", contentSha256: "c", sourceSha256, uploadedAt: "x", published },
+      k: {
+        traceId: "t_1",
+        contentSha256: "c",
+        sourceSha256,
+        ...(redactionFingerprint === null ? {} : { redactionFingerprint }),
+        uploadedAt: "x",
+        published,
+      },
     },
     disclaimerAcceptedAt: null,
     githubUsername: null,
@@ -57,6 +72,61 @@ describe("unchangedUpload", () => {
     expect(
       unchangedUpload({ ...p, keyHash: "other" }, state(false), { publish: false }),
     ).toBeNull();
+  });
+
+  it("uploads again when the redaction settings changed", () => {
+    expect(unchangedUpload(p, state(false, "s1", "f2"), { publish: false })).toBeNull();
+    expect(unchangedUpload(p, state(true, "s1", "f2"), { publish: true })).toBeNull();
+  });
+
+  it("uploads once more when an older CLI recorded the upload without a fingerprint", () => {
+    expect(unchangedUpload(p, state(false, "s1", null), { publish: false })).toBeNull();
+    expect(unchangedUpload(p, state(true, "s1", null), { publish: true })).toBeNull();
+  });
+});
+
+describe("redactionFingerprint", () => {
+  const base: RedactionFingerprintInput = {
+    hints: { ...TEST_HINTS, projectRoot: "/Users/jdoe/proj", deny: ["Acme"], allow: [] },
+    keepProjectName: false,
+    ner: { name: "bert-base-ner", labels: ["person", "org", "location"] },
+    nerFailed: false,
+    strength: "low",
+  };
+  const fp = (over: Partial<RedactionFingerprintInput> = {}) =>
+    redactionFingerprint({ ...base, ...over });
+  const withHints = (over: Partial<RedactionFingerprintInput["hints"]>) =>
+    fp({ hints: { ...base.hints, ...over } });
+
+  it("is stable for the same inputs, whatever order the lists were collected in", () => {
+    expect(fp()).toMatch(/^[0-9a-f]{64}$/);
+    expect(fp()).toBe(fp());
+    expect(withHints({ deny: ["Acme", "Zeta"] })).toBe(withHints({ deny: ["Zeta", "Acme"] }));
+    expect(fp({ ner: { name: "bert-base-ner", labels: ["location", "org", "person"] } })).toBe(
+      fp(),
+    );
+  });
+
+  it("changes with every setting that changes the redaction", () => {
+    const changed = [
+      withHints({ deny: ["Acme", "project-falcon"] }),
+      withHints({ allow: ["my-oss-name"] }),
+      withHints({ fullNames: ["Jane Doe", "J. Doe"] }),
+      withHints({ githubUsername: "jdoe" }),
+      withHints({ projectRoot: "/Users/jdoe/other" }),
+      fp({ keepProjectName: true }),
+      fp({ strength: "high" }),
+      fp({ ner: null }),
+      fp({ ner: { name: "bert-base-ner + privacy-filter", labels: ["person"] } }),
+      fp({ nerFailed: true }),
+    ];
+    for (const f of changed) expect(f).not.toBe(fp());
+    expect(new Set(changed).size).toBe(changed.length);
+  });
+
+  it("covers the redactor version", () => {
+    expect(fp({ redactorVersion: REDACTOR_VERSION })).toBe(fp());
+    expect(fp({ redactorVersion: "redact@999.0.0" })).not.toBe(fp());
   });
 });
 
@@ -138,6 +208,35 @@ describe("Traces", () => {
       collect: stubCollectHints as never,
     });
     prepared = await prepareTrace(ref, rctx);
+  });
+
+  it("fingerprints the redaction so a deny-list change isn't skipped as unchanged", async () => {
+    const again = await prepareTrace(
+      ref,
+      new RedactionContext(DEFAULT_CONFIG, "jdoe", null, { collect: stubCollectHints as never }),
+    );
+    expect(again.redactionFingerprint).toBe(prepared.redactionFingerprint);
+    const denied = await prepareTrace(
+      ref,
+      new RedactionContext({ ...DEFAULT_CONFIG, deny: ["fixture-term"] }, "jdoe", null, {
+        collect: stubCollectHints as never,
+      }),
+    );
+    expect(denied.sourceSha256).toBe(prepared.sourceSha256);
+    expect(denied.redactionFingerprint).not.toBe(prepared.redactionFingerprint);
+
+    const store = new StateStore(`${await tempDir()}/uploads.json`);
+    await store.recordUpload(prepared.keyHash, {
+      traceId: "t_1",
+      contentSha256: prepared.contentSha256,
+      sourceSha256: prepared.sourceSha256,
+      redactionFingerprint: prepared.redactionFingerprint,
+      uploadedAt: "2026-12-01T00:00:00.000Z",
+      published: false,
+    });
+    const state = await store.read();
+    expect(unchangedUpload(again, state, { publish: false })?.traceId).toBe("t_1");
+    expect(unchangedUpload(denied, state, { publish: false })).toBeNull();
   });
 
   it("refuses to upload before the disclaimer is accepted", async () => {

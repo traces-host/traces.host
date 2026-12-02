@@ -144,8 +144,9 @@ export interface PreviousUpload {
   published: boolean;
   uploadedAt: string;
   /**
-   * The session's content is the same as then: uploading again only repeats it, unless the
-   * earlier upload was a draft and this one publishes.
+   * The session's content and the redaction settings (redactor version, NER, strength, identity
+   * hints and deny/allow lists) are the same as then: uploading again only repeats it, unless
+   * the earlier upload was a draft and this one publishes.
    */
   sameContent: boolean;
 }

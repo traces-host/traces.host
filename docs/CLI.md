@@ -151,6 +151,8 @@ Each argument can be:
 
 The CLI remembers what it uploaded. If you upload a session that hasn't changed since last time, it is skipped and reported as `unchanged`, so you can safely re-run the same command. With `--collection`, skipped sessions are still added to the collection. Use `--force` to upload anyway.
 
+A session also counts as changed when it would be redacted differently than last time: a new redactor version, a change to `deny`, `allow`, `keep_project_name`, `ner` or `strength` in `redact.toml` (or `--no-ner`/`--strength`), name detection running when it didn't before (or the reverse), or a change in the identity hints the CLI collects (your name, usernames, git identities, project path). Uploads recorded by CLIs before this check upload once more.
+
 There is one exception: `--publish` uploads a session again if its earlier upload was only a draft, so that it gets published.
 
 ### Output and exit codes

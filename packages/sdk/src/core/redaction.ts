@@ -5,6 +5,7 @@ import {
   type IdentityHints,
   type NerBackend,
   type NerEntity,
+  REDACTOR_VERSION,
   type RedactionReport,
   redactTrace,
 } from "@traces-host/redact";
@@ -135,6 +136,11 @@ export interface PreparedTrace {
   contentSha256: string;
   /** sha256 of the unredacted canonical JSON (local change detection only). */
   sourceSha256: string;
+  /**
+   * sha256 of everything besides the session that shaped the redaction (see
+   * `redactionFingerprint`). Local change detection only, never uploaded.
+   */
+  redactionFingerprint: string;
   warnings: string[];
   /** How NER loaded for this run (see RedactionContext). */
   nerStatus: NerStatus;
@@ -226,6 +232,13 @@ export async function prepareTrace(
     mode: "client",
   });
   const json = JSON.stringify(result.trace);
+  const fingerprint = redactionFingerprint({
+    hints,
+    keepProjectName: ctx.config.keep_project_name,
+    ner: ctx.ner,
+    nerFailed: result.report.riskFlags.some((f) => f.code === "ner_failed"),
+    strength: ctx.strength,
+  });
   return {
     ref,
     sessionKey: sessionKey(ref),
@@ -236,11 +249,63 @@ export async function prepareTrace(
     json,
     contentSha256: sha256Hex(json),
     sourceSha256,
+    redactionFingerprint: fingerprint,
     warnings: parsed.warnings,
     nerStatus: ctx.nerStatus,
     nerOptOut: ctx.nerOptOut,
     nerStrength: ctx.strength,
   };
+}
+
+export interface RedactionFingerprintInput {
+  /** Identity hints, including the redact.toml deny and allow lists. */
+  hints: IdentityHints;
+  keepProjectName: boolean;
+  /** The NER backend that ran, or null when NER was off. */
+  ner: Pick<NerBackend, "name" | "labels"> | null;
+  /** NER loaded but failed while redacting this trace. */
+  nerFailed: boolean;
+  strength: Strength;
+  /** Default: this build's `REDACTOR_VERSION`. */
+  redactorVersion?: string;
+}
+
+/**
+ * sha256 of the redaction inputs other than the session itself: the redactor version, the NER
+ * backend (and whether it ran), the strength, `keep_project_name` and the identity hints with
+ * the deny/allow lists. Two runs over the same session with the same fingerprint redact it the
+ * same way, so a re-upload is skipped only when both `sourceSha256` and this match. Lists are
+ * sorted so that collection order doesn't count as a change. Hints never leave the machine; this
+ * hash is kept only in the local upload state.
+ */
+export function redactionFingerprint(input: RedactionFingerprintInput): string {
+  const list = (xs: string[]) => [...new Set(xs)].sort();
+  const h = input.hints;
+  return sha256Hex(
+    JSON.stringify({
+      v: 1,
+      redactor: input.redactorVersion ?? REDACTOR_VERSION,
+      ner: input.ner
+        ? { name: input.ner.name, labels: list(input.ner.labels), failed: input.nerFailed }
+        : null,
+      strength: input.strength,
+      keepProjectName: input.keepProjectName,
+      hints: sha256Hex(
+        JSON.stringify({
+          usernames: list(h.usernames),
+          homeDirs: list(h.homeDirs),
+          hostnames: list(h.hostnames),
+          fullNames: list(h.fullNames),
+          emails: list(h.emails),
+          gitOwners: list(h.gitOwners),
+          githubUsername: h.githubUsername,
+          projectRoot: h.projectRoot,
+          deny: list(h.deny),
+          allow: list(h.allow),
+        }),
+      ),
+    }),
+  );
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   type RedactionContext,
   type RedactionSettings,
   STRENGTHS,
+  sameUploadContent,
   strengthInfo,
   type Traces,
 } from "@traces-host/sdk";
@@ -253,7 +254,7 @@ export function createRpcMethods(opts: RpcMethodsOptions): {
               traceId: previous.traceId,
               published: Boolean(previous.published),
               uploadedAt: previous.uploadedAt,
-              sameContent: previous.sourceSha256 === trace.sourceSha256,
+              sameContent: sameUploadContent(previous, trace),
             }
           : null,
       };

@@ -98,17 +98,35 @@ export class NerRequiredForPublishError extends TracesError {
 }
 
 /**
+ * Whether `prev` was uploaded from the same session content redacted the same way as `p`: both
+ * `sourceSha256` and `redactionFingerprint` match. A record without a fingerprint (written by an
+ * older CLI) never matches.
+ */
+export function sameUploadContent(
+  prev: Pick<UploadRecord, "sourceSha256" | "redactionFingerprint">,
+  p: Pick<PreparedTrace, "sourceSha256" | "redactionFingerprint">,
+): boolean {
+  return (
+    prev.sourceSha256 !== undefined &&
+    prev.sourceSha256 === p.sourceSha256 &&
+    prev.redactionFingerprint !== undefined &&
+    prev.redactionFingerprint === p.redactionFingerprint
+  );
+}
+
+/**
  * The earlier upload that uploading `p` again would only repeat, or null when it should be
- * uploaded. A session counts as unchanged when its unredacted content matches the last upload
- * (`sourceSha256`), unless `force`, or unless publishing and the last upload was only a draft.
+ * uploaded. A session counts as unchanged when its unredacted content and the redaction settings
+ * match the last upload (`sameUploadContent`), unless `force`, or unless publishing and the last
+ * upload was only a draft.
  */
 export function unchangedUpload(
-  p: Pick<PreparedTrace, "keyHash" | "sourceSha256">,
+  p: Pick<PreparedTrace, "keyHash" | "sourceSha256" | "redactionFingerprint">,
   state: LocalState,
   opts: { publish: boolean; force?: boolean },
 ): UploadRecord | null {
   const prev = state.uploads[p.keyHash];
-  if (!prev || opts.force || prev.sourceSha256 !== p.sourceSha256) return null;
+  if (!prev || opts.force || !sameUploadContent(prev, p)) return null;
   if (opts.publish && !prev.published) return null;
   return prev;
 }
@@ -253,6 +271,7 @@ export async function uploadPrepared(p: PreparedTrace, deps: UploadDeps): Promis
     traceId,
     contentSha256: p.contentSha256,
     sourceSha256: p.sourceSha256,
+    redactionFingerprint: p.redactionFingerprint,
     sourceMtimeMs: p.ref.mtimeMs,
     sourceSizeBytes: p.ref.sizeBytes,
     uploadedAt: new Date(now()).toISOString(),

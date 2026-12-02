@@ -223,6 +223,7 @@ function prepared(
     json: "{}",
     contentSha256: "c",
     sourceSha256: "s",
+    redactionFingerprint: "f".repeat(64),
     warnings: [],
     nerStatus: "loaded",
     nerOptOut: false,

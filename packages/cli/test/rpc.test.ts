@@ -235,6 +235,14 @@ describe("traces rpc: methods", () => {
 
     const again = await c.result<PrepareResult>("prepare", { session: SID, ner: false });
     expect(again.previous).toMatchObject({ traceId: "t_1", published: false, sameContent: true });
+    // Different redaction settings redact the same session differently: not a repeat.
+    const stronger = await c.result<PrepareResult>("prepare", {
+      session: SID,
+      ner: false,
+      strength: "high",
+    });
+    expect(stronger.previous).toMatchObject({ traceId: "t_1", sameContent: false });
+    await c.result("release", { prepareId: stronger.prepareId });
     await c.result("release", { prepareId: again.prepareId });
     expect(await c.call("upload", { prepareId: again.prepareId, publish: false })).toMatchObject({
       error: { data: { name: "ProtocolError" } },
