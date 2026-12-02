@@ -171,7 +171,7 @@ file itself take effect only when you run `railway config apply` again.
 
 ## Inference gateway
 
-The gateway serves free inference to the Traces Code agent (design: [AGENT_PLAN.md](AGENT_PLAN.md)
+The gateway serves free inference to the Traces Code agent (design: [AGENT_PLAN.md](plans/AGENT_PLAN.md)
 §3–§4). It starts with inference **switched off**, so deploying it changes nothing for users until
 an admin turns it on.
 

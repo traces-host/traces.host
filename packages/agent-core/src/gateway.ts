@@ -1,5 +1,5 @@
 /**
- * Gateway client (docs/AGENT_PLAN.md §3): short-lived token from web, per-request signatures,
+ * Gateway client (docs/plans/AGENT_PLAN.md §3): short-lived token from web, per-request signatures,
  * cached catalog, usage.
  */
 import {

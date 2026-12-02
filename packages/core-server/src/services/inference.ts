@@ -1,5 +1,5 @@
 /**
- * Inference configuration, limits, routing state and usage (docs/AGENT_PLAN.md §2, §4).
+ * Inference configuration, limits, routing state and usage (docs/plans/AGENT_PLAN.md §2, §4).
  *
  * Two facades over the same tables:
  * - `createInferenceAdminService`: admin CRUD (every mutation is audited) and usage reports.
@@ -7,7 +7,7 @@
  *   a config snapshot, a user's limit state, sticky routes, round-robin cursors, usage recording.
  *
  * Money is integer micro-USD everywhere; prices are USD per 1M tokens. No prompt or response
- * content is ever stored here. Credit (docs/AGENT_PLAN.md §9) is spent before the windows; its
+ * content is ever stored here. Credit (docs/plans/AGENT_PLAN.md §9) is spent before the windows; its
  * rules live in `credit.ts`.
  */
 import {

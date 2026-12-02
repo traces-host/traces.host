@@ -1,5 +1,5 @@
 /**
- * Route and key selection (docs/AGENT_PLAN.md §4.3).
+ * Route and key selection (docs/plans/AGENT_PLAN.md §4.3).
  *
  * - Reuse the session's pin while its route, provider and key are all still usable.
  * - Otherwise take the best (lowest `priority`) tier of usable routes, pick a provider by weight

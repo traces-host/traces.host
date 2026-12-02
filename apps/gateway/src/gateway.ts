@@ -97,7 +97,7 @@ export interface Gateway {
   invalidateSnapshot(): void;
 }
 
-/** Cooldowns (ms) by failure kind (docs/AGENT_PLAN.md §4.3). */
+/** Cooldowns (ms) by failure kind (docs/plans/AGENT_PLAN.md §4.3). */
 const COOLDOWN_RATE_LIMIT_MS = 30_000;
 const COOLDOWN_FAILURE_MS = 10_000;
 const COOLDOWN_UNREADABLE_KEY_MS = 5 * 60_000;
@@ -208,7 +208,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
       );
     }
     const nowMs = startedAt.getTime();
-    // Credit is spent before the windows (docs/AGENT_PLAN.md §9): while the user has any, the
+    // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while the user has any, the
     // windows don't gate the request. Recording takes the cost from credit first.
     for (const kind of state.creditMicros > 0 ? [] : WINDOW_KINDS) {
       const limit = state.limits[kind];

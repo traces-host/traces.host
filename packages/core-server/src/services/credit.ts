@@ -1,5 +1,5 @@
 /**
- * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
+ * Credit for published Traces Code traces (docs/plans/AGENT_PLAN.md §9) and credit flags (§10).
  *
  * - Earning: whenever a revision of a Traces Code trace becomes live while the trace is
  *   published, the session earns

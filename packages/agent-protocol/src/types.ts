@@ -67,7 +67,7 @@ export interface UsageWindow {
   resetsAt: string | null;
 }
 
-/** Credit earned by publishing Traces Code traces; spent before the windows (docs/AGENT_PLAN.md §9). */
+/** Credit earned by publishing Traces Code traces; spent before the windows (docs/plans/AGENT_PLAN.md §9). */
 export interface UsageCredit {
   /** Spendable (unexpired) credit, USD. */
   balanceUsd: number;

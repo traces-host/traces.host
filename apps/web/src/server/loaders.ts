@@ -67,7 +67,7 @@ const NO_CREDIT: OwnerCreditEstimates = {
 
 /**
  * Credit amounts the owner's publish / unpublish / delete dialogs show for a Traces Code trace
- * (docs/AGENT_PLAN.md §9.2), computed on the server with the same math the hooks use. Zero for
+ * (docs/plans/AGENT_PLAN.md §9.2), computed on the server with the same math the hooks use. Zero for
  * other agents and non-owners. Estimates are informational: a failure is logged and shows
  * nothing rather than breaking the page. `claimed` estimates a pending revision's tokens.
  */

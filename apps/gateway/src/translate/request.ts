@@ -1,5 +1,5 @@
 /**
- * Request-side translation (docs/AGENT_PLAN.md §4.4): the agent always sends Anthropic Messages;
+ * Request-side translation (docs/plans/AGENT_PLAN.md §4.4): the agent always sends Anthropic Messages;
  * OpenAI-compatible upstreams get the equivalent Chat Completions body. Pure functions only.
  */
 import type {

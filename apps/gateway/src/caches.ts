@@ -1,5 +1,5 @@
 /**
- * In-memory state that keeps the per-request database work small (docs/AGENT_PLAN.md §4.1).
+ * In-memory state that keeps the per-request database work small (docs/plans/AGENT_PLAN.md §4.1).
  * Everything here is per process: with several replicas each keeps its own copy, which only
  * loosens the concurrency cap and makes cooldowns per replica.
  */

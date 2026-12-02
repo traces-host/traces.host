@@ -132,7 +132,7 @@ const InferenceForm = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("clearLimits"), userId: id, username: z.string().max(100).optional() }),
   z.object({ op: z.literal("resetWindows"), userId: id, username: z.string().max(100).optional() }),
-  // Credit (docs/AGENT_PLAN.md §9-§10).
+  // Credit (docs/plans/AGENT_PLAN.md §9-§10).
   z.object({
     op: z.literal("creditSettings"),
     creditInputUsdPerMtok: optionalUsd,

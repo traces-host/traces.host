@@ -24,7 +24,7 @@ import { formatInt, formatMicros } from "@/lib/format";
 
 /**
  * Admin → Inference credit views (server-rendered): the per-user credit panel and the credit
- * flags queue (docs/AGENT_PLAN.md §9.2, §10). Actions are the client forms in inference-forms.
+ * flags queue (docs/plans/AGENT_PLAN.md §9.2, §10). Actions are the client forms in inference-forms.
  */
 
 export type UserCreditView = Awaited<ReturnType<CreditAdminService["userCredit"]>>;

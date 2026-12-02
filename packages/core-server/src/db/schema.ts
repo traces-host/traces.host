@@ -668,7 +668,7 @@ export const traceManualRedactions = pgTable("trace_manual_redactions", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
-// ---------------------------------------------------------------- inference (docs/AGENT_PLAN.md §2)
+// ---------------------------------------------------------------- inference (docs/plans/AGENT_PLAN.md §2)
 export type InferenceFormat = "anthropic" | "openai";
 export type InferenceKeyStatus = "active" | "invalid";
 export type UsageWindowKindValue = "5h" | "week";
@@ -894,7 +894,7 @@ export const inferenceUsage = pgTable(
   ],
 );
 
-// ---------------------------------------------------------------- credit (docs/AGENT_PLAN.md §9, §10)
+// ---------------------------------------------------------------- credit (docs/plans/AGENT_PLAN.md §9, §10)
 export type CreditLotSource = "earned" | "admin";
 export type CreditEventKind =
   | "earn"

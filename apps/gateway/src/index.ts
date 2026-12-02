@@ -1,5 +1,5 @@
 /**
- * traces.host inference gateway (docs/AGENT_PLAN.md §4): the agent-only `/tc/1/*` API in front
+ * traces.host inference gateway (docs/plans/AGENT_PLAN.md §4): the agent-only `/tc/1/*` API in front
  * of the admin-configured Anthropic and OpenAI-compatible upstreams. Plain `node:http`, because
  * it holds long streams and scales differently from the Next.js app.
  */

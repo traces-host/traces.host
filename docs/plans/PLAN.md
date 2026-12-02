@@ -400,7 +400,7 @@ Rate limiting is a Postgres token bucket per user and per IP on uploads, votes, 
 ## 17. Infrastructure (Railway)
 
 - Project `traces-host`, environments **staging** and **production**.
-- Services: `web` (Next.js standalone build, `node packages/core-server/scripts/migrate.ts` as the pre-deploy command), `worker` (same repo, different start command), `Postgres` (extensions `pg_trgm`, `unaccent`), `Bucket`. Infrastructure as code: [`.railway/railway.ts`](../.railway/railway.ts), Node pinned in `railpack.json`; setup steps in [DEPLOY.md](DEPLOY.md).
+- Services: `web` (Next.js standalone build, `node packages/core-server/scripts/migrate.ts` as the pre-deploy command), `worker` (same repo, different start command), `Postgres` (extensions `pg_trgm`, `unaccent`), `Bucket`. Infrastructure as code: [`.railway/railway.ts`](../../.railway/railway.ts), Node pinned in `railpack.json`; setup steps in [DEPLOY.md](../DEPLOY.md).
 - Env: Clerk keys + `CLERK_WEBHOOK_SIGNING_SECRET` + OAuth app client id (public, baked into the CLI), `DATABASE_URL`, bucket vars (`BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT`), `APP_URL`.
 - Railway buckets have **no lifecycle rules and no public access**, so: every download goes through short-lived presigned GET URLs (bucket egress is free), and the `cleanup` job deletes expired exports, orphaned `incoming/` uploads and superseded revisions.
 - Run `SELECT * FROM pg_available_extensions` on staging before relying on `pg_trgm`/`unaccent`.

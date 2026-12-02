@@ -1,5 +1,5 @@
 /**
- * Credit for published Traces Code traces (docs/AGENT_PLAN.md §9) and credit flags (§10).
+ * Credit for published Traces Code traces (docs/plans/AGENT_PLAN.md §9) and credit flags (§10).
  *
  * Both credit rates (input and output) are 10 USD per 1M counted tokens unless a test says
  * otherwise, i.e. 10 micro-USD per token, so a session the gateway served 1000 input + 200 output

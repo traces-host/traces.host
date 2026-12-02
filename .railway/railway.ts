@@ -91,7 +91,7 @@ export default defineRailway(() => {
       MIN_REDACTOR_VERSION: "0.1.0",
       ADMIN_GITHUB_IDS: preserve(),
       TRUSTED_PROXY_HOPS: "1",
-      // Inference gateway tokens (docs/AGENT_PLAN.md §3). Same secret as the gateway's.
+      // Inference gateway tokens (docs/plans/AGENT_PLAN.md §3). Same secret as the gateway's.
       AGENT_TOKEN_SECRET: preserve(),
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
       GATEWAY_URL: "https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}",
