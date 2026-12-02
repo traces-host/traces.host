@@ -37,7 +37,7 @@ A few agent-specific notes:
 
 - **OpenCode and Traces Code** store sessions in SQLite, which the CLI reads with Node's built-in `node:sqlite` (Node 22.13 or newer). On older Node versions these two agents are skipped without an error. `traces doctor` shows which agents were found.
 - **Claude Code deletes old sessions.** By default it removes transcripts after 30 days (`cleanupPeriodDays`). If you want to share older work, raise the limit in `~/.claude/settings.json`, for example `"cleanupPeriodDays": 365`. `traces doctor` and the picker both warn you when the limit is 30 days or less.
-- **Traces Code** never uploads anything itself. A session and all its subagents upload as one trace, and a session that is still running uploads as of its last finished step. See [Traces Code](TRACES_CODE.md).
+- **Traces Code** never uploads anything by itself. `/traces upload` and `/traces publish` inside it run this CLI, and you can also upload its sessions here like any other agent's. A session and all its subagents upload as one trace, and a session that is still running uploads as of its last finished step. See [Traces Code](TRACES_CODE.md).
 
 ## Signing in
 
@@ -344,6 +344,18 @@ Upgrade with `npm install -g @traces-host/cli@latest` or run `npx @traces-host/c
 ```
 
 `npx @traces-host/cli@latest` always runs the newest version.
+
+## Using traces from other tools
+
+`traces rpc` lets another program drive the CLI: it reads JSON-RPC 2.0 requests on stdin and writes responses on stdout, one JSON object per line. Traces Code uses it for `/traces upload` and `/traces publish`. It is a machine interface, not something to type in a terminal.
+
+Through it, a program can check the sign-in and start one, find a session, redact it, show you the redaction report and upload exactly what you reviewed. The rules are the same as in the picker:
+
+- Redaction runs in the CLI, on your computer, with your `redact.toml` and NER models. Only a summary goes back to the calling program: the redacted title, the redaction counts and risk flags, and short redacted previews of anything that blocks the upload. The trace itself never does.
+- Nothing uploads until you've accepted the disclaimer, and publishing needs the current Terms. The calling program must ask you; `--yes` doesn't apply.
+- NER models download only when the calling program asks for it, after asking you.
+
+`traces rpc` uses the same sign-in, settings, upload history and `--api` as the rest of the CLI. The protocol is defined in [`packages/cli-protocol`](https://github.com/traces-host/traces.host/tree/main/packages/cli-protocol); it needs CLI 0.3.0 or newer.
 
 ## Troubleshooting
 

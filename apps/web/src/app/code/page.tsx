@@ -85,12 +85,12 @@ const FEATURES: { title: string; body: ReactNode }[] = [
     title: "Your sessions stay local",
     body: (
       <>
-        Traces Code never uploads anything by itself. Sessions stay on your computer until you
-        upload one with the{" "}
+        Traces Code never uploads anything by itself. Sessions stay on your computer until you run{" "}
+        <Code>/traces upload</Code>, which hands the session to your installed{" "}
         <Link href="/docs/cli" className={link}>
           traces CLI
         </Link>
-        , which redacts it on your machine and saves it as a private draft for you to review.
+        . It redacts it on your machine and saves it as a private draft for you to review.
       </>
     ),
   },
@@ -306,7 +306,9 @@ export default async function TracesCodePage() {
             title={<span className="text-xl tracking-tight">Share a session</span>}
             description={
               <>
-                <Code>/traces</Code> prints this command for the current session.
+                Run <Code>/traces upload</Code> or <Code>/traces publish</Code> in Traces Code, with
+                the traces CLI installed. Or upload from a terminal: <Code>/traces</Code> prints the
+                command for the current session.
               </>
             }
           />

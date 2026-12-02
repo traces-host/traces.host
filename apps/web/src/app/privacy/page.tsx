@@ -137,8 +137,9 @@ export default function PrivacyPage() {
           policies.
         </li>
         <li>
-          Traces Code does not upload your sessions. They stay on your computer unless you upload
-          them yourself with the CLI, which redacts them and uploads a private draft first.
+          Traces Code does not upload your sessions by itself. They stay on your computer unless you
+          upload one with the CLI, either yourself or by asking Traces Code to (
+          <code>/traces upload</code>), and the CLI redacts it and uploads a private draft first.
         </li>
         <li>
           Publishing a Traces Code trace can earn usage credit. We keep a record of credit and
@@ -717,10 +718,14 @@ export default function PrivacyPage() {
         <li>
           <strong>Sessions stay local.</strong> Traces Code stores your sessions, including your
           prompts and its replies, in its own database on your computer.{" "}
-          <strong>It does not upload them to traces.host.</strong> A session only reaches
-          traces.host if you upload it yourself with the <code>traces</code> CLI, which redacts it
-          on your computer and uploads it as a private draft first, as for any other agent (see{" "}
-          <a href="#cli">section 5</a>). Publishing remains your choice.
+          <strong>It does not upload them to traces.host by itself.</strong> A session only reaches
+          traces.host if you upload it with the <code>traces</code> CLI, which redacts it on your
+          computer and uploads it as a private draft unless you choose to publish it, as for any
+          other agent (see <a href="#cli">section 5</a>). You can run the CLI yourself, or ask
+          Traces Code to run your installed CLI with <code>/traces upload</code> or{" "}
+          <code>/traces publish</code>. Traces Code then shows you the redaction report and asks you
+          to confirm before the CLI uploads anything; Traces Code itself never sends the session.
+          Publishing remains your choice.
         </li>
         <li>
           <strong>Local storage.</strong> The agent keeps its traces.host API key, settings and

@@ -1,6 +1,37 @@
 # traces SDK and publishing from Traces Code: plan
 
-Status: proposed (2026-12-01). Not published on the site (only entries in `apps/web/src/lib/docs` are).
+Status: implemented (2026-12-01), as one PR with one commit per step in §11. Not published on the site (only
+entries in `apps/web/src/lib/docs` are). The plan below is kept as approved; where the code differs, the next section
+says how, and the code and package READMEs are the reference.
+
+### Differences as built
+
+- **SDK layout.** `packages/sdk` keeps the CLI's `src/api`, `src/core` and `src/util` folders instead of flattening
+  them. The errors stay in `src/api/errors.ts`. The client identity (`ClientIdentity { version, packageName }`,
+  `src/identity.ts`) is a required option of `ApiClient` and `createContext`, and `UpgradeRequiredError` builds its
+  upgrade text from it.
+- **SDK entry.** `createTraces(opts)` returns a `Traces` class with flat methods (`authStatus`, `login`,
+  `resolveSession`, `redactionSettings`, `nerStatus`, `redactionContext`, `prepare`, `disclaimerAccepted`,
+  `termsToAccept`, `acceptTerms`, `unchangedUpload`, `upload`, …) rather than nested namespaces. The lifted helpers
+  are `unchangedUpload` (`core/upload.ts`), `rememberUsername` (`core/auth.ts`), `core/consent.ts` and
+  `nerModelStatus` (`core/redaction.ts`). `upload` throws `ConsentRequiredError` until the disclaimer is accepted.
+- **Protocol.** `prepare` returns `previous: { traceId, published, uploadedAt, sameContent, … } | null` instead of
+  `unchanged`, so the client applies the "unchanged" rule itself (agent-core's `isUnchanged`). `upload` takes no
+  `force`; it always uploads the prepared bytes. `sessions.resolve` returns `messageCount` and `updatedAt` instead of
+  `lastUpload`. `redaction.status` also returns `available` and `detects`. Requests pipelined right after
+  `initialize` wait for it rather than failing. See `packages/cli-protocol/src/index.ts`.
+- **CLI.** `runRpcServer({ input, output, handlers, onClose })` is generic; `createRpcMethods({ traces, cliVersion })`
+  builds the handlers. Prepared traces expire after 30 minutes. `traces rpc` is `src/commands/rpc.ts`.
+- **agent-core.** `TracesCli.connect({ transport, client, logger })` replaces `TracesCliClient.start()`, with one
+  generic `request(method, params, { signal, timeoutMs, onProgress, onAuthPrompt })`. `LineTransport` and the
+  `LineQueue` helper live in `src/cli/client.ts`. `describe.ts` exports `parseTracesCommand`, `reviewLines`,
+  `blockedMessage`, `progressMessage`, `downloadQuestion`, `resultMessage` and `isUnchanged`.
+- **Fork.** `upload.ts` exposes `TracesUpload.make(...)` returning `{ start(sessionID, publish) }`. The Terms are a
+  separate form shown only when publishing and the account still has Terms to accept, instead of a `when` field on
+  the review form (external fields can't take `when`). Progress toasts are throttled to one every 1.5 s or on a phase
+  change, inside `upload.ts`; `status.ts` is unchanged. The `/traces` status toast only checks whether the CLI is
+  on PATH (it doesn't start it), so it stays instant; it then names `/traces upload` and `/traces publish`, or the
+  install command.
 
 ## 1. Goal
 
@@ -214,7 +245,7 @@ truncated by the redactor) cross the pipe; trace content never does.
 - Fork: `node apps/agent/scripts/check.mjs` (typecheck and lint of the overlay in the prepared tree). No browser,
   binary or end-to-end runs.
 
-## 11. Order of work (one PR each, every step green on its own)
+## 11. Order of work (one commit each, every step green on its own)
 
 1. Extract `@traces-host/sdk` (a pure refactor; CLI behavior and output identical).
 2. `@traces-host/cli-protocol` and `traces rpc` (CLI 0.3.0).
