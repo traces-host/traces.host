@@ -131,7 +131,7 @@ Railway, and apply leaves it alone.
 | `CLERK_SECRET_KEY`                  | web     | yes                                        |
 | `CLERK_WEBHOOK_SIGNING_SECRET`      | web     | yes                                        |
 | `CLERK_FRONTEND_API`                | web     | yes, e.g. `https://clerk.traces.host`      |
-| `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk)     |
+| `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk). OAuth tokens from any other client are rejected, and all of them while it's unset; a wrong value locks out device-grant users |
 | `ADMIN_GITHUB_IDS`                  | web     | no                                         |
 | `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
 | `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
@@ -414,7 +414,9 @@ In the Clerk dashboard, for each environment's Clerk instance:
 5. **Optional, CLI device grant:** create a public OAuth application ("traces CLI") with the
    device authorization grant enabled. Put its client id in `CLERK_OAUTH_CLIENT_ID` and set
    `CLERK_DEVICE_GRANT` to `true` in the file. Until then the CLI uses the fallback page at
-   `/cli/device`.
+   `/cli/device`. Web accepts OAuth access tokens only from that client and only with the
+   `profile` scope, so double-check the value: a wrong or missing `CLERK_OAUTH_CLIENT_ID` signs
+   out every device-grant user (API keys from the fallback page keep working).
 
 ## Not verified yet
 

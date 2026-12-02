@@ -25,13 +25,31 @@ async function clerkIdentity(): Promise<{ clerkUserId: string; via: AuthVia } | 
     case "session_token":
       return a.userId ? { clerkUserId: a.userId, via: "session_token" } : null;
     case "oauth_token":
-      return a.userId ? { clerkUserId: a.userId, via: "oauth_token" } : null;
+      return a.userId && isTracesCliOAuthToken(a)
+        ? { clerkUserId: a.userId, via: "oauth_token" }
+        : null;
     case "api_key":
       // Organization-scoped keys have no user: traces.host only accepts user API keys.
       return a.userId ? { clerkUserId: a.userId, via: "api_key" } : null;
     default:
       return null;
   }
+}
+
+/** The scope every traces CLI access token carries (the CLI requests `profile email offline_access`). */
+const REQUIRED_OAUTH_SCOPE = "profile";
+
+/**
+ * Accepts an OAuth access token only when it was issued to the traces CLI's Clerk OAuth app
+ * (CLERK_OAUTH_CLIENT_ID) with the profile scope. Tokens from any other OAuth app of the Clerk
+ * instance are rejected, and so is every OAuth token while CLERK_OAUTH_CLIENT_ID is unset
+ * (docs/plans/BETA_READINESS_PLAN.md W6).
+ */
+function isTracesCliOAuthToken(a: { clientId: string | null; scopes: string[] | null }): boolean {
+  const expected = webEnv().CLERK_OAUTH_CLIENT_ID.trim();
+  return (
+    expected !== "" && a.clientId === expected && (a.scopes ?? []).includes(REQUIRED_OAUTH_SCOPE)
+  );
 }
 
 /**

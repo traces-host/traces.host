@@ -10,7 +10,16 @@ interface Identity {
   tokenType: TokenType;
   userId: string | null;
   orgId?: string | null;
+  /** OAuth tokens: the Clerk OAuth app that issued the token, and its scopes. */
+  clientId?: string | null;
+  scopes?: string[] | null;
 }
+
+/** What the traces CLI's OAuth tokens carry (CLERK_OAUTH_CLIENT_ID in vitest.config.ts). */
+export const CLI_OAUTH = {
+  clientId: "oauth_client_test",
+  scopes: ["profile", "email", "offline_access"],
+};
 
 let identity: Identity | null = null;
 
@@ -18,7 +27,18 @@ let identity: Identity | null = null;
 export const clerkUsers = new Map<string, Record<string, unknown>>();
 
 export function signInAs(clerkUserId: string | null, tokenType: TokenType = "session_token") {
-  identity = clerkUserId === null ? null : { tokenType, userId: clerkUserId };
+  identity =
+    clerkUserId === null
+      ? null
+      : { tokenType, userId: clerkUserId, ...(tokenType === "oauth_token" ? CLI_OAUTH : {}) };
+}
+
+/** An OAuth access token with a chosen issuing app and scopes. */
+export function signInWithOAuth(
+  clerkUserId: string,
+  token: { clientId: string | null; scopes: string[] | null },
+) {
+  identity = { tokenType: "oauth_token", userId: clerkUserId, ...token };
 }
 
 export function signInWithOrgKey(orgId: string) {
@@ -39,6 +59,8 @@ export const auth = vi.fn(async (opts?: { acceptsToken?: readonly string[] }) =>
     tokenType: identity.tokenType,
     userId: identity.userId,
     orgId: identity.orgId ?? null,
+    clientId: identity.clientId ?? null,
+    scopes: identity.scopes ?? null,
   };
 });
 
