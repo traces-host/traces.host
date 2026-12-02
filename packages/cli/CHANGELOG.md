@@ -10,6 +10,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 - A rejected login now says to run `traces login` again, or, when `TRACES_TOKEN` is set, to
   replace that key (`traces login` can't override it). API keys from `traces login` now expire
   (90 days unless the server says otherwise).
+- Published from GitHub Actions with npm provenance (trusted publishing), so npm shows which commit and
+  workflow built each release.
 
 ## 0.3.0
 

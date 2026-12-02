@@ -26,6 +26,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/agent-protocol` | Shared by Traces Code and the gateway: request signing, gateway tokens, session keys, wire types |
 | `packages/agent-core` | Traces Code's sign-in and gateway client, bundled into the agent |
 | `scripts/` | Repo checks and ops scripts: `check-railway.ts` (offline checks on `.railway/railway.ts`, run in CI), `railway-apply.mjs` (the only way to apply that file) |
+| `packages/release-tools` | The release flow for the two npm packages (release PRs, CI publishing); used by their `scripts/release.mjs` ([README](packages/release-tools/README.md)) |
 | `ops/backup` | Off-site backup job (Dockerfile, `run.sh`) and the restore drill (`verify.mjs`); see [RUNBOOK](docs/RUNBOOK.md) |
 | `docs/` | Public docs, served at `/docs` and combined at `/docs/llms.txt`: [GETTING_STARTED](docs/GETTING_STARTED.md), [CLI](docs/CLI.md), [REVIEWING](docs/REVIEWING.md), [REDACTION](docs/REDACTION.md), [COLLECTIONS](docs/COLLECTIONS.md), [TRACES_CODE](docs/TRACES_CODE.md), [FORMAT](docs/FORMAT.md), [API](docs/API.md). Internal: [DEPLOY](docs/DEPLOY.md), [RUNBOOK](docs/RUNBOOK.md). Past implementation plans are archived in [docs/plans](docs/plans/README.md). A new public page also needs an entry in `apps/web/src/lib/docs.ts`. |
 

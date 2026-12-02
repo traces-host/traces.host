@@ -287,9 +287,13 @@ and build tags are ignored, so `0.3.0-beta.1` and source runs reporting `0.0.0-l
 
 The minimum is `0.1.0`, the first release on npm (`@traces-host/code`). Source runs report
 `0.0.0-local`, so they get 426 from deployed environments; run them against a local stack, whose
-`.env.example` files keep `MIN_AGENT_VERSION=0.0.0`. Releasing a new agent version is
-`pnpm --filter @traces-host/agent release` (see `apps/agent/README.md`); raise the minimum only
-after that version is on npm.
+`.env.example` files keep `MIN_AGENT_VERSION=0.0.0`. A new agent version is released through a
+release PR (`pnpm --filter @traces-host/agent release prepare <bump>`) and published by
+`.github/workflows/release-agent.yml` after the owner approves the `release` environment (see
+[AGENTS.md §5](../AGENTS.md#5-versions-and-releases) and
+[packages/release-tools](../packages/release-tools/README.md), which also lists the one-time GitHub
+and npm setup). Raise `MIN_AGENT_VERSION` only after the CI publish succeeds and npm's `latest`
+shows that version; the same goes for `MIN_CLI_VERSION` and `release-cli.yml`.
 
 ## Error tracker
 
