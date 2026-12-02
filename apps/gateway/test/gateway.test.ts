@@ -937,6 +937,99 @@ describe("routing, stickiness and failover", () => {
     expect(h.upstream.calls.at(-1)!.url).toBe("https://backup.test/v1/messages");
   });
 
+  it("fails over on 404, benches the route and keeps other sessions off it", async () => {
+    await seedAnthropic(2, "Primary", "https://primary.test/v1");
+    const second = await seedAnthropic(1, "Backup", "https://backup.test/v1");
+    await h.t.services.inferenceAdmin.upsertRoute(h.admin, {
+      modelId: "claude-x",
+      providerId: second.provider.id,
+      upstreamModel: "claude-backup",
+      priority: 1,
+    });
+    h.upstream.handler = (c) =>
+      c.url.startsWith("https://primary.test")
+        ? new Response(JSON.stringify({ error: { message: "model: claude-up not found" } }), {
+            status: 404,
+          })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const res = await h.infer(inferBody(), { session: await session("ses_404") });
+    expect(res.status).toBe(200);
+    await res.text();
+    // The primary's second key isn't tried: the route itself is benched.
+    expect(h.upstream.calls.map((c) => c.url)).toEqual([
+      "https://primary.test/v1/messages",
+      "https://backup.test/v1/messages",
+    ]);
+    await (await h.infer(inferBody(), { session: await session("ses_other") })).text();
+    expect(h.upstream.calls.map((c) => c.url).slice(2)).toEqual([
+      "https://backup.test/v1/messages",
+    ]);
+    // Five minutes later the route is tried again.
+    h.t.clock.advance(5 * 60_000 + 1);
+    await (await h.infer(inferBody(), { session: await session("ses_later") })).text();
+    expect(h.upstream.calls[3]!.url).toBe("https://primary.test/v1/messages");
+  });
+
+  it("fails over on 402, benching the key for five minutes", async () => {
+    const { keys } = await seedAnthropic(2);
+    h.upstream.handler = (c) =>
+      c.headers["x-api-key"] === keys[0]!.apiKey
+        ? new Response(JSON.stringify({ error: { message: "credit balance too low" } }), {
+            status: 402,
+          })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    for (const s of ["ses_a", "ses_b", "ses_c"]) {
+      const res = await h.infer(inferBody(), { session: await session(s) });
+      expect(res.status).toBe(200);
+      await res.text();
+      await h.gw.idle();
+    }
+    // Only the first request reaches the empty key; later ones skip it while it cools down.
+    expect(h.upstream.keysUsed()).toEqual([
+      keys[0]!.apiKey,
+      keys[1]!.apiKey,
+      keys[1]!.apiKey,
+      keys[1]!.apiKey,
+    ]);
+  });
+
+  it("fails over on 408, 409 and 410", async () => {
+    await seedAnthropic(4);
+    const statuses = [408, 409, 410];
+    h.upstream.handler = (c) => {
+      const status = statuses.shift();
+      return status
+        ? new Response("{}", { status })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    };
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(h.upstream.calls).toHaveLength(4);
+  });
+
+  it("scrubs the upstream model, hosts and request ids from errors sent to the agent", async () => {
+    await seedAnthropic(2, "Anth", "https://api.anth.test/v1");
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message:
+              "claude-up: messages.1.content: bad block (see https://docs.anth.test/errors; request_id: req_011CabcDEF123 via gw.provider.com)",
+          },
+        }),
+        { status: 400 },
+      );
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(400);
+    expect((await errorBody(res)).error.message).toBe(
+      "claude-x: messages.1.content: bad block (see [url] request_id: [id] via [host])",
+    );
+    expect(h.upstream.calls).toHaveLength(1);
+  });
+
   it("fails over when upstream headers don't arrive in time", async () => {
     await h.close();
     h = await createHarness({ upstreamHeadersTimeoutMs: 20 });

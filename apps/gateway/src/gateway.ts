@@ -38,7 +38,7 @@ import {
   type StreamTransform,
   type UsageStatus,
 } from "./relay.js";
-import { createAttemptPlanner, type Target } from "./routing.js";
+import { createAttemptPlanner, routeCooldownKey, type Target } from "./routing.js";
 import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
 import { estimateInputTokens, OutputMeter, settleUsage } from "./translate/estimate.js";
 import { sanitizeAnthropicRequest } from "./translate/request.js";
@@ -51,6 +51,7 @@ import {
   discard,
   filterAnthropicBeta,
   retryAfterMs,
+  sanitizeUpstreamMessage,
   upstreamErrorMessage,
 } from "./upstream.js";
 
@@ -105,6 +106,10 @@ export interface Gateway {
 const COOLDOWN_RATE_LIMIT_MS = 30_000;
 const COOLDOWN_FAILURE_MS = 10_000;
 const COOLDOWN_UNREADABLE_KEY_MS = 5 * 60_000;
+/** A key out of credit (402) or a route whose model the upstream doesn't know (404). */
+const COOLDOWN_UNAVAILABLE_MS = 5 * 60_000;
+/** Request-level 4xx statuses another key or provider may well serve (G6); no cooldown. */
+const FAILOVER_STATUSES = new Set([408, 409, 410]);
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
 /** Non-streaming upstream bodies are buffered; anything larger is an upstream bug. */
 const MAX_UPSTREAM_JSON_BYTES = 64 * 1024 * 1024;
@@ -443,14 +448,36 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.warn({ ...log, httpStatus: status }, "upstream error; failing over");
         continue;
       }
+      if (status === 402) {
+        // Out of credit with that provider: an admin has to top it up.
+        discard(res);
+        cooldowns.set(target.key.id, COOLDOWN_UNAVAILABLE_MS);
+        logger.error({ ...log, httpStatus: status }, "upstream key out of credit; failing over");
+        continue;
+      }
+      if (status === 404) {
+        // The provider doesn't serve this upstream model (retired or misnamed): bench the route.
+        discard(res);
+        cooldowns.set(routeCooldownKey(model.id, target.provider.id), COOLDOWN_UNAVAILABLE_MS);
+        logger.error({ ...log, httpStatus: status }, "upstream model not found; failing over");
+        continue;
+      }
+      if (FAILOVER_STATUSES.has(status)) {
+        discard(res);
+        logger.warn({ ...log, httpStatus: status }, "upstream refused the request; failing over");
+        continue;
+      }
 
       // Any other 4xx is about the request itself (too long, bad parameter): another key or
-      // provider would say the same, so the upstream's message goes back to the agent.
+      // provider would say the same, so the upstream's message goes back to the agent, scrubbed
+      // of the upstream model name, hosts and request ids.
       const message = await upstreamErrorMessage(res);
       done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
       return errorResponse(
         "bad_request",
-        message ?? `Upstream rejected the request (HTTP ${status})`,
+        message
+          ? sanitizeUpstreamMessage(message, target.route, target.provider)
+          : `Upstream rejected the request (HTTP ${status})`,
         {},
         status,
       );

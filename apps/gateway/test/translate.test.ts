@@ -21,7 +21,11 @@ import {
   mapFinishReason,
 } from "../src/translate/response.js";
 import type { AnthropicRequest, ChatChunk } from "../src/translate/types.js";
-import { ANTHROPIC_BETA_ALLOWLIST, filterAnthropicBeta } from "../src/upstream.js";
+import {
+  ANTHROPIC_BETA_ALLOWLIST,
+  filterAnthropicBeta,
+  sanitizeUpstreamMessage,
+} from "../src/upstream.js";
 
 describe("Anthropic → Chat request", () => {
   const conversation: AnthropicRequest = {
@@ -1189,5 +1193,29 @@ describe("usage estimates", () => {
         meteredOutput: 50,
       }),
     ).toEqual({ tokens: later, estimated: false });
+  });
+});
+
+describe("upstream error messages", () => {
+  const route = { modelId: "claude-x", upstreamModel: "anthropic/claude-up.v2" };
+  const provider = { baseUrl: "https://llm.internal-gw.example:8443/v1" };
+
+  it("swaps the upstream model for the public id and strips hosts, URLs and ids", () => {
+    expect(
+      sanitizeUpstreamMessage(
+        "Anthropic/Claude-Up.V2 rejected: llm.internal-gw.example:8443 said no (10.0.3.7:443, trace 3f2b8c1e-9a4d-4b7e-8c21-0d9e6f5a4b3c, x-request-id=abc123def456)",
+        route,
+        provider,
+      ),
+    ).toBe("claude-x rejected: [host] said no ([host], trace [id], x-request-id=[id])");
+  });
+
+  it("keeps request paths the agent needs and caps the length", () => {
+    expect(
+      sanitizeUpstreamMessage("messages.1.content.0.text: field required", route, provider),
+    ).toBe("messages.1.content.0.text: field required");
+    const long = sanitizeUpstreamMessage("x".repeat(2000), route, provider);
+    expect(long).toHaveLength(500);
+    expect(long.endsWith("…")).toBe(true);
   });
 });
