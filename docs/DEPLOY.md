@@ -13,6 +13,7 @@ CLI creates or updates an environment to match that file.
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
 | `errors-postgres` | Railway Postgres        | the error tracker's issues and events only                    |
 | `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
+| `backup`   | this repo, `ops/backup/Dockerfile`, cron | off-site copy of Postgres and the bucket ([RUNBOOK.md](RUNBOOK.md)); declared once `BACKUP_CRON_SCHEDULE` is set |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
@@ -23,7 +24,22 @@ Use two environments, **staging** and **production**. The same file describes bo
 
 The file owns the whole environment: a resource that is not in it is **deleted** by
 `railway config apply`, and variables are managed (a literal value changed in the dashboard is
-reverted on the next apply). Always run `plan` before `apply`.
+reverted on the next apply).
+
+**Apply only through [`scripts/railway-apply.mjs`](../scripts/railway-apply.mjs)**, never with a
+bare `railway config apply`. The script refuses unless the working tree is clean and `HEAD` is
+`origin/main` (so an uncommitted edit in some worktree can't be applied), pins the plan with
+`railway config plan --out`, refuses any plan that creates or destroys a bucket, database or
+volume unless each is named with `--allow=<name>`, and then applies exactly the pinned plan
+(`railway config apply --plan`):
+
+```sh
+node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
+node scripts/railway-apply.mjs --environment staging             # then apply (asks to confirm)
+```
+
+`--yes` and `--confirm-destructive` are passed through to `railway config apply`. Restores,
+backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
 
 ## What the file sets
 
@@ -128,6 +144,7 @@ Railway, and apply leaves it alone.
 | `ERRORS_SESSION_TTL_HOURS`          | errors  | for tracker sign-in (owner value)          |
 | `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
 | `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
+| `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | yes, once the `backup` service is declared ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
@@ -149,9 +166,10 @@ them. After a change, watch the logs for `57014` (statement cancelled) and `55P0
 
 ## First-time setup
 
-Needs the Railway CLI (5.42.1 or newer) and `pnpm install` (the file imports the `railway`
-package, a root dev dependency). Railway's GitHub app must have access to the repo. Run from the
-repo root:
+Needs the Railway CLI (5.42.1 or newer for the file; `scripts/railway-apply.mjs` also needs
+`config plan --out` and `config apply --plan`, which 5.77.1 has) and `pnpm install` (the file
+imports the `railway` package, a root dev dependency). Railway's GitHub app must have access to
+the repo. Run from the repo root:
 
 1. Link the project and create the environment if it does not exist:
 
@@ -160,16 +178,18 @@ repo root:
    railway environment new staging
    ```
 
-2. Preview, then create everything:
+2. Preview, then create everything. Creating the database and the bucket is exactly what the
+   apply guard refuses by default, so name them:
 
    ```sh
-   railway config plan  --environment staging
-   railway config apply --environment staging
+   node scripts/railway-apply.mjs --environment staging --dry-run
+   node scripts/railway-apply.mjs --environment staging --allow=Postgres,traces-blobs,errors-postgres
    ```
 
    Expect `7 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`, `errors-postgres`,
-   `errors`) and nothing to destroy.
-   The services start building as soon as they exist.
+   `errors`) and nothing to destroy; name `errors-postgres` in `--allow` too. The services start
+   building as soon as they exist. The `backup` service is added once its schedule is set
+   ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)).
 
 3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
    `GATEWAY_URL` are built from them, and web and the worker refuse to start while `APP_URL` is
@@ -210,8 +230,8 @@ repo root:
    Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
    enqueue processing after the worker has started once and created the `pgboss` schema.
 
-After setup, a push to `main` redeploys the services whose watch paths match, once CI passes. Changes to the
-file itself take effect only when you run `railway config apply` again.
+After setup, a push to `main` redeploys the services whose watch paths match, once CI passes.
+Changes to the file itself take effect only when you run `node scripts/railway-apply.mjs` again.
 
 ## Inference gateway
 
@@ -375,9 +395,10 @@ The same steps with `--environment production`, plus:
   2. Create a bucket under a new name, `railway bucket create <name> --region iad --environment
      <env>`, and pass that name to `bucket(...)` in the file. The old name keeps resolving to
      the deleted bucket.
-  3. `railway config plan` should now show only the bucket variables changing and nothing to
-     add. Apply it, and check that `railway variables --service web` shows a non-empty
-     `BUCKET`.
+  3. `node scripts/railway-apply.mjs --environment <env> --dry-run` should now show only the
+     bucket variables changing and nothing to add. Apply it with the script, and check that
+     `railway variables --service web` shows a non-empty `BUCKET`.
+  4. Restore the objects from the off-site copy ([RUNBOOK.md](RUNBOOK.md#restore-blobs)).
 - **Traces fail with `Bucket not found` (`BucketNotFoundError`):** `BUCKET`/`ENDPOINT` point at
   a bucket that does not exist. See the previous item.
 

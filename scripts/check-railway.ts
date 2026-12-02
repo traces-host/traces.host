@@ -52,6 +52,17 @@ export const BUILD_OUTPUTS: Record<string, string[]> = {
   errors: ["apps/errors/dist/index.js"],
 };
 
+/** The off-site backup cron job (ops/backup, docs/RUNBOOK.md), declared once its schedule is set. */
+export const BACKUP_SERVICE = "backup";
+const BACKUP_SECRETS = [
+  "OFFSITE_BUCKET",
+  "OFFSITE_ENDPOINT",
+  "OFFSITE_ACCESS_KEY_ID",
+  "OFFSITE_SECRET_ACCESS_KEY",
+];
+/** Five cron fields; Railway schedules in UTC. */
+const CRON_RE = /^\s*([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s*$/;
+
 /** Paths that only exist after a build; a start command may point into them only via BUILD_OUTPUTS. */
 const BUILD_DIR_RE = /(^|\/)(dist|\.next)\//;
 
@@ -78,6 +89,8 @@ export interface RepoFacts {
   agentVersion: string;
   /** `.github/workflows/ci.yml`, which must run every Railway build command. */
   ciWorkflow: string;
+  /** `apps/web/src/app/privacy/page.tsx`, which must state the off-site backup retention. */
+  privacyPage: string;
   /** Whether a repo-relative path exists. */
   exists: (path: string) => boolean;
 }
@@ -97,6 +110,7 @@ export function readRepoFacts(root = ROOT): RepoFacts {
     redactorVersion: redactor,
     agentVersion: json("apps/agent/package.json").version,
     ciWorkflow: readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
+    privacyPage: readFileSync(join(root, "apps/web/src/app/privacy/page.tsx"), "utf8"),
     exists: (path) => existsSync(join(root, path)),
   };
 }
@@ -211,6 +225,9 @@ export function checkProject(
     }
   }
 
+  const backup = byName.get(BACKUP_SERVICE);
+  if (backup) problems.push(...checkBackup(backup, facts));
+
   // No literal secrets anywhere (services and databases).
   for (const r of resources(def)) {
     if (r.type !== "service" && r.type !== "database") continue;
@@ -257,6 +274,43 @@ export function checkProject(
     );
   }
 
+  return problems;
+}
+
+function checkBackup(svc: ServiceNode, facts: RepoFacts): string[] {
+  const problems: string[] = [];
+  const where = `service ${svc.name}`;
+  const cron = svc.deploy?.cronSchedule;
+  if (!cron || !CRON_RE.test(cron)) {
+    problems.push(`${where}: cronSchedule "${cron ?? ""}" is not a five-field cron expression`);
+  }
+  if (svc.build?.builder !== "DOCKERFILE") {
+    problems.push(`${where}: builder is ${svc.build?.builder ?? "unset"}, expected DOCKERFILE`);
+  }
+  const dockerfile = svc.build?.dockerfilePath;
+  if (!dockerfile || !facts.exists(dockerfile)) {
+    problems.push(`${where}: dockerfilePath ${dockerfile ?? "unset"} does not exist`);
+  }
+  if (!svc.build?.watchPatterns?.includes("/ops/backup/**")) {
+    problems.push(`${where}: watchPatterns must include /ops/backup/**`);
+  }
+  for (const key of BACKUP_SECRETS) {
+    if (svc.variables?.[key]?.type !== "preserve") {
+      problems.push(`${where}: ${key} must be preserve()`);
+    }
+  }
+  for (const key of ["DATABASE_URL", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "ENDPOINT"]) {
+    if (svc.variables?.[key]?.type !== "reference") {
+      problems.push(`${where}: ${key} must reference the database or bucket`);
+    }
+  }
+  // Running backups the Privacy page doesn't mention would make it wrong (AGENTS.md §8).
+  for (const name of ["OFFSITE_BACKUP_PROVIDER", "OFFSITE_BACKUP_RETENTION"]) {
+    const value = new RegExp(`const ${name}\\s*=\\s*("[^"]+"|null)`).exec(facts.privacyPage)?.[1];
+    if (!value || value === "null") {
+      problems.push(`${where}: set ${name} in apps/web/src/app/privacy/page.tsx`);
+    }
+  }
   return problems;
 }
 

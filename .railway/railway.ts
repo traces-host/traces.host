@@ -62,6 +62,50 @@ const ERRORS_OAUTH_CLIENT_ID = "traces-errors";
  */
 const RESTART = "ALWAYS";
 
+/**
+ * When the off-site backup runs: a UTC cron expression, daily at a quiet hour. The owner sets it
+ * together with the backup service's OFFSITE_* variables and the retention on the Privacy page
+ * (docs/RUNBOOK.md); until then the `backup` service isn't declared.
+ */
+export const BACKUP_CRON_SCHEDULE: string | undefined = undefined;
+
+/**
+ * Off-site backup job (ops/backup, docs/RUNBOOK.md): dumps Postgres and syncs the bucket to a
+ * bucket outside Railway, then exits. Exported for scripts/check-railway.ts.
+ */
+export function backupService(
+  db: ReturnType<typeof postgres>,
+  storage: ReturnType<typeof bucket>,
+  schedule: string,
+) {
+  return service("backup", {
+    source: github(REPO, SOURCE),
+    build: {
+      builder: "DOCKERFILE",
+      dockerfilePath: "ops/backup/Dockerfile",
+      watchPatterns: ["/ops/backup/**"],
+    },
+    // A failed run is recorded and retried at the next scheduled time, never in a loop.
+    deploy: { cronSchedule: schedule, restartPolicyType: "NEVER" },
+    env: {
+      DATABASE_URL: ref(db, "DATABASE_URL"),
+      BUCKET: ref(storage, "BUCKET"),
+      ACCESS_KEY_ID: ref(storage, "ACCESS_KEY_ID"),
+      SECRET_ACCESS_KEY: ref(storage, "SECRET_ACCESS_KEY"),
+      REGION: ref(storage, "REGION"),
+      ENDPOINT: ref(storage, "ENDPOINT"),
+      // The off-site bucket (S3-compatible, outside Railway, versioned or object-locked).
+      OFFSITE_BUCKET: preserve(),
+      OFFSITE_ENDPOINT: preserve(),
+      OFFSITE_ACCESS_KEY_ID: preserve(),
+      OFFSITE_SECRET_ACCESS_KEY: preserve(),
+      OFFSITE_REGION: preserve(),
+      OFFSITE_PROVIDER: preserve(),
+      OFFSITE_FORCE_PATH_STYLE: preserve(),
+    },
+  });
+}
+
 export default defineRailway(() => {
   const db = postgres("Postgres");
   // Not "Bucket": production's first bucket of that name was deleted on 2026-11-29 and purged on
@@ -222,6 +266,15 @@ export default defineRailway(() => {
   });
 
   return project("traces.host", {
-    resources: [db, storage, web, worker, gateway, errorsDb, errors],
+    resources: [
+      db,
+      storage,
+      web,
+      worker,
+      gateway,
+      errorsDb,
+      errors,
+      ...(BACKUP_CRON_SCHEDULE ? [backupService(db, storage, BACKUP_CRON_SCHEDULE)] : []),
+    ],
   });
 });

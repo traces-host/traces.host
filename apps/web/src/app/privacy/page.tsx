@@ -17,6 +17,15 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
   );
 }
 
+/**
+ * Off-site backups (docs/RUNBOOK.md). The owner fills both in when the `backup` service is
+ * switched on (`BACKUP_CRON_SCHEDULE` in .railway/railway.ts); scripts/check-railway.ts fails while
+ * the service is declared and either is null. Until then the page doesn't mention them.
+ */
+const OFFSITE_BACKUP_PROVIDER = null as string | null;
+/** How long each off-site copy is kept, as it reads after "kept": e.g. "for 30 days". */
+const OFFSITE_BACKUP_RETENTION = null as string | null;
+
 const SECTIONS = [
   ["who-we-are", "Who we are"],
   ["scope", "Scope of this notice"],
@@ -1095,6 +1104,13 @@ export default function PrivacyPage() {
               requests and responses while the gateway passes them through
             </td>
           </tr>
+          {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+            <tr>
+              <td>{OFFSITE_BACKUP_PROVIDER}</td>
+              <td>Off-site backup storage, so the Service can be recovered after a loss</td>
+              <td>Copies of the database and stored files (see Backups)</td>
+            </tr>
+          ) : null}
           <tr>
             <td>
               Model providers chosen by our admins (OpenAI-compatible and Anthropic-compatible APIs)
@@ -1320,6 +1336,12 @@ export default function PrivacyPage() {
             <td>Record of a deleted banned account (GitHub numeric id, ban reason and date)</td>
             <td>Until an admin lifts the ban</td>
           </tr>
+          {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+            <tr>
+              <td>Off-site backup copies of the database and stored files</td>
+              <td>Each copy is kept {OFFSITE_BACKUP_RETENTION}, then deleted</td>
+            </tr>
+          ) : null}
           <tr>
             <td>Error reports in our error tracker</td>
             <td>
@@ -1386,6 +1408,15 @@ export default function PrivacyPage() {
         Our hosting provider may keep backups of the database and storage. Deleted data can remain
         in those backups until they are overwritten or expire in the normal course.
       </p>
+      {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
+        <p>
+          We also copy the database and stored files regularly to a separate storage provider,{" "}
+          {OFFSITE_BACKUP_PROVIDER}, so the Service can be recovered if the originals are lost. Each
+          copy is kept {OFFSITE_BACKUP_RETENTION} and then deleted, so data you delete, including a
+          deleted account, can remain in these copies until they expire. We use them only to recover
+          the Service.
+        </p>
+      ) : null}
 
       <h2 className="scroll-mt-24" id="security">
         14. Security

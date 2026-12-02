@@ -1,0 +1,25 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": false,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "create",
+        "summary": "Create service backup"
+      },
+      {
+        "kind": "update",
+        "summary": "Set variable BUCKET on backup"
+      },
+      {
+        "kind": "update",
+        "summary": "Set variable OFFSITE_BUCKET on backup"
+      }
+    ]
+  },
+  "diff": "Plan: 1 to add, 0 to change, 0 to destroy\n  + Create service backup\n  ~ Set variable BUCKET on backup\n  ~ Set variable OFFSITE_BUCKET on backup\n"
+}

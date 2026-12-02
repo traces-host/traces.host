@@ -1,0 +1,21 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": false,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "create",
+        "summary": "Create bucket traces-blobs"
+      },
+      {
+        "kind": "update",
+        "summary": "Set variable BUCKET on web"
+      }
+    ]
+  },
+  "diff": "Plan: 1 to add, 1 to change, 0 to destroy\n  + Create bucket traces-blobs\n  ~ Set variable BUCKET on web\n"
+}

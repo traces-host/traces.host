@@ -1,5 +1,6 @@
 import type { ProjectDefinition, ServiceNode } from "railway/iac";
 import { describe, expect, it } from "vitest";
+import { BACKUP_CRON_SCHEDULE, backupService } from "../../.railway/railway.ts";
 import {
   BUILD_OUTPUTS,
   checkProject,
@@ -177,5 +178,67 @@ describe("check-railway", () => {
     const def = await compiled();
     def.resources = (def.resources ?? []).flat().filter((r) => r.name !== "gateway");
     expect(checkProject(def, facts())).toContain("service gateway: missing");
+  });
+
+  describe("backup service", () => {
+    const FILLED = facts({
+      privacyPage:
+        'const OFFSITE_BACKUP_PROVIDER = "Example Storage" as string | null;\n' +
+        'const OFFSITE_BACKUP_RETENTION = "for 30 days" as string | null;',
+    });
+
+    /** The committed project plus the backup service as the owner would switch it on. */
+    async function withBackup(schedule = "0 4 * * *"): Promise<ProjectDefinition> {
+      const def = await loadProject("production");
+      const all = (def.resources ?? []).flat();
+      const db = all.find((r) => r.type === "database");
+      const storage = all.find((r) => r.type === "bucket");
+      if (db?.type !== "database" || storage?.type !== "bucket") throw new Error("no db/bucket");
+      return structuredClone({
+        ...def,
+        resources: [...all, backupService(db as never, storage as never, schedule)],
+      });
+    }
+
+    it("is not declared until the owner sets the schedule", async () => {
+      expect(BACKUP_CRON_SCHEDULE).toBeUndefined();
+      for (const environment of ENVIRONMENTS) {
+        expect(services(await compiled(environment)).map((s) => s.name)).not.toContain("backup");
+      }
+    });
+
+    it("passes as defined once switched on and the Privacy page states it", async () => {
+      const def = await withBackup();
+      const backup = svc(def, "backup");
+      expect(backup.deploy).toEqual({ cronSchedule: "0 4 * * *", restartPolicyType: "NEVER" });
+      expect(backup.source?.checkSuites).toBe(true);
+      expect(checkProject(def, FILLED)).toEqual([]);
+    });
+
+    it("requires the Privacy page to state the provider and retention", async () => {
+      expect(checkProject(await withBackup(), facts())).toEqual([
+        "service backup: set OFFSITE_BACKUP_PROVIDER in apps/web/src/app/privacy/page.tsx",
+        "service backup: set OFFSITE_BACKUP_RETENTION in apps/web/src/app/privacy/page.tsx",
+      ]);
+    });
+
+    it("checks the cron, restart policy, Dockerfile, watch paths and variables", async () => {
+      const def = await withBackup("daily");
+      const backup = svc(def, "backup");
+      backup.deploy!.restartPolicyType = "ON_FAILURE";
+      backup.build!.watchPatterns = ["/ops/**"];
+      backup.variables!.OFFSITE_SECRET_ACCESS_KEY = { type: "literal", value: "abc" };
+      backup.variables!.BUCKET = { type: "literal", value: "traces-blobs" };
+      const exists = (path: string) => path !== "ops/backup/Dockerfile";
+      expect(checkProject(def, { ...FILLED, exists })).toEqual([
+        "service backup: cron service with restart policy ON_FAILURE, expected NEVER",
+        'service backup: cronSchedule "daily" is not a five-field cron expression',
+        "service backup: dockerfilePath ops/backup/Dockerfile does not exist",
+        "service backup: watchPatterns must include /ops/backup/**",
+        "service backup: OFFSITE_SECRET_ACCESS_KEY must be preserve()",
+        "service backup: BUCKET must reference the database or bucket",
+        "service.backup: OFFSITE_SECRET_ACCESS_KEY is a literal; use preserve() or a reference",
+      ]);
+    });
   });
 });
