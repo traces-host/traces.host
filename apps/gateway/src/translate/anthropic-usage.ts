@@ -12,6 +12,9 @@ interface RawUsage {
   output_tokens?: unknown;
   cache_read_input_tokens?: unknown;
   cache_creation_input_tokens?: unknown;
+  cache_creation?: { ephemeral_1h_input_tokens?: unknown } | null;
+  server_tool_use?: Record<string, unknown> | null;
+  service_tier?: unknown;
 }
 
 function count(v: unknown): number | null {
@@ -22,6 +25,7 @@ export class AnthropicUsageObserver {
   #tokens: TokenCounts = { ...ZERO_TOKENS };
   #stopped = false;
   #errored = false;
+  #anomalies = new Set<string>();
 
   get tokens(): TokenCounts {
     return this.#tokens;
@@ -34,6 +38,15 @@ export class AnthropicUsageObserver {
 
   get errored(): boolean {
     return this.#errored;
+  }
+
+  /**
+   * Billed features the request sanitizer should have made impossible (server tool calls, a
+   * non-standard service tier, 1-hour cache writes). Logged as a warning by the gateway; they are
+   * not priced, so seeing one means the sanitizer has a hole (BETA_READINESS_PLAN.md G1).
+   */
+  get anomalies(): string[] {
+    return [...this.#anomalies];
   }
 
   /** Feeds one SSE event of the upstream stream. Malformed events are ignored. */
@@ -68,6 +81,7 @@ export class AnthropicUsageObserver {
    */
   #apply(u: RawUsage | undefined): void {
     if (!u || typeof u !== "object") return;
+    this.#inspect(u);
     const t = { ...this.#tokens };
     const input = count(u.input_tokens);
     const output = count(u.output_tokens);
@@ -78,5 +92,22 @@ export class AnthropicUsageObserver {
     if (read !== null) t.cacheReadTokens = Math.max(t.cacheReadTokens, read);
     if (write !== null) t.cacheWriteTokens = Math.max(t.cacheWriteTokens, write);
     this.#tokens = t;
+  }
+
+  #inspect(u: RawUsage): void {
+    const tools = u.server_tool_use;
+    if (
+      tools &&
+      typeof tools === "object" &&
+      Object.values(tools).some((n) => (count(n) ?? 0) > 0)
+    ) {
+      this.#anomalies.add("server_tool_use");
+    }
+    if (typeof u.service_tier === "string" && u.service_tier !== "standard") {
+      this.#anomalies.add(`service_tier:${u.service_tier.slice(0, 32)}`);
+    }
+    if ((count(u.cache_creation?.ephemeral_1h_input_tokens) ?? 0) > 0) {
+      this.#anomalies.add("cache_write_1h");
+    }
   }
 }

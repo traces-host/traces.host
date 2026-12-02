@@ -26,8 +26,11 @@ export type AnthropicBlock =
   | { type: string; [k: string]: unknown };
 
 export interface AnthropicMessage {
-  role: "user" | "assistant";
+  /** `system`: a mid-conversation system message (newer Claude models; see `sanitizeAnthropicRequest`). */
+  role: "user" | "assistant" | "system";
   content: string | AnthropicBlock[];
+  /** Per-turn effort, only on `system` messages. */
+  output_config?: { effort?: string };
 }
 
 export interface AnthropicTool {
@@ -56,7 +59,12 @@ export interface AnthropicRequest {
   stream?: boolean;
   tools?: AnthropicTool[];
   tool_choice?: AnthropicToolChoice;
-  thinking?: { type: string; budget_tokens?: number };
+  thinking?: {
+    type: string;
+    budget_tokens?: number;
+    display?: string;
+    block_binding?: { prefix_mismatch_behavior?: string };
+  };
   output_config?: { effort?: string | null; [k: string]: unknown };
   metadata?: unknown;
   [k: string]: unknown;

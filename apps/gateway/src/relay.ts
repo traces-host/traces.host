@@ -24,6 +24,8 @@ export interface StreamTransform {
   readonly tokens: TokenCounts;
   /** The response finished normally (Anthropic `message_stop` / Chat `finish_reason`). */
   readonly completed: boolean;
+  /** Unpriced billed features the upstream reported (see `AnthropicUsageObserver.anomalies`). */
+  readonly anomalies: readonly string[];
 }
 
 function errorEvent(message: string): Uint8Array[] {
@@ -57,6 +59,9 @@ export function passthroughTransform(): StreamTransform {
     },
     get completed() {
       return usage.completed && !failed;
+    },
+    get anomalies() {
+      return usage.anomalies;
     },
   };
 }
@@ -112,6 +117,7 @@ export function chatTransform(opts: { messageId: string; model: string }): Strea
     get completed() {
       return tr.completed;
     },
+    anomalies: [],
   };
 }
 

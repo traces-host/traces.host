@@ -309,10 +309,20 @@ describe("anthropic passthrough", () => {
     const { provider, keys } = await seedAnthropic(1);
     okAnthropic();
     const sess = await session("ses_1");
-    const res = await h.infer(inferBody(), {
-      session: sess,
-      headers: { "anthropic-beta": "interleaved-thinking-2025-05-14", cookie: "a=b" },
-    });
+    const res = await h.infer(
+      inferBody({
+        mcp_servers: [{ type: "url", url: "https://mcp.example.com/sse", name: "x" }],
+        service_tier: "auto",
+        max_tokens: 1_000_000,
+      }),
+      {
+        session: sess,
+        headers: {
+          "anthropic-beta": "interleaved-thinking-2025-05-14,mcp-client-2025-04-04",
+          cookie: "a=b",
+        },
+      },
+    );
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
     expect(res.headers.get("request-id")).toBeNull();
@@ -325,6 +335,11 @@ describe("anthropic passthrough", () => {
     expect(call.url).toBe("https://anth.test/v1/messages");
     expect(call.body.model).toBe("claude-up");
     expect(call.body.messages).toEqual(inferBody().messages);
+    // The sanitizer rebuilt the body: no MCP servers or service tier, max_tokens clamped.
+    expect(call.body).not.toHaveProperty("mcp_servers");
+    expect(call.body).not.toHaveProperty("service_tier");
+    expect(call.body.max_tokens).toBe(32_000);
+    // Only allowlisted beta values reach the upstream.
     expect(call.headers).toEqual({
       "content-type": "application/json",
       "x-api-key": keys[0]!.apiKey,
@@ -494,7 +509,7 @@ describe("openai translation", () => {
       );
     const res = await h.infer({
       model: "open-x",
-      max_tokens: 2048,
+      max_tokens: 24_000,
       stream: true,
       system: "Be terse.",
       thinking: { type: "enabled", budget_tokens: 20_000 },
@@ -546,7 +561,7 @@ describe("openai translation", () => {
       model: "gpt-up",
       stream: true,
       stream_options: { include_usage: true },
-      max_completion_tokens: 2048,
+      max_completion_tokens: 24_000,
       reasoning_effort: "high",
       messages: [
         { role: "system", content: "Be terse." },

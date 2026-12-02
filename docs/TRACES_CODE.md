@@ -41,6 +41,7 @@ It still reads `opencode.json` and `.opencode/` in your projects, so your agents
 
 - **One provider.** traces.host chooses the available models and the providers behind them, and can change them at any time. You can't add your own API key or another provider.
 - **No web search.** The web search tool isn't available. Fetching a specific URL still works, and runs from your computer.
+- **No provider-side extras.** traces.host only forwards what Traces Code needs for a model request. Tools that would run on the provider's side (web search, code execution, MCP connectors), priced options such as fast mode or longer cache lifetimes, and unknown request fields are removed, and a response can't be longer than the model's output limit.
 - **No telemetry added.** Traces Code doesn't upload your sessions or code by itself. Only model requests go through traces.host, and a session is shared only when you run `/traces upload` or `/traces publish`. Commands, file access, URL fetches and MCP traffic run on your computer.
 
 ## Your usage

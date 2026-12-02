@@ -1,12 +1,51 @@
 /**
  * Building and sending upstream requests. Only the headers listed here are ever sent upstream:
- * nothing from the client is forwarded except `anthropic-beta` (Anthropic upstreams only).
+ * nothing from the client is forwarded except allowlisted `anthropic-beta` values (Anthropic
+ * upstreams only).
  */
 import type { schema } from "@traces-host/core-server";
 import { toAnthropicUpstreamBody, toChatRequest } from "./translate/request.js";
 import type { AnthropicRequest } from "./translate/types.js";
 
 export const ANTHROPIC_VERSION = "2023-06-01";
+
+/**
+ * The `anthropic-beta` values Traces Code sends (docs/plans/BETA_READINESS_PLAN.md G1), from
+ * `requiredBetaHeaders` in OpenCode's `packages/ai/src/protocols/anthropic-messages.ts` at the
+ * pinned upstream commit (`apps/agent/upstream.json`):
+ * - `interleaved-thinking-2025-05-14`: sent on every request.
+ * - `mid-conversation-output-config-2026-07-01`: per-turn effort (Claude Opus 5+ and 5.1+ ids).
+ * - `inline-tools-2026-09-15`: tools added or removed mid-conversation (Opus 4.8+, Claude 5+ ids).
+ * - `thinking-binding-controls-2026-08-01`: `thinking.block_binding` (Claude 5.1+ ids).
+ * Left out: `compact-2026-01-12` (needs `context_management`, which the gateway strips) and the
+ * priced `fast-mode-2026-02-01` (needs `speed`, also stripped). Neither is set for this provider.
+ */
+export const ANTHROPIC_BETA_ALLOWLIST: readonly string[] = Object.freeze([
+  "interleaved-thinking-2025-05-14",
+  "mid-conversation-output-config-2026-07-01",
+  "inline-tools-2026-09-15",
+  "thinking-binding-controls-2026-08-01",
+]);
+
+/**
+ * Keeps the allowlisted values of a client's comma-separated `anthropic-beta` header. Returns the
+ * header to send (null when nothing is left) and what was dropped, for the log.
+ */
+export function filterAnthropicBeta(
+  header: string | null,
+  allowlist: readonly string[],
+): { value: string | null; dropped: string[] } {
+  if (!header) return { value: null, dropped: [] };
+  const allowed = new Set(allowlist);
+  const kept = new Set<string>();
+  const dropped = new Set<string>();
+  for (const raw of header.split(",")) {
+    const v = raw.trim();
+    if (!v) continue;
+    (allowed.has(v) ? kept : dropped).add(v);
+  }
+  return { value: kept.size > 0 ? [...kept].join(",") : null, dropped: [...dropped] };
+}
 
 export interface UpstreamRequest {
   url: string;
@@ -19,7 +58,9 @@ export function buildUpstreamRequest(args: {
   route: schema.InferenceModelRouteRow;
   model: schema.InferenceModelRow;
   apiKey: string;
+  /** The client's request after `sanitizeAnthropicRequest`. */
   body: AnthropicRequest;
+  /** Already filtered by `filterAnthropicBeta`. */
   anthropicBeta: string | null;
 }): UpstreamRequest {
   const { provider, route, apiKey } = args;

@@ -4,6 +4,7 @@ import { AnthropicUsageObserver } from "../src/translate/anthropic-usage.js";
 import {
   chatEffort,
   reasoningEffort,
+  sanitizeAnthropicRequest,
   toAnthropicUpstreamBody,
   toChatRequest,
 } from "../src/translate/request.js";
@@ -14,6 +15,7 @@ import {
   mapFinishReason,
 } from "../src/translate/response.js";
 import type { AnthropicRequest, ChatChunk } from "../src/translate/types.js";
+import { ANTHROPIC_BETA_ALLOWLIST, filterAnthropicBeta } from "../src/upstream.js";
 
 describe("Anthropic → Chat request", () => {
   const conversation: AnthropicRequest = {
@@ -745,5 +747,328 @@ describe("non-streaming Chat → Anthropic", () => {
         },
       },
     });
+  });
+});
+
+describe("client request sanitizing", () => {
+  const model = { maxOutputTokens: 8192 };
+  const schema = { type: "object", properties: { path: { type: "string" } } };
+
+  it("keeps only allowlisted top-level fields", () => {
+    const out = sanitizeAnthropicRequest(
+      {
+        model: "claude-x",
+        messages: [{ role: "user", content: "hi" }],
+        system: "sys",
+        max_tokens: 1000,
+        temperature: 0.2,
+        top_p: 0.9,
+        top_k: 40,
+        stop_sequences: ["END", 7 as unknown as string],
+        stream: true,
+        output_config: { effort: "high", format: null, task_budget: 5 },
+        metadata: { user_id: "u" },
+        mcp_servers: [{ type: "url", url: "https://mcp.example.com", name: "x" }],
+        container: "c_1",
+        context_management: { edits: [{ type: "compact_20260112" }] },
+        service_tier: "auto",
+        speed: "fast",
+        inference_geo: "us",
+        cache_control: { type: "ephemeral", ttl: "1h" },
+      },
+      model,
+    );
+    expect(out).toEqual({
+      model: "claude-x",
+      messages: [{ role: "user", content: "hi" }],
+      system: "sys",
+      max_tokens: 1000,
+      temperature: 0.2,
+      top_p: 0.9,
+      top_k: 40,
+      stop_sequences: ["END"],
+      stream: true,
+      output_config: { effort: "high", format: null },
+    });
+  });
+
+  it("clamps max_tokens to the model and the thinking budget below it", () => {
+    const base = { model: "m", messages: [] };
+    expect(sanitizeAnthropicRequest({ ...base, max_tokens: 1_000_000 }, model).max_tokens).toBe(
+      8192,
+    );
+    expect(sanitizeAnthropicRequest(base, model).max_tokens).toBe(8192);
+    expect(sanitizeAnthropicRequest({ ...base, max_tokens: -5 }, model).max_tokens).toBe(8192);
+    expect(sanitizeAnthropicRequest({ ...base, max_tokens: 100.7 }, model).max_tokens).toBe(100);
+    const thinking = sanitizeAnthropicRequest(
+      {
+        ...base,
+        max_tokens: 100_000,
+        thinking: {
+          type: "enabled",
+          budget_tokens: 50_000,
+          display: "summarized",
+          block_binding: { prefix_mismatch_behavior: "drop_block" },
+          extra: 1,
+        } as AnthropicRequest["thinking"],
+      },
+      model,
+    ).thinking;
+    expect(thinking).toEqual({
+      type: "enabled",
+      budget_tokens: 8191,
+      display: "summarized",
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
+    });
+    expect(
+      sanitizeAnthropicRequest({ ...base, thinking: { type: "adaptive" } }, model).thinking,
+    ).toEqual({ type: "adaptive" });
+    expect(
+      sanitizeAnthropicRequest({ ...base, thinking: { type: "turbo" } }, model).thinking,
+    ).toBeUndefined();
+  });
+
+  it("keeps client tools only and drops a tool_choice naming a dropped tool", () => {
+    const out = sanitizeAnthropicRequest(
+      {
+        model: "m",
+        messages: [],
+        tools: [
+          {
+            name: "read",
+            description: "Read",
+            input_schema: schema,
+            cache_control: { type: "ephemeral", ttl: "1h" },
+            strict: true,
+          } as never,
+          { type: "web_search_20250305", name: "web_search" },
+          { type: "code_execution_20250825", name: "code_execution" },
+        ],
+        tool_choice: { type: "tool", name: "web_search" },
+      },
+      model,
+    );
+    expect(out.tools).toEqual([
+      {
+        name: "read",
+        description: "Read",
+        input_schema: schema,
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(out.tool_choice).toBeUndefined();
+    const kept = sanitizeAnthropicRequest(
+      {
+        model: "m",
+        messages: [],
+        tools: [{ name: "read", input_schema: schema }],
+        tool_choice: { type: "tool", name: "read", disable_parallel_tool_use: true },
+      },
+      model,
+    );
+    expect(kept.tool_choice).toEqual({
+      type: "tool",
+      name: "read",
+      disable_parallel_tool_use: true,
+    });
+    // Without any client tool, a tool_choice would only make the upstream reject the request.
+    const none = sanitizeAnthropicRequest(
+      {
+        model: "m",
+        messages: [],
+        tools: [{ type: "web_search_20250305", name: "web_search" }],
+        tool_choice: { type: "auto" },
+      },
+      model,
+    );
+    expect(none.tools).toBeUndefined();
+    expect(none.tool_choice).toBeUndefined();
+  });
+
+  it("drops server-side blocks and resets every cache_control to 5 minutes", () => {
+    const out = sanitizeAnthropicRequest(
+      {
+        model: "m",
+        system: [
+          { type: "text", text: "sys", cache_control: { type: "ephemeral", ttl: "1h" } },
+          { type: "image", source: { type: "url", url: "https://x" } },
+        ],
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "q", cache_control: { type: "ephemeral", ttl: "1h" } },
+              { type: "container_upload", file_id: "f_1" },
+            ],
+          },
+          {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "t", signature: "sig" },
+              { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} },
+              { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [] },
+              { type: "mcp_tool_use", id: "m1", name: "x", server_name: "s", input: {} },
+              { type: "mcp_tool_result", tool_use_id: "m1", content: [] },
+              { type: "tool_use", id: "toolu_1", name: "read", input: { path: "a" } },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "toolu_1",
+                content: [
+                  { type: "text", text: "file", cache_control: { type: "ephemeral", ttl: "1h" } },
+                ],
+              },
+            ],
+          },
+          // Emptied by filtering: dropped rather than sent empty.
+          {
+            role: "assistant",
+            content: [{ type: "server_tool_use", id: "s2", name: "x", input: {} }],
+          },
+        ],
+      },
+      model,
+    );
+    expect(out.system).toEqual([
+      { type: "text", text: "sys", cache_control: { type: "ephemeral" } },
+    ]);
+    expect(out.messages).toEqual([
+      {
+        role: "user",
+        content: [{ type: "text", text: "q", cache_control: { type: "ephemeral" } }],
+      },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "t", signature: "sig" },
+          { type: "tool_use", id: "toolu_1", name: "read", input: { path: "a" } },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_1",
+            content: [{ type: "text", text: "file", cache_control: { type: "ephemeral" } }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps the mid-conversation system messages Traces Code sends", () => {
+    const out = sanitizeAnthropicRequest(
+      {
+        model: "m",
+        messages: [
+          { role: "user", content: "hi" },
+          {
+            role: "system",
+            output_config: { effort: "low", extra: true } as { effort: string },
+            content: [
+              { type: "text", text: "Effort changed." },
+              {
+                type: "tool_addition",
+                tool: {
+                  type: "tool_definition",
+                  definition: { name: "grep", description: "Search", input_schema: schema },
+                },
+              },
+              {
+                type: "tool_addition",
+                tool: {
+                  type: "tool_definition",
+                  definition: { type: "web_search_20250305", name: "web_search" },
+                },
+              },
+              { type: "tool_removal", tool: { type: "tool_reference", name: "read" } },
+            ],
+          },
+        ],
+        tool_choice: { type: "tool", name: "grep" },
+      },
+      model,
+    );
+    expect(out.messages[1]).toEqual({
+      role: "system",
+      output_config: { effort: "low" },
+      content: [
+        { type: "text", text: "Effort changed." },
+        {
+          type: "tool_addition",
+          tool: {
+            type: "tool_definition",
+            definition: { name: "grep", description: "Search", input_schema: schema },
+          },
+        },
+        { type: "tool_removal", tool: { type: "tool_reference", name: "read" } },
+      ],
+    });
+    expect(out.tool_choice).toEqual({ type: "tool", name: "grep" });
+  });
+});
+
+describe("anthropic-beta allowlist", () => {
+  it("keeps allowlisted values and reports the rest", () => {
+    expect(
+      filterAnthropicBeta(
+        " interleaved-thinking-2025-05-14, fast-mode-2026-02-01,context-1m-2025-08-07,,interleaved-thinking-2025-05-14",
+        ANTHROPIC_BETA_ALLOWLIST,
+      ),
+    ).toEqual({
+      value: "interleaved-thinking-2025-05-14",
+      dropped: ["fast-mode-2026-02-01", "context-1m-2025-08-07"],
+    });
+    expect(filterAnthropicBeta("mcp-client-2025-04-04", ANTHROPIC_BETA_ALLOWLIST)).toEqual({
+      value: null,
+      dropped: ["mcp-client-2025-04-04"],
+    });
+    expect(filterAnthropicBeta(null, ANTHROPIC_BETA_ALLOWLIST)).toEqual({
+      value: null,
+      dropped: [],
+    });
+  });
+
+  it("allows every beta OpenCode's Anthropic protocol sends for Traces Code", () => {
+    expect([...ANTHROPIC_BETA_ALLOWLIST].sort()).toEqual([
+      "inline-tools-2026-09-15",
+      "interleaved-thinking-2025-05-14",
+      "mid-conversation-output-config-2026-07-01",
+      "thinking-binding-controls-2026-08-01",
+    ]);
+  });
+});
+
+describe("usage anomalies", () => {
+  it("flags server tools, a non-standard service tier and 1-hour cache writes", () => {
+    const o = new AnthropicUsageObserver();
+    o.observeMessage({
+      type: "message",
+      usage: {
+        input_tokens: 1,
+        output_tokens: 1,
+        server_tool_use: { web_search_requests: 2 },
+        service_tier: "priority",
+        cache_creation: { ephemeral_1h_input_tokens: 10, ephemeral_5m_input_tokens: 0 },
+      },
+    });
+    expect(o.anomalies).toEqual(["server_tool_use", "service_tier:priority", "cache_write_1h"]);
+    const clean = new AnthropicUsageObserver();
+    clean.observeMessage({
+      type: "message",
+      usage: {
+        input_tokens: 1,
+        output_tokens: 1,
+        server_tool_use: { web_search_requests: 0 },
+        service_tier: "standard",
+        cache_creation: { ephemeral_1h_input_tokens: 0 },
+      },
+    });
+    expect(clean.anomalies).toEqual([]);
   });
 });

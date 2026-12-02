@@ -40,12 +40,15 @@ import {
 } from "./relay.js";
 import { createAttemptPlanner, type Target } from "./routing.js";
 import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
+import { sanitizeAnthropicRequest } from "./translate/request.js";
 import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
 import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
 import {
+  ANTHROPIC_BETA_ALLOWLIST,
   buildUpstreamRequest,
   callUpstream,
   discard,
+  filterAnthropicBeta,
   retryAfterMs,
   upstreamErrorMessage,
 } from "./upstream.js";
@@ -174,25 +177,37 @@ export function createGateway(deps: GatewayDeps): Gateway {
 
   async function infer(request: Request, auth: AuthOk, signal: AbortSignal): Promise<Response> {
     const startedAt = clock.now();
-    let body: AnthropicRequest;
+    let raw: AnthropicRequest;
     try {
-      body = JSON.parse(new TextDecoder().decode(auth.body));
+      raw = JSON.parse(new TextDecoder().decode(auth.body));
     } catch {
       return errorResponse("bad_request", "Request body must be JSON");
     }
     if (
-      !body ||
-      typeof body !== "object" ||
-      typeof body.model !== "string" ||
-      !Array.isArray(body.messages)
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.model !== "string" ||
+      !Array.isArray(raw.messages)
     ) {
       return errorResponse("bad_request", "Expected an Anthropic Messages body");
     }
 
     const snap = await snapshots.get();
-    const model = snap.models.get(body.model);
+    const model = snap.models.get(raw.model);
     if (!model?.enabled) {
-      return errorResponse("model_not_found", `Model ${body.model.slice(0, 64)} is not available`);
+      return errorResponse("model_not_found", `Model ${raw.model.slice(0, 64)} is not available`);
+    }
+    // From here on only the allowlisted body and beta values exist (BETA_READINESS_PLAN.md G1).
+    const body = sanitizeAnthropicRequest(raw, model);
+    const beta = filterAnthropicBeta(
+      request.headers.get("anthropic-beta"),
+      ANTHROPIC_BETA_ALLOWLIST,
+    );
+    if (beta.dropped.length > 0) {
+      logger.warn(
+        { userId: auth.userId, dropped: beta.dropped.slice(0, 10).map((v) => v.slice(0, 64)) },
+        "dropped anthropic-beta values outside the allowlist",
+      );
     }
     if (!snap.settings.enabled) {
       return errorResponse("inference_disabled", "Free inference is switched off right now");
@@ -230,7 +245,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
     inflight.set(auth.userId, (inflight.get(auth.userId) ?? 0) + 1);
     const done = finisher({ auth, model, startedAt });
     try {
-      return await dispatch({ request, auth, body, model, snap, signal, done });
+      return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
       done({ status: "error", httpStatus: 500, tokens: ZERO_TOKENS, target: null, attempts: 0 });
       throw err;
@@ -243,6 +258,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
     tokens: TokenCounts;
     target: Target | null;
     attempts: number;
+    /** Billed features the upstream reported that the sanitizer should have prevented. */
+    anomalies?: readonly string[];
   }
 
   /** Records one admitted request exactly once, then releases its concurrency slot. */
@@ -269,6 +286,17 @@ export function createGateway(deps: GatewayDeps): Gateway {
         },
         "infer",
       );
+      if (o.anomalies && o.anomalies.length > 0) {
+        logger.warn(
+          {
+            userId: r.auth.userId,
+            model: r.model.id,
+            provider: o.target?.provider.id ?? null,
+            anomalies: o.anomalies,
+          },
+          "upstream reported billed features the gateway does not price",
+        );
+      }
       const release = () => {
         const n = (inflight.get(r.auth.userId) ?? 1) - 1;
         if (n <= 0) inflight.delete(r.auth.userId);
@@ -297,15 +325,15 @@ export function createGateway(deps: GatewayDeps): Gateway {
   }
 
   async function dispatch(a: {
-    request: Request;
     auth: AuthOk;
     body: AnthropicRequest;
+    anthropicBeta: string | null;
     model: schema.InferenceModelRow;
     snap: InferenceSnapshot;
     signal: AbortSignal;
     done: (o: Outcome) => void;
   }): Promise<Response> {
-    const { auth, body, model, snap, signal, done } = a;
+    const { auth, body, anthropicBeta, model, snap, signal, done } = a;
     const pin = auth.session ? await affinity.get(auth.session, model.id) : null;
     const planner = createAttemptPlanner({
       snapshot: snap,
@@ -316,7 +344,6 @@ export function createGateway(deps: GatewayDeps): Gateway {
       nextRoundRobin: (id) => runtime.nextRoundRobin(id),
       random,
     });
-    const anthropicBeta = a.request.headers.get("anthropic-beta");
     let attempts = 0;
     let last: Target | null = null;
 
@@ -471,7 +498,14 @@ export function createGateway(deps: GatewayDeps): Gateway {
           idleTimeoutMs: config.upstreamIdleTimeoutMs,
           onDone: (status) => {
             call.detach();
-            done({ status, httpStatus: res.status, tokens: transform.tokens, target, attempts });
+            done({
+              status,
+              httpStatus: res.status,
+              tokens: transform.tokens,
+              target,
+              attempts,
+              anomalies: transform.anomalies,
+            });
           },
         }),
       );
@@ -504,6 +538,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         tokens: usage.tokens,
         target,
         attempts,
+        anomalies: usage.anomalies,
       });
       return jsonBytes(200, raw);
     }
