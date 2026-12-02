@@ -12,6 +12,10 @@ export interface FpItem {
   allow?: string[];
   /** Tool-call arguments checked through the full pipeline (keys and numbers) besides `text`. */
   args?: Record<string, unknown>;
+  /** Tool name of that call (checked through the full pipeline). */
+  toolName?: string;
+  /** Model id of that call's message (checked through the full pipeline). */
+  model?: string;
 }
 
 const uuid = (r: Rng) =>
@@ -240,6 +244,35 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       "src/http.ts": { line: r.int(1, 400) },
       [`${r.int(2000, 2030)}-11-20`]: "release",
     },
+  }),
+  public_mcp_tools: (r) => ({
+    name: "public MCP tools",
+    text: "ok",
+    toolName: r.pick([
+      "mcp__github__create_pull_request",
+      "mcp__context7__get-library-docs",
+      "mcp__playwright__browser_navigate",
+      "mcp__sequential-thinking__sequentialthinking",
+      "mcp__claude_ai_Linear__list_issues",
+      "mcp__plugin_playwright_playwright__browser_click",
+      "mcp__sentry__get_issue_details",
+    ]),
+    args: { q: "retry" },
+  }),
+  public_models: (r) => ({
+    name: "public model ids",
+    text: "ok",
+    model: r.pick([
+      "claude-opus-4-5-20251101",
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "claude-sonnet-4-5@20250929",
+      "gpt-5.1-codex",
+      "~anthropic/claude-sonnet-latest",
+      "accounts/fireworks/models/llama-v3p1-70b-instruct",
+      "moonshotai/Kimi-K2-Instruct-0905",
+      "gemini-2.5-pro",
+    ]),
+    args: {},
   }),
   storage_local: () => ({
     name: "js .local",

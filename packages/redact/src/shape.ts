@@ -239,7 +239,7 @@ function rawShape(d: ShapeInput, original: string): unknown {
       ...(persona ? { persona: 1 } : {}),
     };
   }
-  if (label === "GIT_OWNER" || label === "GIT_REPO") {
+  if (label === "GIT_OWNER" || label === "GIT_REPO" || label === "MCP_SERVER") {
     return {
       kind: "slug",
       role: label === "GIT_OWNER" ? "owner" : "repo",

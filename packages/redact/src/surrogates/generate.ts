@@ -615,6 +615,7 @@ export function defaultShape(label: string): ReplacementShape {
     case "GIT_OWNER":
       return { kind: "slug", role: "owner", tokens: 2, sep: "-", case: "lower" };
     case "GIT_REPO":
+    case "MCP_SERVER":
       return { kind: "slug", role: "repo", tokens: 2, sep: "-", case: "lower" };
     case "HOST":
       return { kind: "host", labels: 2, suffix: "internal" };

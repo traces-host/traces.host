@@ -29,6 +29,9 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   `git blame`, `git shortlog`, `user.name=`) are redacted.
 - Redaction: the agent version recorded in a trace is kept only when it looks like a version
   number (and is scanned); image media types only as `type/subtype`.
+- Redaction: model ids lose their account parts (fine-tune org and suffix, Bedrock ARN
+  account, cloud project) and are scanned in full; MCP server names in tool names are redacted
+  unless the server is a public one (`github`, `playwright`, `linear`, …).
 
 ## 0.3.0
 

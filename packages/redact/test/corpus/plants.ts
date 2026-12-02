@@ -29,6 +29,10 @@ export interface Plant {
   args?: Record<string, unknown>;
   /** Shell command whose output `text` is (implies tool_result). */
   command?: string;
+  /** Tool name for the call that carries the plant (implies tool_args). */
+  toolName?: string;
+  /** Model id of the assistant message that carries the plant (implies assistant). */
+  model?: string;
 }
 
 const j = (...parts: string[]) => parts.join("");
@@ -581,6 +585,40 @@ export const HINT_GENERATORS: Record<string, Gen> = {
     values: ["jamie.doakes@doakesworks.io"],
     text: "assignees",
     args: { assignees: { "jamie.doakes@doakesworks.io": { role: "owner" } } },
+  }),
+  private_mcp_server: () => ({
+    values: ["quillfeather-ledger"],
+    text: "post the entry",
+    toolName: "mcp__quillfeather-ledger__post_entry",
+    args: { amount: "12.50" },
+  }),
+  private_mcp_plugin_server: () => ({
+    values: ["quillfeather"],
+    text: "sync",
+    toolName: "mcp__plugin_quillfeather_tools__sync",
+    args: {},
+  }),
+  finetune_model_org: (r) => {
+    const id = r.str("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 8);
+    return {
+      values: ["quillfeather-labs", id],
+      text: "Done.",
+      model: `ft:gpt-4o-mini-2024-07-18:quillfeather-labs:triage:${id}`,
+    };
+  },
+  bedrock_arn_account: (r) => {
+    const account = `${r.int(1, 9)}${r.str("0123456789", 11)}`;
+    return {
+      values: [account],
+      text: "Done.",
+      model: `arn:aws:bedrock:us-east-1:${account}:application-inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0`,
+    };
+  },
+  vertex_project_model: () => ({
+    values: ["quillfeather-prod-4471"],
+    text: "Done.",
+    model:
+      "projects/quillfeather-prod-4471/locations/us-central1/publishers/google/models/gemini-2.5-pro",
   }),
   deny_term: () => ({
     values: ["Project Kestrel", "project-kestrel"],

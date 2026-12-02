@@ -1,4 +1,4 @@
-import type { Subagent } from "@traces-host/format";
+import type { Message, Subagent } from "@traces-host/format";
 import { describe, expect, it } from "vitest";
 import {
   applyManualRedactions,
@@ -166,11 +166,11 @@ describe("redactTrace", () => {
     ).toBe("call_1");
     expect(
       a!.role === "assistant" && a!.content[0]!.type === "tool_call" && a!.content[0]!.name,
-    ).toBe("mcp__[REDACTED_CUSTOM_1]-db__query");
+    ).toBe("mcp__[REDACTED_MCP_SERVER_1]__query");
     expect(res!.role === "tool" && res!.tool_call_id).toBe("call_1");
     expect(r.trace.subagents[0]!.id).toBe("agent_1");
     expect(r.trace.subagents[0]!.parent_tool_call_id).toBe("call_1");
-    expect(r.trace.tools.map((x) => x.name)).toContain("mcp__[REDACTED_CUSTOM_1]-db__query");
+    expect(r.trace.tools.map((x) => x.name)).toContain("mcp__[REDACTED_MCP_SERVER_1]__query");
   });
 
   it("replaces commit SHAs with consistent fake SHAs of equal length", async () => {
@@ -316,6 +316,81 @@ describe("redactTrace", () => {
     expect(b.blocked).toBe(false);
   });
 
+  it("strips account parts of model ids and scans models fully", async () => {
+    const tok = ghToken();
+    const sub: Subagent = {
+      id: "agent-1",
+      parent_tool_call_id: null,
+      agent_type: "explore",
+      models: ["accounts/acme-corp/models/llama-v3p1-70b-instruct", `custom-${tok}`],
+      usage: null,
+      messages: [],
+      subagents: [],
+    };
+    const withModel = (model: string): Message => ({
+      role: "assistant",
+      model,
+      usage: null,
+      content: [{ type: "text", text: "ok" }],
+    });
+    const t = trace(
+      [
+        withModel("ft:gpt-4o-mini-2024-07-18:acme-corp:support-bot:9xYzAbC1"),
+        withModel(
+          "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        ),
+        withModel(
+          "projects/acme-prod-4471/locations/us-central1/publishers/google/models/gemini-2.5-pro",
+        ),
+        withModel("accounts/fireworks/models/llama-v3p1-70b-instruct"),
+        withModel("jmarlow-finetune-v2"),
+        withModel("claude-opus-4-5-20251101"),
+      ],
+      { subagents: [sub] },
+    );
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    expect(r.trace.messages.map((m) => (m.role === "assistant" ? m.model : null))).toEqual([
+      "ft:gpt-4o-mini-2024-07-18",
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "gemini-2.5-pro",
+      "accounts/fireworks/models/llama-v3p1-70b-instruct",
+      "[REDACTED_USERNAME_1]-finetune-v2",
+      "claude-opus-4-5-20251101",
+    ]);
+    expect(r.trace.models).toContain("ft:gpt-4o-mini-2024-07-18");
+    expect(r.trace.subagents[0]!.models[0]).toBe("llama-v3p1-70b-instruct");
+    expect(r.trace.subagents[0]!.models[1]).toMatch(/^(?:custom-)?\[REDACTED_/);
+    expect(JSON.stringify(r.trace)).not.toContain(tok);
+    expect(JSON.stringify(r.trace)).not.toMatch(/acme|123456789012|jmarlow/);
+    expect(r.blocked).toBe(false);
+  });
+
+  it("keeps public MCP server names and redacts the rest", async () => {
+    const t = trace([
+      ...tool("mcp__github__create_issue", "mcp", { title: "x" }, "ok"),
+      ...tool("mcp__claude_ai_Google_Drive__search", "mcp", { q: "x" }, "ok"),
+      ...tool("mcp__plugin_playwright_playwright__browser_click", "mcp", {}, "ok"),
+      ...tool("mcp__acme-billing__refund", "mcp", { id: "x" }, "ok"),
+      ...tool("mcp__plugin_acme_github__list", "mcp", {}, "ok"),
+      ...tool("mcp__ACME-billing__charge", "mcp", {}, "ok"),
+      ...tool("mcp__falcon__falcon_query", "mcp", {}, "ok"),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    expect(r.trace.tools.map((x) => x.name)).toEqual([
+      "mcp__github__create_issue",
+      "mcp__claude_ai_Google_Drive__search",
+      "mcp__plugin_playwright_playwright__browser_click",
+      "mcp__[REDACTED_MCP_SERVER_1]__refund",
+      "mcp__[REDACTED_MCP_SERVER_2]__list",
+      "mcp__[REDACTED_MCP_SERVER_1]__charge",
+      "mcp__[REDACTED_MCP_SERVER_3]__[REDACTED_CUSTOM_1]_query",
+    ]);
+    const res = r.trace.messages[7]!;
+    expect(res.role === "tool" && res.name).toBe("mcp__[REDACTED_MCP_SERVER_1]__refund");
+    expect(r.trace.redaction!.counts.identity).toBe(8);
+    expect(r.blocked).toBe(false);
+  });
+
   it("emits only placeholders matched by PLACEHOLDER_RE", async () => {
     const t = trace([
       user(`a ${ghToken()} b maria@fastmail.com`),
@@ -419,6 +494,32 @@ describe("verifyTrace on keys and numbers", () => {
       ["credit_card", "tool_args.card"],
     ]);
     for (const x of f) expect(`${x.preview} ${x.field}`).not.toContain(tok);
+  });
+});
+
+describe("verifyTrace on tool and model names", () => {
+  it("flags private MCP servers and leaks in model ids", async () => {
+    const tok = ghToken();
+    const t = trace([
+      ...tool("mcp__acme-billing__refund", "mcp", {}, "ok"),
+      ...tool("mcp__github__create_issue", "mcp", {}, "ok"),
+      {
+        role: "assistant",
+        model: tok,
+        usage: null,
+        content: [{ type: "text", text: "ok" }],
+      },
+    ]);
+    const f = verifyTrace(t, { hints: H });
+    expect(f.filter((x) => x.rule === "mcp-server-name").map((x) => x.field)).toEqual([
+      "tool_name",
+      "tool_name",
+    ]);
+    expect(f.some((x) => x.field === "model" && x.category === "secret")).toBe(true);
+    expect(JSON.stringify(f)).not.toContain("acme-billing");
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    expect(r.blocked).toBe(false);
+    expect(verifyTrace(r.trace, { hints: H })).toEqual([]);
   });
 });
 

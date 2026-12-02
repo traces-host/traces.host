@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createPriceIndex, modelKeys, normalizeProvider, type PriceEntry } from "../src/index.js";
+import {
+  createPriceIndex,
+  modelKeys,
+  normalizeProvider,
+  type PriceEntry,
+  resolveModelPrice,
+} from "../src/index.js";
 import { STAGE } from "../src/normalize.js";
 
 const entry = (
@@ -195,5 +201,35 @@ describe("createPriceIndex().resolve", () => {
     const idx = createPriceIndex([entry("openai", "gpt-5", 1, 1), entry("openai", "GPT-5", 2, 2)]);
     expect(idx.size).toBe(1);
     expect(idx.resolve("gpt-5")?.price.input).toBe(2);
+  });
+});
+
+/**
+ * The redactor strips account parts from model ids before upload (`normalizeModel` in
+ * packages/redact, docs/plans/BETA_READINESS_PLAN.md R7); the ids it leaves must still price.
+ */
+describe("redacted model ids", () => {
+  it("resolve in the bundled price list", () => {
+    const cases: [string, string, string][] = [
+      // ft:<base>:<org>:<suffix>:<id> → ft:<base>
+      ["ft:gpt-4o-mini-2024-07-18", "openai", "ft:gpt-4o-mini-2024-07-18"],
+      // Bedrock ARN → its last path segment
+      [
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "bedrock",
+        "claude-sonnet-4-5-20250929-v1:0",
+      ],
+      // projects/…/models/X → X
+      ["gemini-2.5-pro", "google", "gemini-2.5-pro"],
+      // accounts/<user>/models/X → X
+      ["llama-v3p1-70b-instruct", "fireworks", "accounts/fireworks/models/llama-v3p1-70b-instruct"],
+    ];
+    for (const [id, provider, matched] of cases)
+      expect(resolveModelPrice(id), id).toMatchObject({ provider, id: matched });
+  });
+
+  it("price a fine-tune that the raw id did not", () => {
+    expect(resolveModelPrice("ft:gpt-4o-mini-2024-07-18:acme::abc123")).toBeNull();
+    expect(resolveModelPrice("ft:gpt-4o-mini-2024-07-18")?.id).toBe("ft:gpt-4o-mini-2024-07-18");
   });
 });

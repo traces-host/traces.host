@@ -6,6 +6,7 @@ import {
 } from "./detect/common.js";
 import { detectEntropy } from "./detect/entropy.js";
 import type { CompiledHints } from "./detect/hints.js";
+import { modelDetections } from "./detect/names.js";
 import {
   detectGitPeople,
   detectGitRemotes,
@@ -23,8 +24,10 @@ export interface ScanContext {
   gitContext?: boolean;
   /** File the text came from (enables path-scoped upstream rules). */
   filePath?: string;
-  /** Only identity hints and paths (used for model names, tool names). */
+  /** Only identity hints and paths (used for tool names). */
   hintsOnly?: boolean;
+  /** The text is a model id (see `modelDetections`). */
+  model?: boolean;
   /** The text is an integer argument in decimal (see StringContext.numeric). */
   numeric?: boolean;
   /** Key path of the argument the text belongs to (`contact.phone`), for numeric checks. */
@@ -71,8 +74,9 @@ export class Scanner {
       if (hints.termFor(text.slice(d.start, d.end).replace(/%40/gi, "@"))?.persona)
         d.persona = true;
     }
-    if (hints.allow.size === 0) return out;
-    return out.filter((d) => !hints.isAllowed(text.slice(d.start, d.end)));
+    const kept = ctx.model ? modelDetections(text, out) : out;
+    if (hints.allow.size === 0) return kept;
+    return kept.filter((d) => !hints.isAllowed(text.slice(d.start, d.end)));
   }
 
   /** Detects and resolves overlaps (trusted placeholders are never re-detected). */

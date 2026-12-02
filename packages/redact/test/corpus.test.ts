@@ -2,7 +2,7 @@ import { buildTrace } from "@traces-host/format";
 import { describe, expect, it } from "vitest";
 import { emptyHints, type RedactResult, redactTrace, scanText } from "../src/index.js";
 import { allText, buildRecallCorpus, corpusHints } from "./corpus/build.js";
-import { buildFpCorpus } from "./corpus/fp.js";
+import { buildFpCorpus, type FpItem } from "./corpus/fp.js";
 import { IDENTITY } from "./corpus/plants.js";
 import { mask } from "./corpus/random.js";
 
@@ -74,8 +74,11 @@ describe("recall corpus", async () => {
   });
 });
 
-/** Rules the pipeline applied to an item's tool arguments (keys and numbers included). */
-async function argFindings(args: Record<string, unknown>): Promise<string[]> {
+/**
+ * Categories the pipeline applied to an item's tool call: its arguments (keys and numbers
+ * included), tool name and model.
+ */
+async function pipelineFindings(it: FpItem): Promise<string[]> {
   const t = buildTrace({
     agent: "claude-code",
     agentVersion: "2.3.1",
@@ -84,9 +87,17 @@ async function argFindings(args: Record<string, unknown>): Promise<string[]> {
     messages: [
       {
         role: "assistant",
-        model: "claude-opus-4-5",
+        model: it.model ?? "claude-opus-4-5",
         usage: null,
-        content: [{ type: "tool_call", id: "c1", name: "Task", kind: "other", arguments: args }],
+        content: [
+          {
+            type: "tool_call",
+            id: "c1",
+            name: it.toolName ?? "Task",
+            kind: it.toolName ? "mcp" : "other",
+            arguments: it.args ?? {},
+          },
+        ],
       },
     ],
   });
@@ -104,9 +115,9 @@ describe("false-positive corpus", () => {
       const findings = scanText(it.text)
         .filter((f) => !(it.allow ?? []).includes(f.category))
         .map((f) => f.rule);
-      if (it.args)
-        for (const c of await argFindings(it.args))
-          if (!(it.allow ?? []).includes(c)) findings.push(`args:${c}`);
+      if (it.args || it.toolName || it.model)
+        for (const c of await pipelineFindings(it))
+          if (!(it.allow ?? []).includes(c)) findings.push(`call:${c}`);
       if (findings.length) {
         fp++;
         for (const f of findings)

@@ -109,17 +109,20 @@ export function buildRecallCorpus(
     const wheres = ["user", "assistant", "tool_result", "tool_args"] as const;
     ids.forEach((id, k) => {
       const p = plants[id]!;
-      const where = p.args
-        ? "tool_args"
-        : p.command
-          ? "tool_result"
-          : (p.where ?? wheres[(id + k) % wheres.length]!);
+      const where =
+        p.args || p.toolName
+          ? "tool_args"
+          : p.command
+            ? "tool_result"
+            : p.model
+              ? "assistant"
+              : (p.where ?? wheres[(id + k) % wheres.length]!);
       const text = wrapText(r, p.text);
       if (where === "user") messages.push({ role: "user", content: [{ type: "text", text }] });
       else if (where === "assistant")
         messages.push({
           role: "assistant",
-          model: "claude-opus-4-5",
+          model: p.model ?? "claude-opus-4-5",
           usage: null,
           content: [{ type: "text", text }],
         });
@@ -156,8 +159,8 @@ export function buildRecallCorpus(
             {
               type: "tool_call",
               id,
-              name: "Write",
-              kind: "write",
+              name: p.toolName ?? "Write",
+              kind: p.toolName ? "mcp" : "write",
               arguments: p.args ?? { file_path: "src/config.ts", content: text },
             },
           ],
@@ -165,7 +168,7 @@ export function buildRecallCorpus(
         messages.push({
           role: "tool",
           tool_call_id: id,
-          name: "Write",
+          name: p.toolName ?? "Write",
           is_error: false,
           content: [{ type: "text", text: "File written." }],
         });
