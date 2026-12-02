@@ -29,12 +29,16 @@ export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** What each service must declare. Services not listed still get every generic check. */
 interface Expectation {
   healthcheckPath?: string;
+  /** Exact replica count; processes that keep state in memory must stay at one. */
+  numReplicas?: number;
 }
 
 export const EXPECTED_SERVICES: Record<string, Expectation> = {
   web: { healthcheckPath: "/api/health" },
-  worker: {},
-  gateway: { healthcheckPath: "/healthz" },
+  // The watchdog in apps/worker/src/health.ts relies on the restart policy.
+  worker: { healthcheckPath: "/healthz", numReplicas: 1 },
+  // The per-user in-flight cap is per process (apps/gateway/src/gateway.ts).
+  gateway: { healthcheckPath: "/healthz", numReplicas: 1 },
 };
 
 /**
@@ -147,6 +151,11 @@ export function checkProject(
         `service ${name}: healthcheck is ${svc.deploy?.healthcheckPath ?? "unset"}, expected ${expected.healthcheckPath}`,
       );
     }
+    if (expected.numReplicas !== undefined && svc.deploy?.numReplicas !== expected.numReplicas) {
+      problems.push(
+        `service ${name}: replicas is ${svc.deploy?.numReplicas ?? "unset"}, expected ${expected.numReplicas}`,
+      );
+    }
   }
 
   for (const svc of all) {
@@ -155,6 +164,23 @@ export function checkProject(
     // Railway deploys a commit only after its GitHub checks (CI) pass.
     if (svc.source?.type === "github" && svc.source.checkSuites !== true) {
       problems.push(`${where}: GitHub source without checkSuites: true (deploys would skip CI)`);
+    }
+    if (svc.build?.buildCommand && svc.source?.type !== "github") {
+      problems.push(`${where}: builds from the repo but has no GitHub source`);
+    }
+
+    // Long-running services restart whenever they exit (Railway's default gives up after 10
+    // failures); cron jobs run once per schedule and must not loop.
+    const cron = svc.deploy?.cronSchedule;
+    const restart = svc.deploy?.restartPolicyType ?? "unset";
+    if (cron && restart !== "NEVER") {
+      problems.push(`${where}: cron service with restart policy ${restart}, expected NEVER`);
+    } else if (!cron && restart !== "ALWAYS") {
+      problems.push(`${where}: restart policy is ${restart}, expected ALWAYS`);
+    }
+    const expectedPath = EXPECTED_SERVICES[svc.name]?.healthcheckPath;
+    if (!cron && !expectedPath && svc.source?.type === "github" && !svc.deploy?.healthcheckPath) {
+      problems.push(`${where}: long-running service without a healthcheck`);
     }
 
     // CI must build exactly what Railway builds.
@@ -176,12 +202,6 @@ export function checkProject(
         problems.push(`${where}: ${kind} runs ${entry}, which is not a known build output`);
       } else if (!facts.exists(entry)) {
         problems.push(`${where}: ${kind} runs ${entry}, which does not exist`);
-      }
-    }
-    if (svc.source?.type === "github" && svc.deploy?.startCommand) {
-      const entry = nodeEntry(svc.deploy.startCommand);
-      if (entry && !BUILD_OUTPUTS[svc.name]) {
-        problems.push(`${where}: no BUILD_OUTPUTS entry for its start command`);
       }
     }
     if (options.built) {

@@ -43,11 +43,54 @@ describe("check-railway", () => {
     ]);
   });
 
+  it("requires a GitHub source on every service that builds from the repo", async () => {
+    const def = await compiled();
+    delete svc(def, "errors").source;
+    expect(checkProject(def, facts())).toContain(
+      "service errors: builds from the repo but has no GitHub source",
+    );
+  });
+
   it("requires the expected healthchecks", async () => {
     const def = await compiled();
     delete svc(def, "gateway").deploy!.healthcheckPath;
     expect(checkProject(def, facts())).toEqual([
       "service gateway: healthcheck is unset, expected /healthz",
+    ]);
+  });
+
+  it("requires the restart policy, the worker healthcheck and single replicas", async () => {
+    const def = await compiled();
+    delete svc(def, "web").deploy!.restartPolicyType;
+    svc(def, "gateway").deploy!.restartPolicyType = "ON_FAILURE";
+    delete svc(def, "worker").deploy!.healthcheckPath;
+    svc(def, "worker").deploy!.numReplicas = 2;
+    expect(checkProject(def, facts())).toEqual([
+      "service worker: healthcheck is unset, expected /healthz",
+      "service worker: replicas is 2, expected 1",
+      "service web: restart policy is unset, expected ALWAYS",
+      "service gateway: restart policy is ON_FAILURE, expected ALWAYS",
+    ]);
+  });
+
+  it("requires a healthcheck on every long-running service", async () => {
+    const def = await compiled();
+    def.resources = [
+      ...(def.resources ?? []).flat(),
+      { ...structuredClone(svc(def, "worker")), name: "extra", address: "service.extra" },
+    ];
+    delete svc(def, "extra").deploy!.healthcheckPath;
+    expect(checkProject(def, facts())).toEqual([
+      "service extra: long-running service without a healthcheck",
+      "service extra: start runs apps/worker/dist/index.js, which is not a known build output",
+    ]);
+  });
+
+  it("requires cron services to never restart", async () => {
+    const def = await compiled();
+    svc(def, "worker").deploy!.cronSchedule = "0 4 * * *";
+    expect(checkProject(def, facts())).toEqual([
+      "service worker: cron service with restart policy ALWAYS, expected NEVER",
     ]);
   });
 

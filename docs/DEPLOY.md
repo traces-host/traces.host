@@ -51,6 +51,10 @@ reverted on the next apply). Always run `plan` before `apply`.
   - Start: `node apps/worker/dist/index.js`. On SIGTERM it stops taking jobs and gives active
     ones 60 s; `drainingSeconds: 75` leaves room for that before SIGKILL.
   - It runs no migrations. It owns the pg-boss schema and creates it on first start.
+  - Healthcheck: `GET /healthz` on `$PORT` (60 s timeout) returns 200 once its consumers are
+    polling and Postgres answers `select 1` within 2 s. After 5 minutes unhealthy the worker
+    exits itself so the restart policy replaces it (healthchecks only gate deploys).
+  - One replica: its schedules and pool sizes assume a single process.
 - **`gateway`** ([apps/gateway](../apps/gateway/README.md))
   - Build: `pnpm --filter @traces-host/gateway build` (tsdown → `apps/gateway/dist/index.js`).
   - Start: `node apps/gateway/dist/index.js`, listening on `$PORT`.
@@ -58,6 +62,7 @@ reverted on the next apply). Always run `plan` before `apply`.
   - On SIGTERM it stops accepting connections, gives in-flight streams 60 s, records their
     usage and flushes key stamps; `drainingSeconds: 75` leaves room for that.
   - It needs Postgres but not the bucket, and runs no migrations (`web` does).
+  - One replica: the per-user in-flight cap is held in process memory.
 - **`errors`** ([apps/errors](../apps/errors/README.md), see [Error tracker](#error-tracker))
   - Build: `pnpm --filter @traces-host/errors build` (tsdown → `apps/errors/dist/index.js`).
   - Pre-deploy: `node apps/errors/scripts/migrate.ts` applies its own migrations to
@@ -65,7 +70,9 @@ reverted on the next apply). Always run `plan` before `apply`.
   - Start: `node apps/errors/dist/index.js` on `PORT=8080` (fixed, because the other services'
     private ingest URL names it). Healthcheck `GET /healthz` (process up, database answers).
   - Its GitHub source waits for CI (`checkSuites`).
-- All three restart on failure, up to 10 times (Railway's default).
+- All four restart whenever they exit (`restartPolicyType: "ALWAYS"`, no retry cap). Railway's
+  default, on failure with up to 10 retries, would leave a service down for good after a bad
+  hour.
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
   changes do not redeploy the worker or the gateway; CLI-only changes do not redeploy `web`.
 

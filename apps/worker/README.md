@@ -36,8 +36,14 @@ Same repo as `web`, separate service. Both are declared, with their variables, i
 [docs/DEPLOY.md](../../docs/DEPLOY.md).
 
 - **Build:** Railpack installs with pnpm, then `pnpm --filter @traces-host/worker build`.
-- **Start:** `node apps/worker/dist/index.js`, restart on failure (Railway's default). SIGTERM
+- **Start:** `node apps/worker/dist/index.js`, restart policy `ALWAYS`, one replica. SIGTERM
   triggers a graceful stop (active jobs get 60 s; `drainingSeconds` is 75).
+- **Health:** `GET /healthz` on `$PORT` (bound to `::`; no listener when `PORT` is unset, as in
+  local dev) answers 200 only when the consumers are registered and active, one of them fetched
+  in the last 60 s, and `select 1` answered within 2 s; 503 otherwise, including during startup
+  and shutdown. Railway uses it to gate deploys. It doesn't restart a running service, so a
+  watchdog exits the process after 5 minutes unhealthy and the restart policy starts a new one
+  ([`src/health.ts`](src/health.ts)).
 - Migrations run in the `web` service's pre-deploy command, not in the worker.
 
 ## Environment
@@ -56,3 +62,4 @@ Every variable, with comments: [`.env.example`](.env.example).
 | `GITHUB_TOKEN`                                 | no       | raises the GitHub API rate limit for `github.refresh`                                        |
 | `WORKER_CONCURRENCY`                           | no       | default `2` (`trace.process` local concurrency)                                              |
 | `LOG_LEVEL`                                    | no       | default `info`                                                                               |
+| `PORT`                                         | no       | `GET /healthz` port; Railway sets it. Unset: no health listener                              |

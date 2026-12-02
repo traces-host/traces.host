@@ -56,6 +56,12 @@ const ERRORS_INGEST_URL = "http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/in
 /** Not a secret: names the tracker's OAuth client on both sides. */
 const ERRORS_OAUTH_CLIENT_ID = "traces-errors";
 
+/**
+ * Long-running services restart whenever they exit, with no retry cap (Railway's default,
+ * ON_FAILURE with 10 retries, gives up for good after a bad hour).
+ */
+const RESTART = "ALWAYS";
+
 export default defineRailway(() => {
   const db = postgres("Postgres");
   // Not "Bucket": production's first bucket of that name was deleted on 2026-11-29 and purged on
@@ -92,6 +98,7 @@ export default defineRailway(() => {
     start: "node apps/web/scripts/start-standalone.mjs",
     healthcheck: "/api/health",
     healthcheckTimeout: 120,
+    deploy: { restartPolicyType: RESTART },
     env: {
       ...common,
       // Per-environment Clerk instance (apps/web/.env.example).
@@ -131,8 +138,14 @@ export default defineRailway(() => {
       watchPatterns: ["/apps/worker/**", ...SHARED_WATCH],
     },
     start: "node apps/worker/dist/index.js",
+    // 200 once consumers are polling and Postgres answers (apps/worker/src/health.ts). After
+    // 5 minutes unhealthy the worker exits itself and the restart policy brings it back.
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
     // On SIGTERM the worker stops taking jobs and gives active ones 60 s before SIGKILL.
-    deploy: { drainingSeconds: 75 },
+    deploy: { drainingSeconds: 75, restartPolicyType: RESTART },
+    // One process: schedules and concurrency are sized for a single worker.
+    replicas: 1,
     env: {
       ...common,
       WORKER_CONCURRENCY: "2",
@@ -153,7 +166,9 @@ export default defineRailway(() => {
     healthcheck: "/healthz",
     healthcheckTimeout: 60,
     // On SIGTERM the gateway stops accepting and gives in-flight streams 60 s before SIGKILL.
-    deploy: { drainingSeconds: 75 },
+    deploy: { drainingSeconds: 75, restartPolicyType: RESTART },
+    // One process: the per-user in-flight cap is held in memory (apps/gateway/src/gateway.ts).
+    replicas: 1,
     env: {
       DATABASE_URL: db.env.DATABASE_URL,
       LOG_LEVEL: "info",
@@ -169,24 +184,19 @@ export default defineRailway(() => {
   // database, and an outage of that database is when the tracker matters most.
   const errorsDb = postgres("errors-postgres");
   const errors = service("errors", {
-    source: github(REPO, { branch: "main", checkSuites: true }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/errors build",
-      watchPatterns: [
-        "/apps/errors/**",
-        "/packages/core-server/**",
-        "/package.json",
-        "/pnpm-lock.yaml",
-        "/pnpm-workspace.yaml",
-        "/railpack.json",
-        "/tsconfig.base.json",
-      ],
+      watchPatterns: ["/apps/errors/**", ...SHARED_WATCH],
     },
     // The tracker's own migrations (apps/errors/drizzle), into its own database.
     preDeploy: "node apps/errors/scripts/migrate.ts",
     start: "node apps/errors/dist/index.js",
     healthcheck: "/healthz",
     healthcheckTimeout: 60,
+    // One replica: the per-key ingest token buckets are held in process memory.
+    deploy: { restartPolicyType: RESTART },
+    replicas: 1,
     env: {
       DATABASE_URL: errorsDb.env.DATABASE_URL,
       // Fixed so the other services' private ingest URL can name it.
