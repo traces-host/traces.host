@@ -3,7 +3,9 @@
  * OpenCode fork's TracesPlugin (apps/agent overlay) drives. No Effect, no OpenCode imports; the
  * plugin passes plain values in and gets plain values back. See docs/AGENT_PLAN.md §6.
  *
- * The agent doesn't upload sessions: users upload them with the traces CLI like any other agent.
+ * The agent never uploads, redacts or runs NER itself: sessions are uploaded by the user's
+ * installed traces CLI, either directly (`traces upload`) or when the user asks from Traces Code
+ * (`/traces upload`), which drives that CLI with `TracesCli` (src/cli).
  */
 import type { Catalog, UsageResponse } from "@traces-host/agent-protocol";
 

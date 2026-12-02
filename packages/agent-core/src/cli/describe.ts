@@ -1,0 +1,161 @@
+/**
+ * Text for `/traces upload` and `/traces publish` in Traces Code: plain functions over the
+ * protocol's results, so the fork's overlay only renders them.
+ */
+import type {
+  PrepareResult,
+  PreviousUpload,
+  ProgressParams,
+  RedactionStatusResult,
+  UploadResult,
+} from "@traces-host/cli-protocol";
+
+export type TracesCommand =
+  | { action: "status" }
+  | { action: "upload"; publish: boolean }
+  | { action: "help"; unknown: string | null };
+
+export const TRACES_COMMAND_USAGE = [
+  "/traces: your traces.host account, usage and credit",
+  "/traces upload: redact this session with your traces CLI and upload it as a private draft",
+  "/traces publish: the same, then publish it under CC0-1.0 (earns credit)",
+];
+
+/** Parses the text typed after `/traces`. */
+export function parseTracesCommand(text: string): TracesCommand {
+  const [word, ...rest] = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (rest.length > 0) return { action: "help", unknown: text.trim() };
+  switch (word) {
+    case undefined:
+    case "status":
+      return { action: "status" };
+    case "upload":
+    case "draft":
+      return { action: "upload", publish: false };
+    case "publish":
+      return { action: "upload", publish: true };
+    case "help":
+      return { action: "help", unknown: null };
+    default:
+      return { action: "help", unknown: word };
+  }
+}
+
+/** "3 path, 1 secret", most frequent first. */
+export function formatCounts(counts: Record<string, number>): string {
+  const entries = Object.entries(counts).filter(([, n]) => n > 0);
+  if (entries.length === 0) return "nothing redacted";
+  return entries
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([k, n]) => `${n} ${k}`)
+    .join(", ");
+}
+
+/**
+ * Uploading would only repeat the last upload: the content is the same, and it's a draft
+ * again or already published.
+ */
+export function isUnchanged(previous: PreviousUpload | null, publish: boolean): boolean {
+  return Boolean(previous?.sameContent && (!publish || previous.published));
+}
+
+export interface ReviewContext {
+  /** The session (or a subagent) is still running. */
+  running: boolean;
+  /** Signed in to different accounts: the upload won't earn Traces Code credit. */
+  accountMismatch: { agent: string; cli: string } | null;
+}
+
+/** What the review form says about the redacted session, before anything is uploaded. */
+export function reviewLines(p: PrepareResult, ctx: ReviewContext): string[] {
+  const lines = [
+    `"${p.title}" (${p.messageCount} messages)`,
+    `Redacted: ${formatCounts(p.counts)}.`,
+  ];
+  for (const f of p.riskFlags) {
+    const label = f.severity === "high" ? "High risk" : f.severity === "warn" ? "Warning" : "Note";
+    lines.push(`${label}: ${f.message}`);
+  }
+  lines.push(
+    p.ner.backend
+      ? `Names checked locally with ${p.ner.backend}.`
+      : "Names were not checked with the local name detector.",
+  );
+  for (const w of p.warnings) lines.push(w);
+  if (ctx.running)
+    lines.push("The session is still running: it uploads as of its last finished step.");
+  if (ctx.accountMismatch)
+    lines.push(
+      `Your traces CLI is signed in as @${ctx.accountMismatch.cli}, not @${ctx.accountMismatch.agent}: ` +
+        "the trace goes to that account and won't earn Traces Code credit.",
+    );
+  if (p.previous)
+    lines.push(
+      p.previous.published
+        ? "This session was published before: this uploads an update."
+        : "This session was uploaded before: this replaces that draft.",
+    );
+  lines.push(
+    "Review the draft on traces.host before you publish it: automated redaction can miss things.",
+  );
+  return lines;
+}
+
+/** Why a session can't be uploaded: values that survived redaction (masked). */
+export function blockedMessage(p: PrepareResult): string {
+  const found = p.findings.slice(0, 5).map((f) => `${f.category} in ${f.field}: ${f.preview}`);
+  return [
+    `Not uploaded: ${p.findings.length} value(s) still look like secrets after redaction.`,
+    ...found,
+    'Add them to your deny list (`traces config add deny "<value>"`) and try again.',
+  ].join("\n");
+}
+
+/** A short progress line for a toast, or null for steps not worth showing. */
+export function progressMessage(p: ProgressParams): string | null {
+  switch (p.phase) {
+    case "parse":
+      return "Reading the session…";
+    case "redact":
+      return "Redacting the session on your computer…";
+    case "download": {
+      const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+      return `Downloading the name detector: ${mb(p.done)}${p.total ? ` of ${mb(p.total)}` : ""}…`;
+    }
+    case "upload":
+      return `Uploading… ${Math.round(p.fraction * 100)}%`;
+    case "processing":
+      return "Processing on traces.host…";
+    default:
+      return null;
+  }
+}
+
+/** The question asked before downloading the strength's missing NER models, or null if none. */
+export function downloadQuestion(s: RedactionStatusResult): string | null {
+  if (!s.nerEnabled || !s.available) return null;
+  const missing = s.models.filter((m) => !m.cached);
+  if (missing.length === 0) return null;
+  const size = missing.reduce((n, m) => n + m.approxMb, 0);
+  const names = missing.map((m) => m.name).join(" and ");
+  const notes = missing.flatMap((m) => (m.note ? [m.note] : []));
+  return [
+    `Download the ${s.strength}-strength name detector (${names}, about ${size} MB, once)?`,
+    `It runs on your computer and finds ${s.detects}.`,
+    ...notes,
+    "Without it, names are only caught by your details and your deny list.",
+  ].join(" ");
+}
+
+/** The final message after an upload. */
+export function resultMessage(r: UploadResult): string {
+  if (r.timedOut) return `Uploaded; still processing. It will be at ${r.url}`;
+  switch (r.status) {
+    case "published":
+      return `Published: ${r.url}`;
+    case "draft":
+      return `Draft ready for review: ${r.url}\nPublish it there when you've checked it.`;
+    default:
+      return `Uploaded (${r.summary}).`;
+  }
+}

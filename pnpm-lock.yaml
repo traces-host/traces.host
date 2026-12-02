@@ -151,6 +151,9 @@ importers:
       '@traces-host/api-contract':
         specifier: workspace:*
         version: link:../api-contract
+      '@traces-host/cli-protocol':
+        specifier: workspace:*
+        version: link:../cli-protocol
     devDependencies:
       tsdown:
         specifier: 0.23.7
