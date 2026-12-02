@@ -27,7 +27,7 @@ import {
 } from "../util/fs.js";
 import { type KindTable, toolArguments, toolKind } from "../util/tools.js";
 import { Warnings } from "../util/warnings.js";
-import { type AdapterImpl, addExtra, firstPromptLine } from "./common.js";
+import { type AdapterImpl, addExtra, firstPromptLine, otherRoots } from "./common.js";
 
 /** Claude Code tool name → normalized kind. */
 export const CLAUDE_TOOL_KINDS: KindTable = {
@@ -266,6 +266,8 @@ interface Conversation {
   messages: Message[];
   extraUsage: Usage | null;
   cwd: string | null;
+  /** Every `cwd` in the transcript, active branch or not. */
+  cwds: string[];
   version: string | null;
   customTitle: string | null;
 }
@@ -555,7 +557,8 @@ export async function buildConversation(recs: Rec[], ctx: ConvContext): Promise<
     }
     return true;
   });
-  return { messages, extraUsage, cwd, version, customTitle };
+  const cwds = [...new Set(recs.map((r) => str(r.cwd)).filter((c): c is string => c !== null))];
+  return { messages, extraUsage, cwd, cwds, version, customTitle };
 }
 
 interface SubagentFile {
@@ -589,6 +592,7 @@ async function parseSubagents(
   sessionDir: string,
   topMessages: Message[],
   w: Warnings,
+  cwds: string[] = [],
 ): Promise<Subagent[]> {
   const files = await listSubagents(sessionDir);
   if (!files.length) return [];
@@ -599,6 +603,7 @@ async function parseSubagents(
     if (raw === null) continue;
     const recs = parseJsonl(raw, w, "subagent");
     const conv = await buildConversation(recs, { warnings: w, toolResultsDir, label: "subagent" });
+    cwds.push(...conv.cwds);
     if (!conv.messages.length) continue;
     const models = collectModels(conv.messages, []);
     const metaModel = str(f.meta.model);
@@ -645,7 +650,8 @@ export async function parseClaudeSession(ref: SessionRef): Promise<ParseResult> 
     toolResultsDir: join(sessionDir, "tool-results"),
     label: "session",
   });
-  const subagents = await parseSubagents(sessionDir, conv.messages, w);
+  const subCwds: string[] = [];
+  const subagents = await parseSubagents(sessionDir, conv.messages, w, subCwds);
   const trace = finalizeTrace({
     agent: "claude-code",
     agentVersion: conv.version,
@@ -655,7 +661,13 @@ export async function parseClaudeSession(ref: SessionRef): Promise<ParseResult> 
     extraUsage: conv.extraUsage,
   });
   const projectRoot = conv.cwd ?? ref.projectPath;
-  return { trace, warnings: w.list(), sessionKey: `claude-code:${ref.sessionId}`, projectRoot };
+  return {
+    trace,
+    warnings: w.list(),
+    sessionKey: `claude-code:${ref.sessionId}`,
+    projectRoot,
+    extraRoots: otherRoots([...conv.cwds, ...subCwds], projectRoot),
+  };
 }
 
 /** Cheap: reads the head of the file for the first `cwd`. */

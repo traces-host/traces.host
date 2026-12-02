@@ -265,7 +265,7 @@ keep_project_name = false   # true keeps your project folder name instead of /wo
 | `allow` | empty | Exact values that are never redacted, such as your open-source project's name. |
 | `ner` | `true` | Whether to run the local name detector. |
 | `strength` | `"low"` | How thoroughly the name detector looks: `"low"` or `"high"`. |
-| `keep_project_name` | `false` | Keep your project folder's name in paths: they become `/workspace/<folder-name>/…` instead of `/workspace/project/…`. |
+| `keep_project_name` | `false` | Keep your project folder's name in paths: they become `/workspace/<folder-name>/…` instead of `/workspace/project/…` (other folders the session ran in: `/workspace/<their-name>/…` instead of `/workspace/project-2/…`). |
 
 Each list holds up to 1000 entries of 1 to 200 characters. The file is strict: an unknown key is an error, which `traces doctor` reports.
 

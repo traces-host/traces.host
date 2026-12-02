@@ -173,6 +173,39 @@ describe("claude-code adapter", () => {
     expect(s.totalTokens).toBeGreaterThan(0);
   });
 
+  it("lists every other working directory, subagents included, as extra roots", async () => {
+    expect(result.extraRoots).toEqual([]);
+    const staged = await stageFixture("claude-code", "claude");
+    const dir = join(staged.root, "projects", "-workspace-demo");
+    const main = join(dir, `${SID}.jsonl`);
+    const lines = (await readFile(main, "utf8")).split("\n");
+    // The session moves into a worktree halfway through (and back, which adds nothing).
+    const moved = lines.map((l, i) =>
+      i >= 20 && i < 30
+        ? l.replaceAll('"cwd":"/workspace/demo"', '"cwd":"/Users/x/.t3/worktrees/demo/t3-1/"')
+        : l,
+    );
+    await writeFile(main, moved.join("\n"));
+    const subFile = join(dir, SID, "subagents", "agent-abc123.jsonl");
+    await writeFile(
+      subFile,
+      (await readFile(subFile, "utf8")).replaceAll(
+        '"cwd":"/workspace/demo"',
+        '"cwd":"/srv/clientco/demo"',
+      ),
+    );
+    const ref = (
+      await discover({
+        home: staged.tmp,
+        env: { CLAUDE_CONFIG_DIR: staged.root },
+        agents: ["claude-code"],
+      })
+    ).find((r) => r.sessionId === SID)!;
+    const r = await parseSession(ref);
+    expect(r.projectRoot).toBe("/workspace/demo");
+    expect(r.extraRoots).toEqual(["/Users/x/.t3/worktrees/demo/t3-1", "/srv/clientco/demo"]);
+  });
+
   it("tolerates a file that is still being written", async () => {
     const ref = refs.find((r) => r.sessionId === SID)!;
     const copy = join(root, "projects", "-workspace-demo", "partial.jsonl");

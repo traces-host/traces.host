@@ -132,6 +132,40 @@ function computerNameToHost(name: string): string {
 
 const NAME_CHAR = /[A-Za-z0-9]/;
 
+function pathSegments(p: string): string[] {
+  return p.split(/[\\/]/).filter(Boolean);
+}
+
+/** True when `child` is `parent` or inside it (case-insensitive, either separator). */
+function within(child: string, parent: string): boolean {
+  const c = pathSegments(child.toLowerCase());
+  const p = pathSegments(parent.toLowerCase());
+  return p.length > 0 && p.length <= c.length && p.every((s, i) => c[i] === s);
+}
+
+/**
+ * Extra working directories worth their own rewrite target: at least two segments, not a home
+ * directory, and not inside the project root or an earlier extra root (those paths are already
+ * rewritten by the enclosing root).
+ */
+export function usableExtraRoots(hints: IdentityHints): string[] {
+  const kept: string[] = [];
+  const project = hints.projectRoot ? trimPath(hints.projectRoot) : null;
+  const homes = hints.homeDirs.map((h) => pathSegments(trimPath(h).toLowerCase()).join("/"));
+  const candidates = [...new Set((hints.extraRoots ?? []).map(trimPath))];
+  // Shallowest first, so a root nested in another is dropped whatever the order.
+  const byDepth = [...candidates].sort((a, b) => pathSegments(a).length - pathSegments(b).length);
+  for (const r of byDepth) {
+    if (pathSegments(r).length < 2) continue;
+    if (homes.includes(pathSegments(r.toLowerCase()).join("/"))) continue;
+    if (project && project.length > 1 && within(r, project)) continue;
+    if (kept.some((k) => within(r, k))) continue;
+    kept.push(r);
+  }
+  // Numbered in the order the session used them.
+  return candidates.filter((r) => kept.includes(r));
+}
+
 class HintMatcher implements CompiledHints {
   readonly usernames = new Set<string>();
   readonly allow: Set<string>;
@@ -164,6 +198,31 @@ class HintMatcher implements CompiledHints {
       }
     } else {
       this.projectTarget = null;
+    }
+    const targets = new Set(this.projectTarget ? [this.projectTarget] : []);
+    for (const extra of usableExtraRoots(hints)) {
+      if (allowed(extra)) continue;
+      let target: string;
+      if (keepProjectName) {
+        const base = extra.split(/[\\/]/).filter(Boolean).pop() ?? "project";
+        const safeBase = base.replace(/[^A-Za-z0-9._-]/g, "-") || "project";
+        target = `/workspace/${safeBase}`;
+        for (let n = 2; targets.has(target); n++) target = `/workspace/${safeBase}-${n}`;
+      } else {
+        let n = 2;
+        while (targets.has(`/workspace/project-${n}`)) n++;
+        target = `/workspace/project-${n}`;
+      }
+      targets.add(target);
+      for (const v of pathVariantStrings(extra, target)) {
+        this.addPath(v.text, {
+          replacement: v.replacement,
+          slug: v.slug,
+          rule: "extra-root",
+          label: "PROJECT_ROOT",
+          priority: PRIORITY.pathRoot,
+        });
+      }
     }
     for (const h of hints.homeDirs) {
       const home = trimPath(h);

@@ -461,6 +461,15 @@ describe("verifyTrace", () => {
     ]);
   });
 
+  it("checks extra working directories and leaves none behind after redaction", async () => {
+    const h = { ...H, extraRoots: ["/opt/builds/rocket-ci"] };
+    const t = trace([user("built in /opt/builds/rocket-ci/out")]);
+    expect(literalCheck(t, h, new Set()).map((x) => x.rule)).toEqual(["literal-project-root"]);
+    const r = await redactTrace(t, { hints: h, mode: "client" });
+    expect(texts(r.trace)).toEqual(["built in /workspace/project-2/out"]);
+    expect(r.blocked).toBe(false);
+  });
+
   it("doesn't block clean text that merely resembles identity details", () => {
     const hints2 = {
       ...H,

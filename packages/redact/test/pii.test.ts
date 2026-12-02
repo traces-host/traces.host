@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Detection } from "../src/detect/common.js";
-import { detectGitPeople } from "../src/detect/paths.js";
+import { detectGitPeople, detectServerRoots } from "../src/detect/paths.js";
 import { ibanValid, luhn } from "../src/detect/pii.js";
 import { scanText } from "../src/index.js";
 
@@ -97,5 +97,51 @@ describe("people in git output", () => {
     expect(people(shortlog, true)).toEqual(["Jamie Doakes", "Li Wei", "Kofi Mensah"]);
     expect(people(config, true)).toEqual(["Tomasz Kowalski", "Ingrid Brennan"]);
     expect(people("12\t3\tsrc/http.ts\n4\t0\tREADME.md", true)).toEqual([]);
+  });
+});
+
+describe("server and mount roots", () => {
+  const found = (text: string) => {
+    const out: Detection[] = [];
+    detectServerRoots(text, out);
+    return out.map((d) => text.slice(d.start, d.end));
+  };
+
+  it.each([
+    ["cd /srv/clientco/app && ls", ["clientco"]],
+    ["/opt/acmecorp/bin/run", ["acmecorp"]],
+    ["rsync -a /data/northwind-exports/ out/", ["northwind-exports"]],
+    ["/mnt/jmarlow-nas/photos", ["jmarlow-nas"]],
+    ["/media/jmarlow/USB/a.txt", ["jmarlow"]],
+    ["cp a /Volumes/Jamie Backup/x", ["Jamie Backup"]],
+    ["/var/www/acme-shop/public/index.php", ["acme-shop"]],
+    ['{"path":"\\/srv\\/clientco\\/x"}', ["clientco"]],
+  ])("finds the segment in %s", (text, expected) => {
+    expect(found(text)).toEqual(expected);
+  });
+
+  it.each([
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/python3",
+    "/opt/local/lib",
+    "ls /Volumes/Macintosh HD/Users",
+    "/Volumes/Macintosh HD - Data/private",
+    "/mnt/c/Users/x",
+    "/mnt/wsl/x",
+    "/data/1/shard",
+    "/mnt/disk2/x",
+    "/var/www/html/index.php",
+    "/srv/www/htdocs",
+    'src="/media/logo.png"',
+    "https://example.com/data/acme",
+    "src/data/acme/fixtures.ts",
+    "/opt/conda/envs/x",
+    "/opt/hostedtoolcache/node/20",
+  ])("keeps %s", (text) => {
+    expect(found(text)).toEqual([]);
+  });
+
+  it("redacts the segment through the scanner", () => {
+    expect(cats("deployed to /srv/clientco/releases/42")).toContain("path");
   });
 });

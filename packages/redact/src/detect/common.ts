@@ -25,6 +25,7 @@ export const PRIORITY = {
   email: 86,
   gitRemote: 85,
   hint: 80,
+  serverRoot: 78,
   creditCard: 68,
   iban: 67,
   ssn: 66,

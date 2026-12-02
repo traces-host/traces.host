@@ -32,6 +32,10 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 - Redaction: model ids lose their account parts (fine-tune org and suffix, Bedrock ARN
   account, cloud project) and are scanned in full; MCP server names in tool names are redacted
   unless the server is a public one (`github`, `playwright`, `linear`, …).
+- Redaction: every folder a session ran in is rewritten, not only the first: a worktree
+  outside the project becomes `/workspace/project-2` and so on. The first folder under `/srv`,
+  `/opt`, `/data`, `/mnt`, `/media`, `/Volumes` and `/var/www` is redacted unless it names
+  software or a convention (`/opt/homebrew`, `/var/www/html`).
 
 ## 0.3.0
 

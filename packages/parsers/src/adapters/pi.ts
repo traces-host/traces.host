@@ -16,7 +16,7 @@ import {
 } from "../util/fs.js";
 import { type KindTable, toolArguments, toolKind } from "../util/tools.js";
 import { Warnings } from "../util/warnings.js";
-import { type AdapterImpl, addExtra, firstPromptLine } from "./common.js";
+import { type AdapterImpl, addExtra, firstPromptLine, otherRoots } from "./common.js";
 
 /** Pi tool name → normalized kind. */
 export const PI_TOOL_KINDS: KindTable = {
@@ -285,11 +285,16 @@ async function parse(ref: SessionRef): Promise<ParseResult> {
     title: conv.title,
     extraUsage: conv.extraUsage,
   });
+  const projectRoot = str(header?.cwd) ?? ref.projectPath;
   return {
     trace,
     warnings: w.list(),
     sessionKey: `pi:${ref.sessionId}`,
-    projectRoot: str(header?.cwd) ?? ref.projectPath,
+    projectRoot,
+    extraRoots: otherRoots(
+      recs.map((r) => str(r.cwd)),
+      projectRoot,
+    ),
   };
 }
 

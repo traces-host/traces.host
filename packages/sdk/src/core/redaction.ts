@@ -223,7 +223,11 @@ export async function prepareTrace(
     ? { ...parsed.trace, title: opts.title.slice(0, 300) }
     : parsed.trace;
   const sourceSha256 = sha256Hex(JSON.stringify(input));
-  const hints = await ctx.hints(parsed.projectRoot ?? ref.projectPath);
+  const hints: IdentityHints = {
+    ...(await ctx.hints(parsed.projectRoot ?? ref.projectPath)),
+    // Worktrees and other directories the session also ran in (docs/plans/BETA_READINESS_PLAN.md R8).
+    extraRoots: parsed.extraRoots ?? [],
+  };
   const result = await redactTrace(input, {
     hints,
     keepProjectName: ctx.config.keep_project_name,

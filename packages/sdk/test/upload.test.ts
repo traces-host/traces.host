@@ -2,7 +2,7 @@ import { mkdir, readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { sessionKey as agentSessionKey } from "@traces-host/agent-protocol";
-import type { SessionRef } from "@traces-host/parsers";
+import { parseSession, type SessionRef } from "@traces-host/parsers";
 import type { NerBackend } from "@traces-host/redact";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
@@ -130,6 +130,20 @@ describe("upload pipeline", () => {
     expect(prepared.json).not.toContain(ref.projectPath!);
     const again = await prepareTrace(ref, rctx);
     expect(again.sourceSha256).toBe(prepared.sourceSha256);
+  });
+
+  it("rewrites the other working directories the parser reports", async () => {
+    const p = await prepareTrace(ref, rctx, {
+      parse: async (r) => {
+        const parsed = await parseSession(r);
+        const m = parsed.trace.messages[0]!;
+        if (m.role === "user")
+          m.content.push({ type: "text", text: "see /srv/zz-client/rocket-wt/a.ts" });
+        return { ...parsed, extraRoots: ["/srv/zz-client/rocket-wt"] };
+      },
+    });
+    expect(p.json).toContain("/workspace/project-2/a.ts");
+    expect(p.json).not.toContain("zz-client");
   });
 
   it("uploads gzip with a matching sha256, forwards presigned headers and records state", async () => {

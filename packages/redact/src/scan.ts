@@ -12,6 +12,7 @@ import {
   detectGitRemotes,
   detectHomePaths,
   detectInternalHosts,
+  detectServerRoots,
   detectShas,
   detectTildeUsers,
 } from "./detect/paths.js";
@@ -60,6 +61,7 @@ export class Scanner {
       for (const d of scanSecrets(text, { filePath: ctx.filePath })) out.push(d);
       detectHomePaths(text, hints, out);
       detectTildeUsers(text, out);
+      detectServerRoots(text, out);
       detectGitRemotes(text, hints, out);
       detectGitPeople(text, ctx.gitContext ?? false, out);
       detectPii(text, out);

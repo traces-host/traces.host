@@ -500,6 +500,8 @@ export const IDENTITY = {
   email: "jamie.doakes@doakesworks.io",
   gitOwner: "doakesworks",
   deny: "Project Kestrel",
+  /** A worktree the session also ran in (outside the project root). */
+  worktree: "/Users/jdoakes/.t3/worktrees/falcon-api/t3-9",
 };
 
 export const HINT_GENERATORS: Record<string, Gen> = {
@@ -585,6 +587,22 @@ export const HINT_GENERATORS: Record<string, Gen> = {
     values: ["jamie.doakes@doakesworks.io"],
     text: "assignees",
     args: { assignees: { "jamie.doakes@doakesworks.io": { role: "owner" } } },
+  }),
+  worktree_root: () => ({
+    values: ["/Users/jdoakes", "worktrees/falcon-api/t3-9"],
+    text: "cd /Users/jdoakes/.t3/worktrees/falcon-api/t3-9 && pnpm test",
+  }),
+  server_root: () => ({
+    values: ["quillmont-health"],
+    text: "Deployed to /srv/quillmont-health/api/releases/42 on the box.",
+  }),
+  opt_company_root: () => ({
+    values: ["quillmont"],
+    text: "export PATH=/opt/quillmont/bin:$PATH",
+  }),
+  mount_user: () => ({
+    values: ["quillmont-nas"],
+    text: "tar -xf /mnt/quillmont-nas/backups/db.tar",
   }),
   private_mcp_server: () => ({
     values: ["quillfeather-ledger"],

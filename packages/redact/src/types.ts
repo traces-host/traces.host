@@ -12,6 +12,11 @@ export interface IdentityHints {
   githubUsername: string | null;
   /** Absolute project root of the session (rewritten to /workspace/project). */
   projectRoot: string | null;
+  /**
+   * Other working directories of the session (worktrees, `/srv/<client>` checkouts), rewritten
+   * to /workspace/project-2, -3… Optional: older callers don't pass it.
+   */
+  extraRoots?: string[];
   /** User denylist terms from redact.toml. */
   deny: string[];
   /** User allowlist terms (never redacted). */

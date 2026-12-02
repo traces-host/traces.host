@@ -26,6 +26,7 @@ describe("pi adapter", () => {
     expectValid(result.trace);
     expect(result.sessionKey).toBe(`pi:${SID}`);
     expect(result.projectRoot).toBe("/workspace/pi");
+    expect(result.extraRoots).toEqual([]);
     await expectGolden(result.trace, "pi");
   });
 

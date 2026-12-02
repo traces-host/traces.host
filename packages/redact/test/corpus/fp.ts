@@ -245,6 +245,21 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       [`${r.int(2000, 2030)}-11-20`]: "release",
     },
   }),
+  system_paths: (r) => ({
+    name: "system and toolchain paths",
+    text: r.pick([
+      "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH",
+      "which python3 -> /usr/local/bin/python3",
+      "Using /opt/conda/envs/py311/bin/python",
+      "ls /Volumes/Macintosh HD/Applications",
+      "mounted /mnt/c/Windows/System32",
+      "DocumentRoot /var/www/html",
+      "/opt/hostedtoolcache/node/20.11.0/x64/bin/node",
+      "data_dir = /data/postgres/16/main",
+      "cp dist/* /srv/www/htdocs/",
+      '<img src="/media/logo.png">',
+    ]),
+  }),
   public_mcp_tools: (r) => ({
     name: "public MCP tools",
     text: "ok",

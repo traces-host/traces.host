@@ -56,6 +56,100 @@ export function detectHomePaths(text: string, hints: CompiledHints, out: Detecti
   }
 }
 
+// ---------------------------------------------------------------------------
+// Server and mount roots: /srv/<client>, /opt/<company>, /Volumes/<disk> …
+// ---------------------------------------------------------------------------
+
+/**
+ * First segments under the server/mount roots that name software, conventions or system
+ * volumes rather than a client, company or person. Compared lowercase.
+ */
+export const PUBLIC_ROOT_SEGMENTS: ReadonlySet<string> = new Set(
+  `
+  homebrew linuxbrew local conda miniconda miniconda2 miniconda3 anaconda anaconda3 mamba
+  micromamba miniforge miniforge3 mambaforge pipx poetry pyenv venv virtualenvs uv python
+  python3 ruby node nodejs nvm go golang rust cargo java jdk openjdk graalvm gradle maven
+  android android-sdk flutter dart swift intel google microsoft nvidia cuda rocm amd
+  docker containerd cni kubernetes k8s puppetlabs chef ansible salt saltstack aws gcloud
+  azure x11 bin lib lib64 share etc var tmp cache logs log run include src build pkg tools
+  software apps app application applications plugins zsh oh-my-zsh ros splunk elasticsearch
+  kibana kafka zookeeper spark hadoop mssql oracle mongodb postgres postgresql mysql mariadb
+  redis nginx apache apache2 httpd tomcat jenkins gitlab gitlab-runner sonarqube buildkite
+  hostedtoolcache actions-runner circleci teamcity bamboo atlassian jetbrains vscode
+  vscode-server code-server cursor-server firefox chrome chromium google-chrome brave
+  libreoffice vagrant virtualbox vmware parallels hgfs
+  www http https ftp tftp sftp git svn nfs samba smb cifs web site sites public public_html
+  html htdocs default localhost vhosts cgi-bin static assets media uploads
+  data db database databases backup backups shared share storage store volume volumes vol
+  disk disks drive drives ext external internal usb cdrom dvd floppy ramdisk efs ebs nvme
+  ssd hdd raid scratch workspace workspaces work home user users models datasets repo repos
+  wsl wslg host mnt root system
+  macintosh macintosh-hd macintosh-hd-data recovery preboot vm update untitled time-machine-backups
+  time-machine googledrive google-drive onedrive dropbox icloud
+`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+/** `/Volumes/Macintosh HD` → `macintosh-hd` for the allowlist. */
+function rootSegmentKey(seg: string): string {
+  return seg
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-");
+}
+
+function publicRootSegment(root: string, seg: string): boolean {
+  const key = rootSegmentKey(seg);
+  if (PUBLIC_ROOT_SEGMENTS.has(key)) return true;
+  // WSL and Linux drive letters (/mnt/c), numbered disks (/data/1, /mnt/disk2, /data01).
+  if (/^[a-z]$/.test(key) && /^(?:mnt|media)$/i.test(root)) return true;
+  if (/^(?:[a-z-]{1,8})?\d{1,3}$/.test(key) && PUBLIC_ROOT_SEGMENTS.has(key.replace(/\d+$/, "")))
+    return true;
+  if (/^\d{1,3}$/.test(key)) return true;
+  // macOS system volumes: "Macintosh HD - Data", "Install macOS Sequoia", "com.apple.…".
+  if (/^(?:macintosh-hd\b|install-macos|com\.apple\.|com\.docker\.)/.test(key)) return true;
+  // VirtualBox shared folders (/media/sf_name) are named after the host folder: not public.
+  return false;
+}
+
+const SERVER_ROOT_RE =
+  /(?<![A-Za-z0-9_.~-])(?:\/|\\\/)(srv|opt|data|mnt|media|Volumes|var(?:\/|\\\/)www)(?:\/|\\\/)([A-Za-z0-9][A-Za-z0-9._-]{0,63}(?: [A-Za-z0-9-][A-Za-z0-9._-]{0,31}){0,4})(?=\/|\\|$|[\s"'`:,;)\]}>|])/g;
+
+/**
+ * The first segment under `/srv`, `/opt`, `/data`, `/mnt`, `/media`, `/Volumes` and
+ * `/var/www`, which often names a client, company or person (`/srv/clientco/app`), unless it's
+ * on `PUBLIC_ROOT_SEGMENTS` (docs/plans/BETA_READINESS_PLAN.md R8).
+ */
+export function detectServerRoots(text: string, out: Detection[]): void {
+  if (!/\/(?:srv|opt|data|mnt|media|Volumes|var)/.test(text)) return;
+  for (const m of text.matchAll(SERVER_ROOT_RE)) {
+    const root = m[1]!.replace(/\\/g, "");
+    let seg = m[2]!;
+    // Names with spaces only on /Volumes, and only when the path continues after them.
+    if (seg.includes(" ")) {
+      const after = text[m.index + m[0].length];
+      if (root !== "Volumes" || (after !== "/" && after !== "\\")) seg = seg.split(" ")[0]!;
+    }
+    seg = seg.replace(/\.+$/, "");
+    const next = text[m.index + m[0].length - m[2]!.length + seg.length];
+    // `/media/logo.png`: a file served from a web root, not a directory named after someone.
+    if (seg.includes(".") && next !== "/" && next !== "\\") continue;
+    if (!seg || publicRootSegment(root.replace(/\/.*/, ""), seg)) continue;
+    const start = m.index + m[0].length - m[2]!.length;
+    out.push({
+      category: "path",
+      rule: "server-root",
+      label: "PATH",
+      start,
+      end: start + seg.length,
+      key: seg.toLowerCase(),
+      confidence: "medium",
+      priority: PRIORITY.serverRoot,
+    });
+  }
+}
+
 const TILDE_USER_RE = /(?<![A-Za-z0-9_~\]])~([a-z_][a-z0-9_.-]{0,31})(?=[\\/])/g;
 
 export function detectTildeUsers(text: string, out: Detection[]): void {

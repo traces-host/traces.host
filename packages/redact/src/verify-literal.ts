@@ -1,4 +1,5 @@
 import { maskValue, PLACEHOLDER_SPAN_RE, type TrustedPlaceholders } from "./detect/common.js";
+import { usableExtraRoots } from "./detect/hints.js";
 import { NON_USER_HOMES } from "./detect/paths.js";
 import { COMMON_WORDS, TECH_TERMS } from "./detect/words.js";
 import type { IdentityHints, VerificationFinding } from "./types.js";
@@ -74,7 +75,7 @@ export function identityLiterals(hints: IdentityHints): Literal[] {
     const user = home.split(/[\\/]/).filter(Boolean).pop();
     if (user) usernames.add(user);
   }
-  for (const root of [hints.projectRoot]) {
+  for (const root of [hints.projectRoot, ...usableExtraRoots(hints)]) {
     const r = root ? trimPath(root) : "";
     if (r.split(/[\\/]/).filter(Boolean).length >= 2) add(r, "literal-project-root");
   }

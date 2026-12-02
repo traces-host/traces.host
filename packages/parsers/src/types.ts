@@ -48,6 +48,11 @@ export interface ParseResult {
   sessionKey: string;
   /** Project root/cwd, passed to the redactor as an identity hint. */
   projectRoot: string | null;
+  /**
+   * Every other working directory the session (or its subagents) ran in, such as a worktree
+   * outside the project. Passed to the redactor as `IdentityHints.extraRoots`.
+   */
+  extraRoots?: string[];
 }
 
 export interface AgentAdapter {

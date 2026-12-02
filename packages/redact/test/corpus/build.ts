@@ -23,6 +23,7 @@ export function corpusHints(): IdentityHints {
     emails: [IDENTITY.email],
     gitOwners: [IDENTITY.gitOwner],
     projectRoot: IDENTITY.projectRoot,
+    extraRoots: [IDENTITY.worktree],
     deny: [IDENTITY.deny],
   };
 }
