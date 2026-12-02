@@ -354,7 +354,7 @@ export const CUSTOM_RULES: CustomRule[] = [
     keywords: ["authorization"],
     confidence: "high",
     validate: (secret) =>
-      !/^(?:Bearer|Basic|Token)\s+(?:\$|<|\{\{|\[REDACTED)/i.test(secret) &&
+      !/^(?:Bearer|Basic|Token)\s+(?:\$|<|\{\{|\[REDACTED_[A-Z0-9_]+_\d+\]$)/i.test(secret) &&
       !/^(?:Bearer|Basic|Token)$/i.test(secret),
   },
   {

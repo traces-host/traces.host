@@ -1,5 +1,9 @@
-import type { Detection } from "./detect/common.js";
-import { placeholderSpans } from "./detect/common.js";
+import {
+  type Detection,
+  NO_TRUSTED_PLACEHOLDERS,
+  placeholderSpans,
+  type TrustedPlaceholders,
+} from "./detect/common.js";
 import { detectEntropy } from "./detect/entropy.js";
 import type { CompiledHints } from "./detect/hints.js";
 import {
@@ -69,8 +73,12 @@ export class Scanner {
     return out.filter((d) => !hints.isAllowed(text.slice(d.start, d.end)));
   }
 
-  /** Detects and resolves overlaps (existing placeholders are never re-detected). */
-  scan(text: string, ctx: ScanContext = {}): { accepted: Detection[]; dropped: number } {
-    return resolveDetections(this.detect(text, ctx), placeholderSpans(text));
+  /** Detects and resolves overlaps (trusted placeholders are never re-detected). */
+  scan(
+    text: string,
+    ctx: ScanContext = {},
+    trusted: TrustedPlaceholders = NO_TRUSTED_PLACEHOLDERS,
+  ): { accepted: Detection[]; dropped: number } {
+    return resolveDetections(this.detect(text, ctx), placeholderSpans(text, trusted));
   }
 }

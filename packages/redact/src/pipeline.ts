@@ -12,7 +12,12 @@ import {
   truncateToolResults,
   utf8Length,
 } from "@traces-host/format";
-import { type Detection, maskValue, placeholderSpans } from "./detect/common.js";
+import {
+  type Detection,
+  maskValue,
+  placeholderSpans,
+  type TrustedPlaceholders,
+} from "./detect/common.js";
 import {
   classifyToolCall,
   isSensitiveContentArg,
@@ -47,7 +52,6 @@ const NATURAL_FIELDS = new Set<StringContext["field"]>([
 const HINTS_ONLY_FIELDS = new Set<StringContext["field"]>(["model", "tool_name"]);
 const SKIP_FIELDS = new Set<StringContext["field"]>(["agent_version"]);
 const LONG_SHA_RE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{40}(?![0-9A-Za-z_])/g;
-const FILE_PLACEHOLDER_RE = /^\[REDACTED_FILE_CONTENT: [^\]\n]{1,80}\]$/;
 const DEFAULT_MAX_NER_BYTES = 2 * 1024 * 1024;
 const NER_BATCH_TEXTS = 32;
 const NER_BATCH_BYTES = 256 * 1024;
@@ -137,6 +141,21 @@ class Redactor {
     this.scanner = new Scanner(this.hints);
   }
 
+  /**
+   * Placeholders minted in this run, whole-string replacements, and (when re-redacting) the
+   * numbered placeholders of earlier passes. Nothing else that looks like a placeholder is
+   * skipped by detection or verification.
+   */
+  get trusted(): TrustedPlaceholders {
+    return this.alloc.trusted;
+  }
+
+  /** Trusts the numbered placeholders an earlier pass left in `trace` (never the `: text` form). */
+  trustPriorPass(trace: Trace): void {
+    if (!trace.redaction) return;
+    for (const ph of placeholdersIn(trace)) this.alloc.trusted.add(ph);
+  }
+
   access(call: ToolCallPart): SensitiveAccess | null {
     let a = this.accessByCall.get(call);
     if (a === undefined) {
@@ -153,16 +172,13 @@ class Redactor {
       item.skip = true;
       return item;
     }
-    if (FILE_PLACEHOLDER_RE.test(value)) {
-      item.skip = true;
-      return item;
-    }
     if (call && (ctx.field === "tool_result" || ctx.field === "tool_args")) {
       const access = this.access(call);
       // Keys and numbers are scanned like any value but never replaced as file content.
       if (access && !ctx.argKey && !ctx.numeric) {
         if (ctx.field === "tool_result" || isSensitiveContentArg(call, ctx.argPath, access)) {
           item.replaceWith = `[REDACTED_FILE_CONTENT: ${placeholderKind(this.safeKind(access.kind))}]`;
+          this.alloc.trusted.add(item.replaceWith);
           if (ctx.field === "tool_result") this.sensitiveKinds.add(this.safeKind(access.kind));
           return item;
         }
@@ -210,14 +226,17 @@ class Redactor {
       return item.replaceWith;
     }
     if (item.dets.length === 0) return value;
-    const { accepted, dropped } = resolveDetections(item.dets, placeholderSpans(value));
+    const { accepted, dropped } = resolveDetections(
+      item.dets,
+      placeholderSpans(value, this.trusted),
+    );
     const first = applyDetections(value, accepted, this.alloc);
     this.tally(first.applied);
     let text = first.text;
     let needRescan = dropped > 0;
     for (let round = 0; needRescan && round < 2; round++) {
       const again = this.scanner.detect(text, item.scan).filter((d) => !d.fakeSha);
-      const r = resolveDetections(again, placeholderSpans(text));
+      const r = resolveDetections(again, placeholderSpans(text, this.trusted));
       if (r.accepted.length === 0) break;
       const ap = applyDetections(text, r.accepted, this.alloc);
       this.tally(ap.applied);
@@ -231,7 +250,7 @@ class Redactor {
   redactName(name: string): string {
     const dets = this.scanner.detect(name, { hintsOnly: true });
     if (dets.length === 0) return name;
-    const { accepted } = resolveDetections(dets, placeholderSpans(name));
+    const { accepted } = resolveDetections(dets, placeholderSpans(name, this.trusted));
     const r = applyDetections(name, accepted, this.alloc);
     this.tally(r.applied);
     return r.text;
@@ -367,8 +386,7 @@ function safeArgPath(path: string): string {
 function verify(trace: Trace, r: Redactor): VerificationFinding[] {
   const findings: VerificationFinding[] = [];
   const check = (value: string, scan: ScanContext, field: string) => {
-    if (FILE_PLACEHOLDER_RE.test(value)) return;
-    const { accepted } = r.scanner.scan(value, scan);
+    const { accepted } = r.scanner.scan(value, scan, r.trusted);
     for (const d of accepted) {
       if (!isBlocking(d)) continue;
       const original = value.slice(d.start, d.end);
@@ -513,7 +531,9 @@ export function verifyTrace(
   trace: Trace,
   opts: Pick<RedactOptions, "hints" | "keepProjectName">,
 ): VerificationFinding[] {
-  return verify(trace, new Redactor({ ...opts, mode: "server" }));
+  const r = new Redactor({ ...opts, mode: "server" });
+  r.trustPriorPass(trace);
+  return verify(trace, r);
 }
 
 /**
@@ -541,6 +561,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
   }
   let trace = refreshDerived(truncatedTrace);
   const r = new Redactor(opts);
+  r.trustPriorPass(trace);
   const extraFlags: RiskFlag[] = [];
 
   // Pass 1: classify and detect on every string (same traversal order as pass 2).

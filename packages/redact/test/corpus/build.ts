@@ -5,6 +5,7 @@ import {
   filePlants,
   HINT_GENERATORS,
   IDENTITY,
+  LOOKALIKE_GENERATORS,
   PII_GENERATORS,
   type Plant,
   type PlantGroup,
@@ -85,6 +86,8 @@ export function buildRecallCorpus(
   add("secret", SECRET_GENERATORS, copies.secret);
   add("pii", PII_GENERATORS, copies.pii);
   add("hint", HINT_GENERATORS, copies.hint);
+  for (const [kind, gen] of Object.entries(LOOKALIKE_GENERATORS))
+    add(gen.group, { [kind]: gen }, gen.group === "secret" ? copies.secret : copies.hint);
   const files: (FilePlant & { id: number })[] = [];
   for (let i = 0; i < copies.file; i++)
     for (const f of filePlants(r)) files.push({ ...f, id: files.length });

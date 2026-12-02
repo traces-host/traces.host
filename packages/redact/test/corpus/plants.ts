@@ -545,6 +545,28 @@ export const HINT_GENERATORS: Record<string, Gen> = {
   }),
 };
 
+/**
+ * Values hidden inside text shaped like a placeholder (`[REDACTED_X: …]`), which is scanned like
+ * any other text. Kept apart from the generators the property tests sample, which assume input
+ * holds no placeholder look-alikes.
+ */
+export const LOOKALIKE_GENERATORS: Record<string, Gen & { group: PlantGroup }> = {
+  inside_placeholder_lookalike: Object.assign(
+    (r: Rng) => {
+      const v = j("gh", "p_", r.mixed(36));
+      return { values: [v], text: `Token was [REDACTED_SECRET: ${v}] per the log.` };
+    },
+    { group: "secret" as const },
+  ),
+  path_in_placeholder_lookalike: Object.assign(
+    () => ({
+      values: ["/Users/jdoakes", "jdoakes"],
+      text: "Moved to [REDACTED_PATH: /Users/jdoakes/code/falcon-api/old]",
+    }),
+    { group: "hint" as const },
+  ),
+};
+
 export interface FilePlant {
   kind: string;
   call: { name: string; kind: "read" | "shell" | "search"; arguments: Record<string, unknown> };

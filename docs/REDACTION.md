@@ -110,6 +110,8 @@ The name says what kind of value was there. The number tells values of the same 
 
 The mapping from values to placeholders exists only in memory while the CLI redacts. Original values are never stored, logged or uploaded.
 
+Only placeholders the redactor created are skipped when it scans. Text that merely looks like one, such as `[REDACTED_NOTE: /Users/ann/acme]` typed into a prompt or printed by a tool, is scanned like any other text, so whatever it contains is still redacted.
+
 ### Shapes
 
 For each placeholder, the redactor also records a **shape**: a description of the value's format, never its content. For example: a phone number with country code 1 laid out as `+d (ddd) ddd-dddd`; an email in `first.last` style at an organization's domain; a token with the prefix `ghp_`, 40 characters long, made of letters and digits.

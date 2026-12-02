@@ -72,7 +72,8 @@ export function entityToDetection(
   const value = text.slice(start, end);
   const lower = value.toLowerCase();
   if (opts.hints.isAllowed(value)) return null;
-  if (value.includes("[REDACTED_") || value.includes("\n")) return null;
+  // Entities overlapping a trusted placeholder are dropped when detections are resolved.
+  if (value.includes("\n")) return null;
   const hint = opts.hints.termFor(value);
   if (hint) {
     return {

@@ -251,6 +251,44 @@ describe("redactTrace", () => {
     expect(r.blocked).toBe(false);
   });
 
+  it("scans text that only looks like a placeholder", async () => {
+    const tok = ghToken();
+    const pw = rand(14);
+    const t = trace([
+      user("see [REDACTED_PATH: /Users/jmarlow/acme] and [REDACTED_EMAIL_4]"),
+      assistant(`[REDACTED_FILE_CONTENT: ${tok}]`),
+      ...tool("Bash", "shell", { command: "cat cfg" }, `DB_PASSWORD="[REDACTED_SECRET_1]-${pw}"`),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client" });
+    const [a, b, c] = texts(r.trace);
+    expect(a).toBe("see [REDACTED_PATH: ~/acme] and [REDACTED_EMAIL_4]");
+    expect(b).not.toContain(tok);
+    expect(b).toMatch(/^\[REDACTED_FILE_CONTENT: \[REDACTED_SECRET_GITHUB_[A-Z_]+_1\]\]$/);
+    expect(c).not.toContain(pw);
+    expect(r.blocked).toBe(false);
+    // Verification doesn't skip look-alikes either.
+    const f = verifyTrace(trace([user(`[REDACTED_FILE_CONTENT: ${tok}]`)]), { hints: H });
+    expect(f.map((x) => x.category)).toEqual(["secret"]);
+  });
+
+  it("re-redaction trusts numbered placeholders of earlier passes only", async () => {
+    const once = await redactTrace(trace([user("mail maria@fastmail.com")]), {
+      hints: H,
+      mode: "client",
+    });
+    const spoof = "[REDACTED_NOTE: maria@fastmail.com]";
+    const withSpoof = {
+      ...once.trace,
+      messages: [...once.trace.messages, user(spoof)],
+    };
+    const twice = await redactTrace(withSpoof, { hints: H, mode: "server" });
+    // A new pass can't know which value was behind EMAIL_1, so numbering continues.
+    expect(texts(twice.trace)).toEqual([
+      "mail [REDACTED_EMAIL_1]",
+      "[REDACTED_NOTE: [REDACTED_EMAIL_2]]",
+    ]);
+  });
+
   it("emits only placeholders matched by PLACEHOLDER_RE", async () => {
     const t = trace([
       user(`a ${ghToken()} b maria@fastmail.com`),
@@ -315,5 +353,16 @@ describe("applyManualRedactions", () => {
     const again = applyManualRedactions(out, ["ready"]);
     expect(texts(again.trace)[1]).toBe("[REDACTED_MANUAL_1] is [REDACTED_MANUAL_3]");
     expect(applyManualRedactions(out, ["REDACTED"]).count).toBe(0);
+  });
+
+  it("replaces selections inside placeholder look-alikes", () => {
+    const t = trace([user("[REDACTED_NOTE: Bob Stone] and [REDACTED_EMAIL_1]")]);
+    const prior = {
+      ...t,
+      redaction: { redactor_version: REDACTOR_VERSION, counts: {}, passes: [] },
+    };
+    const { trace: out, count } = applyManualRedactions(prior, ["Bob Stone", "EMAIL"]);
+    expect(count).toBe(1);
+    expect(texts(out)).toEqual(["[REDACTED_NOTE: [REDACTED_MANUAL_1]] and [REDACTED_EMAIL_1]"]);
   });
 });
