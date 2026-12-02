@@ -397,6 +397,20 @@ export default function PrivacyPage() {
           </tr>
           <tr>
             <td>
+              Error reports: when something fails unexpectedly on our servers or in your browser on
+              traces.host, the error’s type, message and code locations (stack trace), the time,
+              which part of the Service it happened in and its software version, and for requests
+              the method, the page or API path (without its query string) and a random request id.
+              Reports carry no IP address, user agent, cookies or request content, and database
+              query values are removed before they are stored. An error message can still mention
+              something like a username or a trace id
+            </td>
+            <td>To find and fix faults and keep the Service available</td>
+            <td>Legitimate interests</td>
+            <td>See the retention table</td>
+          </tr>
+          <tr>
+            <td>
               Request data seen by our hosting platform (for example IP address, user agent and
               path)
             </td>
@@ -408,10 +422,13 @@ export default function PrivacyPage() {
       </table>
       <p>
         Our application does not itself log request IP addresses, user agents or request content,
-        and its logger redacts file-storage links and credentials. The inference gateway logs the
-        usage metadata of each request (see <a href="#inference-data">section 4.6</a>), but not the
-        content of requests or responses. Our hosting provider, Railway, collects these logs and may
-        record request metadata in its own platform logs.
+        and its logger redacts file-storage links and credentials. Unexpected errors also go to our
+        own error tracker, which runs on Railway with its own database and which only our admins can
+        see; it alerts our admins in a chat channel with a one-line summary of a new or returning
+        error. The inference gateway logs the usage metadata of each request (see{" "}
+        <a href="#inference-data">section 4.6</a>), but not the content of requests or responses.
+        Our hosting provider, Railway, collects these logs and may record request metadata in its
+        own platform logs.
       </p>
 
       <h3 className="scroll-mt-24" id="generated">
@@ -1092,6 +1109,16 @@ export default function PrivacyPage() {
               username, account id or IP address
             </td>
           </tr>
+          <tr>
+            <td>The chat service our admins use for alerts (such as Discord or Slack)</td>
+            <td>
+              Receives alerts from our error tracker when a new error appears or one comes back
+            </td>
+            <td>
+              The error’s type and first line of its message, the part of the Service and its
+              version, and a link only our admins can open
+            </td>
+          </tr>
         </tbody>
       </table>
       <h3 className="scroll-mt-24" id="third-parties">
@@ -1294,6 +1321,13 @@ export default function PrivacyPage() {
             <td>Until an admin lifts the ban</td>
           </tr>
           <tr>
+            <td>Error reports in our error tracker</td>
+            <td>
+              Until our admins delete them. No fixed period is set yet; when one is, it will be
+              stated here
+            </td>
+          </tr>
+          <tr>
             <td>Hosting platform logs</td>
             <td>Under Railway’s own log retention</td>
           </tr>
@@ -1423,6 +1457,14 @@ export default function PrivacyPage() {
               if you change the theme
             </td>
             <td>1 year</td>
+          </tr>
+          <tr>
+            <td>
+              <code>__Host-errors_session</code>, <code>__Host-errors_login</code>
+            </td>
+            <td>Our error tracker, on its own domain (admins only)</td>
+            <td>Keeping an admin signed in to the error tracker. Strictly necessary</td>
+            <td>The session lifetime our admins set; 10 minutes for the sign-in cookie</td>
           </tr>
         </tbody>
       </table>

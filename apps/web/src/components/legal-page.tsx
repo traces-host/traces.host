@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 
-export const LEGAL_LAST_UPDATED = "2026-12-01";
+export const LEGAL_LAST_UPDATED = "2026-12-02";
 
 /** The individual who operates traces.host and is the data controller. */
 export const LEGAL_OPERATOR = "Owen Qwen";

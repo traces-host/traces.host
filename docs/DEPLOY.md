@@ -9,7 +9,9 @@ CLI creates or updates an environment to match that file.
 | `web`      | this repo, `main` branch       | Next.js standalone server, runs migrations before each deploy |
 | `worker`   | this repo, `main` branch       | pg-boss job consumers and schedules                           |
 | `gateway`  | this repo, `main` branch       | agent-only inference gateway for Traces Code (`/tc/1/*`)      |
+| `errors`   | this repo, `main` branch       | error tracker for admins ([apps/errors](../apps/errors/README.md)), runs its own migrations |
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
+| `errors-postgres` | Railway Postgres        | the error tracker's issues and events only                    |
 | `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
@@ -56,6 +58,13 @@ reverted on the next apply). Always run `plan` before `apply`.
   - On SIGTERM it stops accepting connections, gives in-flight streams 60 s, records their
     usage and flushes key stamps; `drainingSeconds: 75` leaves room for that.
   - It needs Postgres but not the bucket, and runs no migrations (`web` does).
+- **`errors`** ([apps/errors](../apps/errors/README.md), see [Error tracker](#error-tracker))
+  - Build: `pnpm --filter @traces-host/errors build` (tsdown → `apps/errors/dist/index.js`).
+  - Pre-deploy: `node apps/errors/scripts/migrate.ts` applies its own migrations to
+    `errors-postgres`.
+  - Start: `node apps/errors/dist/index.js` on `PORT=8080` (fixed, because the other services'
+    private ingest URL names it). Healthcheck `GET /healthz` (process up, database answers).
+  - Its GitHub source waits for CI (`checkSuites`).
 - All three restart on failure, up to 10 times (Railway's default).
 - **Watch paths** limit rebuilds to the packages each service uses. CLI-only and docs-only
   changes do not redeploy the worker or the gateway; CLI-only changes do not redeploy `web`.
@@ -78,6 +87,11 @@ reverted on the next apply). Always run `plan` before `apply`.
 | `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.1.0` (one constant in the file)         |
 | `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
 | `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |
+| `ERRORS_INGEST_URL`                                                  | web, worker, gateway | `http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest` |
+| `ERRORS_OAUTH_CLIENT_ID`                                             | web, errors          | `traces-errors` (one constant in the file) |
+| `ERRORS_OAUTH_REDIRECT_URI`                                          | web                  | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback` |
+| `ERRORS_PUBLIC_URL`, `TRACES_URL`                                    | errors               | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}`, `https://${{web.RAILWAY_PUBLIC_DOMAIN}}` |
+| `DATABASE_URL`, `PORT`                                               | errors               | `${{errors-postgres.DATABASE_URL}}`, `8080` |
 
 To change one of these, edit the file and apply it. Full lists with comments:
 [`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example),
@@ -98,6 +112,14 @@ Railway, and apply leaves it alone.
 | `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
 | `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
 | `AGENT_TOKEN_SECRET`                | web, gateway | yes for the gateway; web answers 503 at token mint without it. **Same value on both.** |
+| `ERRORS_INGEST_KEY`                 | web, worker, gateway | no; unset → that service reports nothing. Its own key from `ERRORS_INGEST_KEYS` |
+| `ERRORS_CLIENT_INGEST_KEY`          | web     | no; unset → browser errors are not forwarded (`web-client` key) |
+| `ERRORS_OAUTH_CLIENT_SECRET`        | web, errors | for tracker sign-in. **Same value on both.** Unset on web → `/oauth/*` answer 404 |
+| `ERRORS_INGEST_KEYS`                | errors  | yes for reporting (`service:key,…`)        |
+| `ERRORS_SESSION_SECRET`             | errors  | for tracker sign-in                        |
+| `ERRORS_SESSION_TTL_HOURS`          | errors  | for tracker sign-in (owner value)          |
+| `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
+| `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
@@ -131,7 +153,8 @@ repo root:
    railway config apply --environment staging
    ```
 
-   Expect `5 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`) and nothing to destroy.
+   Expect `7 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`, `errors-postgres`,
+   `errors`) and nothing to destroy.
    The services start building as soon as they exist.
 
 3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
@@ -141,6 +164,7 @@ repo root:
    ```sh
    railway domain --service web --environment staging
    railway domain --service gateway --environment staging
+   railway domain --service errors --environment staging   # target port 8080
    ```
 
 4. Set the hand-managed variables from the table above. The first `web` build runs without
@@ -233,6 +257,66 @@ The minimum is `0.1.0`, the first release on npm (`@traces-host/code`). Source r
 `pnpm --filter @traces-host/agent release` (see `apps/agent/README.md`); raise the minimum only
 after that version is on npm.
 
+## Error tracker
+
+`errors` ([apps/errors](../apps/errors/README.md)) collects unexpected errors from web (server
+and browser), the worker and the gateway, groups them into issues and alerts a webhook. Only
+admins can open it: they sign in through traces.host, which acts as its OAuth server. It has its
+own Postgres. Until it is configured, the other services keep working and report nothing.
+
+1. **Deploy it.** `railway config apply` creates `errors` and `errors-postgres`. Generate its
+   domain (first-time setup, step 3), or attach a custom one: add `domains: ["errors.traces.host"]`
+   on `errors` for production (as for `web` under [Production](#production)), apply, add the DNS
+   records Railway returns, and wait for the certificate. `ERRORS_PUBLIC_URL` and web's
+   `ERRORS_OAUTH_REDIRECT_URI` follow `RAILWAY_PUBLIC_DOMAIN`, which a custom domain fills once
+   its DNS is verified. The service starts and passes `/healthz` with nothing else set.
+
+2. **Generate the secrets**, once per environment, and keep them out of shell history:
+
+   ```sh
+   openssl rand -base64 32   # one ingest key each for web, web-client, worker, gateway
+   openssl rand -base64 48   # ERRORS_OAUTH_CLIENT_SECRET
+   openssl rand -base64 48   # ERRORS_SESSION_SECRET
+   ```
+
+3. **Set them** (paste, then Ctrl-D). The tracker gets every key in one variable; each service
+   gets its own:
+
+   ```sh
+   # web:<k1>,web-client:<k2>,worker:<k3>,gateway:<k4>  (one line, no spaces)
+   railway variable set ERRORS_INGEST_KEYS --stdin --service errors --environment staging
+   railway variable set ERRORS_INGEST_KEY --stdin --service web --environment staging        # k1
+   railway variable set ERRORS_CLIENT_INGEST_KEY --stdin --service web --environment staging # k2
+   railway variable set ERRORS_INGEST_KEY --stdin --service worker --environment staging     # k3
+   railway variable set ERRORS_INGEST_KEY --stdin --service gateway --environment staging    # k4
+   for s in web errors; do
+     railway variable set ERRORS_OAUTH_CLIENT_SECRET --stdin --service $s --environment staging
+   done
+   railway variable set ERRORS_SESSION_SECRET --stdin --service errors --environment staging
+   ```
+
+4. **Owner values** on `errors`: `ERRORS_SESSION_TTL_HOURS` (sign-in stays off until it is set),
+   `ERRORS_EVENT_RETENTION_DAYS` (unset keeps every event; update the Privacy page's retention
+   table when you pick one) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
+   unset means no alerts).
+
+5. **Check it.** `curl https://<errors domain>/healthz` returns `{"ok":true}`. Open the domain,
+   sign in as an admin (`users.role = 'admin'` or a GitHub id in `ADMIN_GITHUB_IDS`); a non-admin
+   is turned away by traces.host. To see a first issue, trigger an error you know about or wait
+   for one; the issue list shows events dropped by the ingest rate limit, if any.
+
+Notes:
+
+- Ingest travels over Railway's private network (`errors.railway.internal:8080`), so it never
+  leaves the project. The tracker listens on `::`.
+- Rotating an ingest key: set the new key on both sides (in `ERRORS_INGEST_KEYS` and on the
+  service); that service's reports are refused between the two redeploys. Rotating
+  `ERRORS_SESSION_SECRET` signs every admin out. `ERRORS_OAUTH_CLIENT_SECRET` must stay the same
+  on `web` and `errors`.
+- Readiness for an external uptime monitor: `GET /api/health/ready` on web (Postgres and bucket,
+  cached 10 s), `/healthz` on the gateway and on `errors`. A monitor hosted on Railway can't tell
+  you Railway is down, so use an outside one.
+
 ## Production
 
 The same steps with `--environment production`, plus:
@@ -252,6 +336,12 @@ The same steps with `--environment production`, plus:
 - **`web` healthcheck fails with HTTP 500 and the logs say `Clerk keys are missing`:** set the
   hand-managed Clerk variables (step 4) in that environment. The Clerk middleware runs on
   `/api/health` too, so no request succeeds without them.
+- **The error tracker shows "Sign-in is not configured":** set the variables it names on
+  `errors` ([Error tracker](#error-tracker), steps 2–4).
+- **Signing in to the error tracker ends on traces.host with a plain "Not found":** web's
+  `ERRORS_OAUTH_CLIENT_SECRET` is unset or shorter than 32 bytes, or `ERRORS_OAUTH_REDIRECT_URI`
+  doesn't resolve yet (no `errors` domain). "Redirect URI mismatch" means the two services
+  disagree about the tracker's domain.
 - **`gateway` restarts in a loop and the logs say `Invalid environment configuration`:** set
   `AGENT_TOKEN_SECRET` and `SECRETS_ENCRYPTION_KEY` on the gateway (see
   [Inference gateway](#inference-gateway)).

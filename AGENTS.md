@@ -10,7 +10,7 @@ package.
 
 - **Published to npm:** `@traces-host/cli` (`packages/cli`, bundles the private workspace
   packages it uses) and `@traces-host/code` (built from `apps/agent`).
-- **Deployed on Railway:** `apps/web`, `apps/worker`, `apps/gateway`, defined in
+- **Deployed on Railway:** `apps/web`, `apps/worker`, `apps/gateway`, `apps/errors`, defined in
   [`.railway/railway.ts`](.railway/railway.ts). Merging to `main` deploys them.
 - **Docs:** public pages in `docs/` (listed in `apps/web/src/lib/docs.ts`), operations in
   [docs/DEPLOY.md](docs/DEPLOY.md), archived plans in [docs/plans](docs/plans/README.md).
@@ -24,6 +24,7 @@ pnpm test:perf                                   # after any redaction change; r
 pnpm --filter @traces-host/web build             # what Railway builds (needs env, apps/web/.env.example)
 pnpm --filter @traces-host/worker build
 pnpm --filter @traces-host/gateway build
+pnpm --filter @traces-host/errors build
 pnpm --filter @traces-host/cli build
 ```
 

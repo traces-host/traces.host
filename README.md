@@ -13,6 +13,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `apps/web` | Next.js 16 site + REST API (`/api/v1`), Clerk auth |
 | `apps/worker` | pg-boss jobs: trace processing (validation, indexing; no redaction), exports, reputation, cleanup |
 | `apps/gateway` | Inference gateway for Traces Code: signed requests, usage limits and credit, routing to admin-configured providers |
+| `apps/errors` | Error tracker for admins: ingest from web, worker and gateway, grouping, webhook alerts, sign-in through traces.host ([README](apps/errors/README.md)) |
 | `apps/agent` | Traces Code, our OpenCode fork: upstream pin, patches and overlay ([README](apps/agent/README.md)); published to npm as `@traces-host/code` |
 | `packages/format` | `traces.host/v1` schema (zod → JSON Schema), helpers, openai-chat converter |
 | `packages/parsers` | Agent adapters: claude-code, codex, pi, opencode, gemini-cli, traces-code |

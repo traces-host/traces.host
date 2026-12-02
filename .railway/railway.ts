@@ -44,6 +44,18 @@ const SHARED_WATCH = [
  */
 const MIN_AGENT_VERSION = "0.1.0";
 
+/**
+ * Error tracker (apps/errors, docs/plans/BETA_READINESS_PLAN.md I3). Web, the worker and the
+ * gateway post to its ingest endpoint over Railway's private network (plain HTTP inside the
+ * project); admins open it on its public domain and sign in through web's OAuth endpoints.
+ */
+const ERRORS_PORT = "8080";
+/** The port must match ERRORS_PORT. */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+const ERRORS_INGEST_URL = "http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest";
+/** Not a secret: names the tracker's OAuth client on both sides. */
+const ERRORS_OAUTH_CLIENT_ID = "traces-errors";
+
 export default defineRailway(() => {
   const db = postgres("Postgres");
   // Not "Bucket": production's first bucket of that name was deleted on 2026-11-29 and purged on
@@ -100,6 +112,15 @@ export default defineRailway(() => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
       GATEWAY_URL: "https://${{gateway.RAILWAY_PUBLIC_DOMAIN}}",
       MIN_AGENT_VERSION,
+      // Error tracker: server errors (web) and forwarded browser errors (web-client) use
+      // separate ingest keys; the OAuth client lets admins sign in to the tracker.
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
+      ERRORS_CLIENT_INGEST_KEY: preserve(),
+      ERRORS_OAUTH_CLIENT_ID,
+      ERRORS_OAUTH_CLIENT_SECRET: preserve(),
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      ERRORS_OAUTH_REDIRECT_URI: "https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback",
     },
   });
 
@@ -115,6 +136,8 @@ export default defineRailway(() => {
     env: {
       ...common,
       WORKER_CONCURRENCY: "2",
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
     },
   });
 
@@ -137,10 +160,58 @@ export default defineRailway(() => {
       AGENT_TOKEN_SECRET: preserve(),
       SECRETS_ENCRYPTION_KEY: preserve(),
       MIN_AGENT_VERSION,
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
+    },
+  });
+
+  // Error tracker (apps/errors) with its own Postgres: an error flood can't slow the app's
+  // database, and an outage of that database is when the tracker matters most.
+  const errorsDb = postgres("errors-postgres");
+  const errors = service("errors", {
+    source: github(REPO, { branch: "main", checkSuites: true }),
+    build: {
+      buildCommand: "pnpm --filter @traces-host/errors build",
+      watchPatterns: [
+        "/apps/errors/**",
+        "/packages/core-server/**",
+        "/package.json",
+        "/pnpm-lock.yaml",
+        "/pnpm-workspace.yaml",
+        "/railpack.json",
+        "/tsconfig.base.json",
+      ],
+    },
+    // The tracker's own migrations (apps/errors/drizzle), into its own database.
+    preDeploy: "node apps/errors/scripts/migrate.ts",
+    start: "node apps/errors/dist/index.js",
+    healthcheck: "/healthz",
+    healthcheckTimeout: 60,
+    env: {
+      DATABASE_URL: errorsDb.env.DATABASE_URL,
+      // Fixed so the other services' private ingest URL can name it.
+      PORT: ERRORS_PORT,
+      LOG_LEVEL: "info",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      ERRORS_PUBLIC_URL: "https://${{errors.RAILWAY_PUBLIC_DOMAIN}}",
+      // Switch to https://traces.host with APP_URL once the custom domain is attached.
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Railway variable reference syntax, resolved by Railway.
+      TRACES_URL: "https://${{web.RAILWAY_PUBLIC_DOMAIN}}",
+      ERRORS_OAUTH_CLIENT_ID,
+      // Same value as web's.
+      ERRORS_OAUTH_CLIENT_SECRET: preserve(),
+      ERRORS_SESSION_SECRET: preserve(),
+      // `service:key,…` for web, web-client, worker and gateway.
+      ERRORS_INGEST_KEYS: preserve(),
+      // Owner values: unset alert webhook → no alerts; unset retention → keep every event;
+      // unset session lifetime → sign-in stays off (the UI says so).
+      ERRORS_ALERT_WEBHOOK_URL: preserve(),
+      ERRORS_EVENT_RETENTION_DAYS: preserve(),
+      ERRORS_SESSION_TTL_HOURS: preserve(),
     },
   });
 
   return project("traces.host", {
-    resources: [db, storage, web, worker, gateway],
+    resources: [db, storage, web, worker, gateway, errorsDb, errors],
   });
 });
