@@ -76,6 +76,8 @@ interface UsageSums {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   costMicros: number;
+  /** Requests billed from an estimate (an interrupted or failed stream). */
+  estimated: number;
 }
 
 function Empty({ children }: { children: ReactNode }) {
@@ -112,6 +114,13 @@ function UsageTable({
             <th scope="col" className={`${th} text-right`}>
               Errors
             </th>
+            <th
+              scope="col"
+              className={`${th} text-right`}
+              title="Billed from an estimate because the stream was interrupted or failed before reporting usage"
+            >
+              Estimated
+            </th>
             <th scope="col" className={`${th} text-right`}>
               Tokens in / out
             </th>
@@ -126,6 +135,7 @@ function UsageTable({
               <td className={`${td} max-w-56 truncate`}>{r.name}</td>
               <td className={`${td} text-right`}>{formatInt(r.requests)}</td>
               <td className={`${td} text-right`}>{formatInt(r.errors)}</td>
+              <td className={`${td} text-right`}>{formatInt(r.estimated)}</td>
               <td
                 className={`${td} text-right`}
                 title={`cache read ${formatInt(r.cacheReadTokens)}, cache write ${formatInt(r.cacheWriteTokens)}`}
@@ -212,6 +222,14 @@ export default async function AdminInferencePage({ searchParams }: Props) {
             defaultLimit5hMicros: settings.defaultLimit5hMicros,
             defaultLimitWeekMicros: settings.defaultLimitWeekMicros,
             maxConcurrentRequests: settings.maxConcurrentRequests,
+            globalLimitHourMicros: settings.globalLimitHourMicros,
+            globalLimitDayMicros: settings.globalLimitDayMicros,
+            creditMaxBalanceMicros: settings.creditMaxBalanceMicros,
+            newAccountMinGithubAgeDays: settings.newAccountMinGithubAgeDays,
+            newAccountLimit5hMicros: settings.newAccountLimit5hMicros,
+            newAccountLimitWeekMicros: settings.newAccountLimitWeekMicros,
+            newAccountCreditEarnPercent: settings.newAccountCreditEarnPercent,
+            anthropicBetaAllowlist: settings.anthropicBetaAllowlist,
           }}
         />
         {settings.updatedBy ? (
@@ -572,6 +590,7 @@ export default async function AdminInferencePage({ searchParams }: Props) {
                 {formatMicros(u.totals.costMicros, { precise: true })} ·{" "}
                 {formatInt(u.totals.requests)} requests
                 {u.totals.errors ? ` (${formatInt(u.totals.errors)} failed)` : ""}
+                {u.totals.estimated ? ` · ${formatInt(u.totals.estimated)} estimated` : ""}
                 {u.totals.creditMicros
                   ? ` · ${formatMicros(u.totals.creditMicros, { precise: true })} paid by credit`
                   : ""}

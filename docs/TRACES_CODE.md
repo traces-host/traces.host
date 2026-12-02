@@ -53,6 +53,10 @@ Inference is free, within two usage windows that keep things fair for everyone:
 
 Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have credit. There's also a limit on how many requests can run at once.
 
+New accounts can have lower window limits. traces.host may treat an account as new when its GitHub account is younger than an age traces.host sets, or when it doesn't know the GitHub account's age. `/traces` and Settings → Usage show the limits that apply to you.
+
+traces.host also caps how much free inference everyone together can use in an hour or a day. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
+
 A request counts the tokens the provider reports. If it ends before the provider reports them (you stop it mid-answer, the connection drops, or the provider fails partway), traces.host counts an estimate instead: about one token per four characters of the request (images count a fixed amount) and one per three bytes of the answer you received. Reported counts are used wherever the provider sent them. A request that never reached a provider isn't counted.
 
 You can check your usage in two places:
@@ -82,6 +86,8 @@ traces.host sets the rates and three limits:
 - **Per session:** the most one published session can earn in total.
 - **Per week:** the most you can earn in any 7 days.
 - **Balance:** new credit stops being added once your balance reaches this amount.
+
+New accounts (see [Your usage](#your-usage)) can earn a smaller share of these amounts, or none. When they do, the Traces Code page says so.
 
 The current rates and limits are on the [Traces Code page](/code#earn). Earning can also be turned off, in which case that page says so.
 
@@ -168,6 +174,8 @@ traces.host keeps, for each request, usage records: the model, provider, token c
 **"No capacity for this model right now" or "The model provider failed".** A temporary provider problem. Try again shortly, or pick another model.
 
 **"Free inference is switched off right now".** traces.host has paused free inference. Traces Code tells you when it's available again.
+
+**"Free inference is paused right now".** Everyone's free inference together reached traces.host's hourly or daily cap. It resumes on its own as the window moves on. Try again later.
 
 **"Request timestamp is too far from server time".** Requests are signed with the current time. Fix your computer's clock.
 

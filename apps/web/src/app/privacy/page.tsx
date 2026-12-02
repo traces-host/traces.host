@@ -229,7 +229,10 @@ export default function PrivacyPage() {
             <td>
               GitHub account creation date (from GitHub’s public API) and when we last checked it
             </td>
-            <td>To check vote eligibility and limit fake-account voting</td>
+            <td>
+              To check vote eligibility and limit fake-account voting, and to apply any lower Traces
+              Code usage limits and credit set for new accounts
+            </td>
             <td>Legitimate interests</td>
             <td>Until you delete your account</td>
           </tr>
@@ -525,8 +528,9 @@ export default function PrivacyPage() {
             <td>
               Per-request usage records: your account, the model, the provider and the provider API
               key used (by internal id), a hashed session key, token counts (input, output, cache
-              read and cache write), cost, how much of the cost was paid by credit, the request’s
-              status and HTTP status, its duration and its time
+              read and cache write), whether those counts were estimated because the provider did
+              not report them, cost, how much of the cost was paid by credit, the request’s status
+              and HTTP status, its duration and its time
             </td>
             <td>
               Enforcing usage limits, showing you your usage, running and paying for the gateway,
@@ -772,8 +776,12 @@ export default function PrivacyPage() {
       <p>
         Free inference is subject to a 5-hour and a weekly usage limit, measured in US dollars of
         model cost. Admins set these limits and can change them, set different limits for an
-        individual account, or block an account from inference. You can see your usage, limits and
-        credit in <Link href="/settings/usage">Settings → Usage</Link>.
+        individual account, or block an account from inference. Admins can also set lower limits for
+        new accounts, meaning accounts whose GitHub account is younger than an age they choose or
+        whose GitHub account age we don’t know. Free inference pauses for everyone while total use
+        is over an hourly or daily cap. If a request ends before the model provider reports its
+        token counts, we count an estimate. You can see your usage, limits and credit in{" "}
+        <Link href="/settings/usage">Settings → Usage</Link>.
       </p>
       <h3 className="scroll-mt-24" id="credit">
         Credit for published Traces Code traces
@@ -977,8 +985,9 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Usage limits.</strong> The inference gateway refuses Traces Code requests when
-          your usage limits are reached and you have no credit left, or when an admin has blocked
-          your inference access.
+          your usage limits are reached and you have no credit left, when an admin has blocked your
+          inference access, or for everyone while total use is over a set cap. Your limits, and the
+          credit you can earn, may be lower while your GitHub account is new or its age is unknown.
         </li>
         <li>
           <strong>Credit.</strong> Credit is granted, spent, expired and taken back automatically,
@@ -1019,9 +1028,9 @@ export default function PrivacyPage() {
               debugging uploads;
             </li>
             <li>
-              preventing spam, fake accounts, vote manipulation and ban evasion, including checking
-              your GitHub account’s age and remembering the GitHub accounts of deleted banned
-              accounts;
+              preventing spam, fake accounts, vote manipulation, abuse of free inference and ban
+              evasion, including checking your GitHub account’s age and remembering the GitHub
+              accounts of deleted banned accounts;
             </li>
             <li>moderating content, handling reports and enforcing the Terms;</li>
             <li>ranking content fairly through votes and reputation;</li>

@@ -19,6 +19,7 @@ import {
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import {
+  DEFAULT_ANTHROPIC_BETA_ALLOWLIST,
   type InferenceFormat,
   type InferenceModelRouteRow,
   type InferenceModelRow,
@@ -42,6 +43,7 @@ import { AppError, badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import type { SecretBox } from "../util/secret-box.js";
 import { creditBalance, creditState, spendCredit } from "./credit.js";
+import { DAY_MS, isNewAccount } from "./new-account.js";
 import { requireAdmin, sqlNow, type Viewer, writeAudit } from "./shared.js";
 
 export const WINDOW_KINDS: readonly UsageWindowKind[] = ["5h", "week"];
@@ -74,18 +76,28 @@ export function costMicros(t: TokenCounts, p: ModelPrices): number {
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
 }
 
+export { isNewAccount };
+
 export interface EffectiveLimits {
   "5h": number | null;
   week: number | null;
 }
 
+/**
+ * A user's limits: a per-user override wins, then the new-account limits for a new account, then
+ * the defaults. Null means unlimited.
+ */
 export function effectiveLimits(
-  settings: Pick<InferenceSettingsRow, "defaultLimit5hMicros" | "defaultLimitWeekMicros">,
+  settings: Pick<InferenceSettingsRow, "defaultLimit5hMicros" | "defaultLimitWeekMicros"> &
+    Partial<Pick<InferenceSettingsRow, "newAccountLimit5hMicros" | "newAccountLimitWeekMicros">>,
   override: { limit5hMicros: number | null; limitWeekMicros: number | null } | null,
+  newAccount = false,
 ): EffectiveLimits {
+  const fresh5h = newAccount ? (settings.newAccountLimit5hMicros ?? null) : null;
+  const freshWeek = newAccount ? (settings.newAccountLimitWeekMicros ?? null) : null;
   return {
-    "5h": override?.limit5hMicros ?? settings.defaultLimit5hMicros ?? null,
-    week: override?.limitWeekMicros ?? settings.defaultLimitWeekMicros ?? null,
+    "5h": override?.limit5hMicros ?? fresh5h ?? settings.defaultLimit5hMicros ?? null,
+    week: override?.limitWeekMicros ?? freshWeek ?? settings.defaultLimitWeekMicros ?? null,
   };
 }
 
@@ -224,6 +236,13 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
   creditMaxPerTraceMicros: null,
   creditMaxPerWeekMicros: null,
   creditMaxBalanceMicros: null,
+  globalLimitHourMicros: null,
+  globalLimitDayMicros: null,
+  newAccountMinGithubAgeDays: null,
+  newAccountLimit5hMicros: null,
+  newAccountLimitWeekMicros: null,
+  newAccountCreditEarnPercent: 100,
+  anthropicBetaAllowlist: [...DEFAULT_ANTHROPIC_BETA_ALLOWLIST],
   updatedAt: now,
   updatedBy: null,
 });
@@ -267,6 +286,8 @@ export interface UserInferenceState {
   userId: string;
   banned: boolean;
   blocked: boolean;
+  /** New-account rules apply (`isNewAccount`). */
+  newAccount: boolean;
   limits: EffectiveLimits;
   windows: Record<UsageWindowKind, WindowState>;
   /** Spendable credit (micro-USD). While it is above 0, the windows don't gate requests. */
@@ -295,6 +316,11 @@ export interface RecordUsageInput extends TokenCounts {
   durationMs: number | null;
   /** When the request started; windows opened by this request start here. */
   startedAt: Date;
+}
+
+export interface GlobalSpendTotals {
+  hourMicros: number;
+  dayMicros: number;
 }
 
 export type InferenceRuntimeService = ReturnType<typeof createInferenceRuntimeService>;
@@ -362,7 +388,7 @@ export function createInferenceRuntimeService(
     settings?: InferenceSettingsRow,
   ): Promise<UserInferenceState | null> {
     const [user] = await db
-      .select({ id: users.id, bannedAt: users.bannedAt })
+      .select({ id: users.id, bannedAt: users.bannedAt, githubCreatedAt: users.githubCreatedAt })
       .from(users)
       .where(eq(users.id, userId));
     if (!user) return null;
@@ -378,11 +404,13 @@ export function createInferenceRuntimeService(
       creditBalance(db, userId, now),
     ]);
     const byKind = new Map(windows.map((w) => [w.kind, w]));
+    const newAccount = isNewAccount(s, user.githubCreatedAt, now);
     return {
       userId,
       banned: user.bannedAt !== null,
       blocked: override?.blocked ?? false,
-      limits: effectiveLimits(s, override),
+      newAccount,
+      limits: effectiveLimits(s, override, newAccount),
       windows: {
         "5h": windowState("5h", byKind.get("5h"), now),
         week: windowState("week", byKind.get("week"), now),
@@ -417,6 +445,7 @@ export function createInferenceRuntimeService(
         cacheWriteTokens: clampInt(input.cacheWriteTokens),
         costMicros: cost,
         creditMicros: credit,
+        estimated: input.estimated === true,
         status: input.status,
         httpStatus: input.httpStatus,
         durationMs: input.durationMs === null ? null : clampInt(input.durationMs),
@@ -472,6 +501,22 @@ export function createInferenceRuntimeService(
       }
       return { creditMicros: credit };
     });
+  }
+
+  /**
+   * Spend recorded over the last hour and day, credit-funded spend included, for the global caps
+   * (BETA_READINESS_PLAN.md G3). One indexed scan of a day of usage rows.
+   */
+  async function globalSpend(at: Date = clock.now()): Promise<GlobalSpendTotals> {
+    const hourAgo = sqlNow(new Date(at.getTime() - 3_600_000));
+    const [row] = await db
+      .select({
+        hourMicros: sql<number>`coalesce(sum(${inferenceUsage.costMicros}) filter (where ${inferenceUsage.createdAt} > ${hourAgo}), 0)::bigint`,
+        dayMicros: sql<number>`coalesce(sum(${inferenceUsage.costMicros}), 0)::bigint`,
+      })
+      .from(inferenceUsage)
+      .where(gte(inferenceUsage.createdAt, new Date(at.getTime() - DAY_MS)));
+    return { hourMicros: Number(row?.hourMicros ?? 0), dayMicros: Number(row?.dayMicros ?? 0) };
   }
 
   async function getAffinity(sessionKey: string, modelId: string) {
@@ -628,6 +673,7 @@ export function createInferenceRuntimeService(
     openKey,
     userState,
     recordUsage,
+    globalSpend,
     getAffinity,
     setAffinity,
     touchAffinity,
@@ -670,6 +716,57 @@ export interface SettingsPatch {
   creditMaxPerTraceUsd?: number | null;
   creditMaxPerWeekUsd?: number | null;
   creditMaxBalanceUsd?: number | null;
+  /** Global spend caps in USD over the last hour / day (null = no cap; G3). */
+  globalLimitHourUsd?: number | null;
+  globalLimitDayUsd?: number | null;
+  /** GitHub account age under which new-account rules apply (null = no new-account rules). */
+  newAccountMinGithubAgeDays?: number | null;
+  /** Default limits for new accounts in USD (null = the default limits apply). */
+  newAccountLimit5hUsd?: number | null;
+  newAccountLimitWeekUsd?: number | null;
+  /** Share of the normal credit a new account earns, 0-100. */
+  newAccountCreditEarnPercent?: number;
+  /** `anthropic-beta` values the gateway forwards. */
+  anthropicBetaAllowlist?: string[];
+}
+
+const BETA_RE = /^[a-z0-9][a-z0-9.-]{0,99}$/;
+const MAX_BETAS = 50;
+
+function betaAllowlistChecked(list: string[] | undefined): string[] | undefined {
+  if (list === undefined) return undefined;
+  const out = [...new Set(list.map((v) => v.trim()).filter(Boolean))];
+  if (out.length > MAX_BETAS) throw badRequest(`At most ${MAX_BETAS} anthropic-beta values`);
+  const bad = out.find((v) => !BETA_RE.test(v));
+  if (bad !== undefined) {
+    throw badRequest(
+      `Invalid anthropic-beta value: ${bad.slice(0, 100)} (lowercase letters, digits, '.', '-')`,
+    );
+  }
+  return out;
+}
+
+/**
+ * Inference can only be switched on with both default limits and at least one global cap set
+ * (BETA_READINESS_PLAN.md G3), so "unset" can't silently mean "unlimited" in production.
+ */
+function assertEnableable(
+  s: Pick<
+    InferenceSettingsRow,
+    | "enabled"
+    | "defaultLimit5hMicros"
+    | "defaultLimitWeekMicros"
+    | "globalLimitHourMicros"
+    | "globalLimitDayMicros"
+  >,
+): void {
+  if (!s.enabled) return;
+  if (s.defaultLimit5hMicros === null || s.defaultLimitWeekMicros === null) {
+    throw badRequest("Set the default 5-hour and weekly limits before enabling inference");
+  }
+  if (s.globalLimitHourMicros === null && s.globalLimitDayMicros === null) {
+    throw badRequest("Set an hourly or daily global spend cap before enabling inference");
+  }
 }
 
 export interface ProviderInput {
@@ -776,7 +873,42 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
         "Credit balance cap",
         patch.creditMaxBalanceUsd,
       );
+    if (patch.globalLimitHourUsd !== undefined)
+      set.globalLimitHourMicros = usdToMicrosChecked("Hourly spend cap", patch.globalLimitHourUsd);
+    if (patch.globalLimitDayUsd !== undefined)
+      set.globalLimitDayMicros = usdToMicrosChecked("Daily spend cap", patch.globalLimitDayUsd);
+    if (patch.newAccountMinGithubAgeDays !== undefined)
+      set.newAccountMinGithubAgeDays =
+        patch.newAccountMinGithubAgeDays === null
+          ? null
+          : intChecked("New-account age", patch.newAccountMinGithubAgeDays, 0, 3650)!;
+    if (patch.newAccountLimit5hUsd !== undefined)
+      set.newAccountLimit5hMicros = usdToMicrosChecked(
+        "New-account 5-hour limit",
+        patch.newAccountLimit5hUsd,
+      );
+    if (patch.newAccountLimitWeekUsd !== undefined)
+      set.newAccountLimitWeekMicros = usdToMicrosChecked(
+        "New-account weekly limit",
+        patch.newAccountLimitWeekUsd,
+      );
+    if (patch.newAccountCreditEarnPercent !== undefined)
+      set.newAccountCreditEarnPercent = intChecked(
+        "New-account credit share",
+        patch.newAccountCreditEarnPercent,
+        0,
+        100,
+      );
+    if (patch.anthropicBetaAllowlist !== undefined)
+      set.anthropicBetaAllowlist = betaAllowlistChecked(patch.anthropicBetaAllowlist);
     return db.transaction(async (tx) => {
+      // The row is locked so the enable check sees what this update writes over.
+      const [current] = await tx
+        .select()
+        .from(inferenceSettings)
+        .where(eq(inferenceSettings.id, 1))
+        .for("update");
+      assertEnableable({ ...(current ?? DEFAULT_SETTINGS(clock.now())), ...set });
       const [row] = await tx
         .insert(inferenceSettings)
         .values({ id: 1, ...set })
@@ -1254,6 +1386,8 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
       cacheWriteTokens: sql<number>`coalesce(sum(${inferenceUsage.cacheWriteTokens}), 0)::bigint`,
       costMicros: sql<number>`coalesce(sum(${inferenceUsage.costMicros}), 0)::bigint`,
       creditMicros: sql<number>`coalesce(sum(${inferenceUsage.creditMicros}), 0)::bigint`,
+      /** Requests billed from an estimate (G2): many on one provider means its streams break. */
+      estimated: sql<number>`count(*) filter (where ${inferenceUsage.estimated})::int`,
     };
     const order = desc(sql`sum(${inferenceUsage.costMicros})`);
     const [totals, byModel, byProvider, topUsers] = await Promise.all([
@@ -1322,5 +1456,6 @@ function zeroSums() {
     cacheWriteTokens: 0,
     costMicros: 0,
     creditMicros: 0,
+    estimated: 0,
   };
 }

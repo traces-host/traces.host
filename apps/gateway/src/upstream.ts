@@ -10,25 +10,9 @@ import type { AnthropicRequest } from "./translate/types.js";
 export const ANTHROPIC_VERSION = "2023-06-01";
 
 /**
- * The `anthropic-beta` values Traces Code sends (docs/plans/BETA_READINESS_PLAN.md G1), from
- * `requiredBetaHeaders` in OpenCode's `packages/ai/src/protocols/anthropic-messages.ts` at the
- * pinned upstream commit (`apps/agent/upstream.json`):
- * - `interleaved-thinking-2025-05-14`: sent on every request.
- * - `mid-conversation-output-config-2026-07-01`: per-turn effort (Claude Opus 5+ and 5.1+ ids).
- * - `inline-tools-2026-09-15`: tools added or removed mid-conversation (Opus 4.8+, Claude 5+ ids).
- * - `thinking-binding-controls-2026-08-01`: `thinking.block_binding` (Claude 5.1+ ids).
- * Left out: `compact-2026-01-12` (needs `context_management`, which the gateway strips) and the
- * priced `fast-mode-2026-02-01` (needs `speed`, also stripped). Neither is set for this provider.
- */
-export const ANTHROPIC_BETA_ALLOWLIST: readonly string[] = Object.freeze([
-  "interleaved-thinking-2025-05-14",
-  "mid-conversation-output-config-2026-07-01",
-  "inline-tools-2026-09-15",
-  "thinking-binding-controls-2026-08-01",
-]);
-
-/**
- * Keeps the allowlisted values of a client's comma-separated `anthropic-beta` header. Returns the
+ * Keeps the allowlisted values of a client's comma-separated `anthropic-beta` header (the
+ * allowlist is the admin setting `anthropic_beta_allowlist`, seeded with
+ * `schema.DEFAULT_ANTHROPIC_BETA_ALLOWLIST`; docs/plans/BETA_READINESS_PLAN.md G1). Returns the
  * header to send (null when nothing is left) and what was dropped, for the log.
  */
 export function filterAnthropicBeta(

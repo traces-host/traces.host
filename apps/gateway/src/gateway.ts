@@ -15,7 +15,7 @@ import {
   type InferenceRuntimeService,
   type InferenceSnapshot,
   type Logger,
-  type schema,
+  schema,
   type TokenCounts,
   WINDOW_KINDS,
 } from "@traces-host/core-server";
@@ -23,6 +23,7 @@ import { type AuthOk, authenticate } from "./auth.js";
 import {
   AffinityStore,
   Cooldowns,
+  GlobalSpend,
   KeyCache,
   KeyTouches,
   SnapshotCache,
@@ -45,7 +46,6 @@ import { sanitizeAnthropicRequest } from "./translate/request.js";
 import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
 import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
 import {
-  ANTHROPIC_BETA_ALLOWLIST,
   buildUpstreamRequest,
   callUpstream,
   discard,
@@ -62,6 +62,7 @@ export type GatewayRuntime = Pick<
   | "openKey"
   | "userState"
   | "recordUsage"
+  | "globalSpend"
   | "getAffinity"
   | "setAffinity"
   | "touchAffinity"
@@ -149,6 +150,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
     config.affinityCacheSize,
     config.affinityTouchIntervalMs,
   );
+  const globalSpend = new GlobalSpend(runtime, clock, config.globalSpendRefreshMs, logger);
+  /** Which global caps have been logged as past 80%, so each crossing logs once. */
+  const capWarned = { hour: false, day: false };
   const inflight = new Map<string, number>();
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
@@ -205,9 +209,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
     // From here on only the allowlisted body and beta values exist (BETA_READINESS_PLAN.md G1).
     const body = sanitizeAnthropicRequest(raw, model);
+    const allowlist = snap.settings.anthropicBetaAllowlist;
     const beta = filterAnthropicBeta(
       request.headers.get("anthropic-beta"),
-      ANTHROPIC_BETA_ALLOWLIST,
+      Array.isArray(allowlist) ? allowlist : schema.DEFAULT_ANTHROPIC_BETA_ALLOWLIST,
     );
     if (beta.dropped.length > 0) {
       logger.warn(
@@ -217,6 +222,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
     if (!snap.settings.enabled) {
       return errorResponse("inference_disabled", "Free inference is switched off right now");
+    }
+    if (await overGlobalCap(snap.settings)) {
+      return errorResponse("inference_disabled", "Free inference is paused right now");
     }
     const state = await userStates.get(auth.userId, snap.settings);
     if (!state || state.banned || state.blocked) {
@@ -256,6 +264,32 @@ export function createGateway(deps: GatewayDeps): Gateway {
       done({ status: "error", httpStatus: 500, tokens: ZERO_TOKENS, target: null, attempts: 0 });
       throw err;
     }
+  }
+
+  /**
+   * Whether recorded spend over the last hour or day has reached its global cap (G3). Logs an
+   * error when a window first passes 80% of its cap; the pause lifts as the window rolls.
+   */
+  async function overGlobalCap(settings: InferenceSnapshot["settings"]): Promise<boolean> {
+    const caps = { hour: settings.globalLimitHourMicros, day: settings.globalLimitDayMicros };
+    if (caps.hour === null && caps.day === null) return false;
+    const spend = await globalSpend.get();
+    const spent = { hour: spend.hourMicros, day: spend.dayMicros };
+    let over = false;
+    for (const w of ["hour", "day"] as const) {
+      const cap = caps[w];
+      if (cap === null) continue;
+      const high = spent[w] >= cap * 0.8;
+      if (high && !capWarned[w]) {
+        logger.error(
+          { window: w, spentMicros: spent[w], capMicros: cap },
+          "global inference spend passed 80% of its cap",
+        );
+      }
+      capWarned[w] = high;
+      if (spent[w] >= cap) over = true;
+    }
+    return over;
   }
 
   interface Outcome {
@@ -332,6 +366,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
             durationMs,
             startedAt: r.startedAt,
           })
+          // Counted locally once the row is written (or the write failed), so the global caps
+          // see it before the next database read.
+          .finally(() => globalSpend.add(cost))
           .finally(release),
         "recording usage",
       );

@@ -1,3 +1,4 @@
+import { schema } from "@traces-host/core-server";
 import { describe, expect, it } from "vitest";
 import type { AnthropicEvent } from "../src/sse.js";
 import { AnthropicUsageObserver } from "../src/translate/anthropic-usage.js";
@@ -21,11 +22,9 @@ import {
   mapFinishReason,
 } from "../src/translate/response.js";
 import type { AnthropicRequest, ChatChunk } from "../src/translate/types.js";
-import {
-  ANTHROPIC_BETA_ALLOWLIST,
-  filterAnthropicBeta,
-  sanitizeUpstreamMessage,
-} from "../src/upstream.js";
+import { filterAnthropicBeta, sanitizeUpstreamMessage } from "../src/upstream.js";
+
+const ANTHROPIC_BETA_ALLOWLIST = schema.DEFAULT_ANTHROPIC_BETA_ALLOWLIST;
 
 describe("Anthropic → Chat request", () => {
   const conversation: AnthropicRequest = {

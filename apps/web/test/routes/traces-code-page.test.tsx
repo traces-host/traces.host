@@ -126,6 +126,30 @@ describe("/code", () => {
     expect(after).not.toContain("<table");
   });
 
+  it("mentions the new-account share only while it restricts earning", async () => {
+    const callout = "New accounts earn less";
+    const root = {
+      userId: (await createUser(t, "root", { admin: true })).id,
+      role: "admin" as const,
+    };
+    await t.services.inferenceAdmin.updateSettings(root, {
+      creditOutputUsdPerMtok: 2.5,
+      newAccountCreditEarnPercent: 25,
+    });
+    // A share without an age threshold restricts nobody.
+    expect(earnSection(await render())).not.toContain(callout);
+    await t.services.inferenceAdmin.updateSettings(root, { newAccountMinGithubAgeDays: 30 });
+    const section = earnSection(await render());
+    expect(section).toContain(callout);
+    expect(section).toContain("less than 30 days old");
+    expect(section).toContain("earns 25% of the amount above");
+    await t.services.inferenceAdmin.updateSettings(root, { newAccountCreditEarnPercent: 0 });
+    expect(earnSection(await render())).toContain("publishing doesn&#x27;t earn credit");
+    // 100% is everyone's rate: nothing to say.
+    await t.services.inferenceAdmin.updateSettings(root, { newAccountCreditEarnPercent: 100 });
+    expect(earnSection(await render())).not.toContain(callout);
+  });
+
   it("still renders the page when the rates can't be read", async () => {
     const reporter = recordingReporter();
     setErrorReportersForTesting({ server: reporter, client: recordingReporter() });

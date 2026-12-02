@@ -39,6 +39,52 @@ const requiredUsd = (label: string) =>
     return Number(s);
   });
 
+/** Optional whole number: blank → null. */
+const optionalInt = (label: string) =>
+  z
+    .string()
+    .optional()
+    .transform((v, c) => {
+      const s = (v ?? "").trim();
+      if (s === "") return null;
+      if (!/^\d+$/.test(s)) {
+        c.addIssue({ code: "custom", message: `${label} must be a whole number, or blank` });
+        return z.NEVER;
+      }
+      return Number(s);
+    });
+
+/** Whole number that may not be blank; an absent field leaves the setting unchanged. */
+const presentInt = (label: string) =>
+  z
+    .string()
+    .optional()
+    .transform((v, c) => {
+      if (v === undefined) return undefined;
+      const s = v.trim();
+      if (!/^\d+$/.test(s)) {
+        c.addIssue({ code: "custom", message: `${label} must be a whole number` });
+        return z.NEVER;
+      }
+      return Number(s);
+    });
+
+/**
+ * One value per line (commas also split); blank → an empty list. An absent field leaves the
+ * setting unchanged, so a form without it can't wipe the list.
+ */
+const lineList = z
+  .string()
+  .optional()
+  .transform((v) =>
+    v === undefined
+      ? undefined
+      : v
+          .split(/[\r\n,]+/)
+          .map((x) => x.trim())
+          .filter(Boolean),
+  );
+
 const int = (label: string) =>
   z.coerce.number({ message: `${label} must be a number` }).int(`${label} must be a whole number`);
 const price = (label: string) =>
@@ -96,6 +142,13 @@ const InferenceForm = z.discriminatedUnion("op", [
     defaultLimit5hUsd: optionalUsd,
     defaultLimitWeekUsd: optionalUsd,
     maxConcurrentRequests: int("Max concurrent requests"),
+    globalLimitHourUsd: optionalUsd,
+    globalLimitDayUsd: optionalUsd,
+    newAccountMinGithubAgeDays: optionalInt("New-account age"),
+    newAccountLimit5hUsd: optionalUsd,
+    newAccountLimitWeekUsd: optionalUsd,
+    newAccountCreditEarnPercent: presentInt("New-account credit share"),
+    anthropicBetaAllowlist: lineList,
   }),
   z.object({ op: z.literal("createModel"), id: z.string().min(1).max(64), ...modelFields }),
   z.object({ op: z.literal("updateModel"), id, ...modelFields }),
@@ -207,6 +260,13 @@ export async function inferenceAction(_prev: ActionState, form: FormData): Promi
           defaultLimit5hUsd: input.defaultLimit5hUsd,
           defaultLimitWeekUsd: input.defaultLimitWeekUsd,
           maxConcurrentRequests: input.maxConcurrentRequests,
+          globalLimitHourUsd: input.globalLimitHourUsd,
+          globalLimitDayUsd: input.globalLimitDayUsd,
+          newAccountMinGithubAgeDays: input.newAccountMinGithubAgeDays,
+          newAccountLimit5hUsd: input.newAccountLimit5hUsd,
+          newAccountLimitWeekUsd: input.newAccountLimitWeekUsd,
+          newAccountCreditEarnPercent: input.newAccountCreditEarnPercent,
+          anthropicBetaAllowlist: input.anthropicBetaAllowlist,
         });
         message = "Inference settings saved.";
         break;

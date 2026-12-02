@@ -133,6 +133,9 @@ describe("admin → Inference credit ops", () => {
     // The credit form leaves the other settings alone.
     await t.services.inferenceAdmin.updateSettings(admin, {
       enabled: true,
+      defaultLimit5hUsd: 5,
+      defaultLimitWeekUsd: 20,
+      globalLimitDayUsd: 100,
       maxConcurrentRequests: 7,
     });
     const r = await inferenceAction(

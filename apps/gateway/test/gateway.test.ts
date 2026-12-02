@@ -20,6 +20,17 @@ import {
 
 let h: Harness;
 
+/**
+ * Inference switched on with what enabling requires (G3): both default limits and a global cap,
+ * all far above what any test spends.
+ */
+const ENABLED = {
+  enabled: true,
+  defaultLimit5hUsd: 1000,
+  defaultLimitWeekUsd: 1000,
+  globalLimitDayUsd: 100_000,
+} as const;
+
 interface SeededKey {
   id: string;
   apiKey: string;
@@ -32,7 +43,7 @@ async function seedAnthropic(
   baseUrl = "https://anth.test/v1",
 ) {
   const a = h.t.services.inferenceAdmin;
-  await a.updateSettings(h.admin, { enabled: true, maxConcurrentRequests: 4 });
+  await a.updateSettings(h.admin, { ...ENABLED, maxConcurrentRequests: 4 });
   const provider = await a.createProvider(h.admin, {
     name: providerName,
     format: "anthropic",
@@ -70,7 +81,7 @@ async function seedAnthropic(
 /** OpenAI-compatible provider with one key serving reasoning model `open-x` (1 / 2 / 0.5 / 0 USD). */
 async function seedOpenAI() {
   const a = h.t.services.inferenceAdmin;
-  await a.updateSettings(h.admin, { enabled: true });
+  await a.updateSettings(h.admin, ENABLED);
   const provider = await a.createProvider(h.admin, {
     name: "OpenAI-ish",
     format: "openai",
@@ -307,7 +318,7 @@ describe("catalog and usage", () => {
     await seedAnthropic(1);
     await h.t.services.inferenceAdmin.updateSettings(h.admin, {
       defaultLimit5hUsd: 2,
-      defaultLimitWeekUsd: null,
+      defaultLimitWeekUsd: 50,
     });
     okAnthropic();
     await (await h.infer(inferBody())).text();
@@ -322,7 +333,7 @@ describe("catalog and usage", () => {
         { kind: "5h", limitUsd: 2, spentUsd: USAGE_COST / 1e6, resetsAt: resets },
         {
           kind: "week",
-          limitUsd: null,
+          limitUsd: 50,
           spentUsd: USAGE_COST / 1e6,
           resetsAt: new Date(h.t.clock.now().getTime() + 7 * 86_400_000).toISOString(),
         },
@@ -389,6 +400,7 @@ describe("anthropic passthrough", () => {
       cacheReadTokens: USAGE.cacheRead,
       cacheWriteTokens: USAGE.cacheWrite,
       costMicros: USAGE_COST,
+      estimated: false,
       status: "ok",
       httpStatus: 200,
     });
@@ -681,6 +693,87 @@ describe("admission checks", () => {
 
     // Once the window elapses (and the 30 s user cache with it) the user is let back in.
     h.t.clock.advanceHours(5);
+    expect((await h.infer(inferBody())).status).toBe(200);
+  });
+
+  it("pauses inference while recorded spend is over a global cap, until the window rolls", async () => {
+    // Two requests fit under the hourly cap; the third finds it reached.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      globalLimitHourUsd: (2 * USAGE_COST) / 1e6,
+    });
+    h.gw.invalidateSnapshot();
+    for (let i = 0; i < 2; i++) {
+      const res = await h.infer(inferBody());
+      expect(res.status).toBe(200);
+      await res.text();
+      await h.gw.idle();
+    }
+    const paused = await h.infer(inferBody());
+    expect(paused.status).toBe(503);
+    const body = await errorBody(paused);
+    expect(body.tc.code).toBe("inference_disabled");
+    expect(body.error.message).toBe("Free inference is paused right now");
+    expect(h.upstream.calls).toHaveLength(2);
+
+    // Credit doesn't get around the cap: it counts all spend.
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 5 });
+    expect((await h.infer(inferBody())).status).toBe(503);
+
+    // An hour on, the database totals no longer include those requests.
+    h.t.clock.advance(3_600_000 + 1);
+    expect((await h.infer(inferBody())).status).toBe(200);
+  });
+
+  it("counts spend recorded by other replicas once the totals are re-read", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      globalLimitHourUsd: null,
+      globalLimitDayUsd: 1,
+    });
+    h.gw.invalidateSnapshot();
+    expect((await h.infer(inferBody())).status).toBe(200);
+    await h.gw.idle();
+    // Another replica records $2 of spend; this one notices on its next read (30 s).
+    await h.t.services.inference.recordUsage({
+      userId: h.user.id,
+      modelId: "claude-x",
+      providerId: null,
+      keyId: null,
+      sessionKey: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: 2_000_000,
+      status: "ok",
+      httpStatus: 200,
+      durationMs: 1,
+      startedAt: h.t.clock.now(),
+    });
+    expect((await h.infer(inferBody())).status).toBe(200);
+    await h.gw.idle();
+    h.t.clock.advance(30_001);
+    expect((await h.infer(inferBody())).status).toBe(503);
+  });
+
+  it("applies new-account limits to young or unknown GitHub accounts", async () => {
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      newAccountMinGithubAgeDays: 30,
+      newAccountLimit5hUsd: 0.01,
+    });
+    h.gw.invalidateSnapshot();
+    await h.t.db.update(schema.users).set({ githubCreatedAt: null });
+    // alice's GitHub age is unknown, so she is a new account: one request, then the 0.01 limit.
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    const refused = await h.infer(inferBody());
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+
+    // An old GitHub account gets the default limits again (every test user's, here).
+    await h.t.db
+      .update(schema.users)
+      .set({ githubCreatedAt: new Date(h.t.clock.now().getTime() - 400 * 86_400_000) });
+    h.t.clock.advance(31_000); // the refused request left the 30 s user state cached
     expect((await h.infer(inferBody())).status).toBe(200);
   });
 
@@ -1172,6 +1265,7 @@ describe("estimated billing", () => {
     const [row] = await h.usageRows();
     expect(row).toMatchObject({
       status: "aborted",
+      estimated: true,
       inputTokens: 100,
       outputTokens: 10,
       costMicros: 100 * 1 + 10 * 2,
@@ -1215,6 +1309,7 @@ describe("estimated billing", () => {
     // Input and cache counts came from message_start; output is metered (300 bytes ÷ 3).
     expect(row).toMatchObject({
       status: "aborted",
+      estimated: true,
       inputTokens: USAGE.input,
       outputTokens: 100,
       cacheReadTokens: USAGE.cacheRead,
@@ -1250,6 +1345,7 @@ describe("estimated billing", () => {
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       status: "error",
+      estimated: true,
       inputTokens: 100,
       outputTokens: 20,
       costMicros: 100 + 20 * 2,
@@ -1273,6 +1369,7 @@ describe("estimated billing", () => {
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       status: "ok",
+      estimated: true,
       inputTokens: 100,
       outputTokens: 2,
       costMicros: 100 + 2 * 2,
@@ -1294,6 +1391,7 @@ describe("estimated billing", () => {
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       status: "ok",
+      estimated: true,
       inputTokens: 100,
       outputTokens: 3,
       costMicros: 100 + 3 * 2,
@@ -1317,6 +1415,7 @@ describe("estimated billing", () => {
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       status: "aborted",
+      estimated: true,
       inputTokens: 100,
       outputTokens: 0,
       costMicros: 100,

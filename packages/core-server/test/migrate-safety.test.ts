@@ -196,7 +196,9 @@ describe("journal check", () => {
       journal: readJournal(dir),
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnappliedMigrationsError);
-    expect((err as UnappliedMigrationsError).missing.map((m) => m.tag)).toEqual(["0010_probe"]);
+    const probeTag = readJournal(dir).at(-1)?.tag;
+    expect(probeTag).toMatch(/^\d{4}_probe$/);
+    expect((err as UnappliedMigrationsError).missing.map((m) => m.tag)).toEqual([probeTag]);
     const r = await db.query("select to_regclass('public.probe') as t");
     expect(r.rows[0]).toEqual({ t: null });
   });
