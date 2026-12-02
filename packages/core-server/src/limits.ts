@@ -25,6 +25,14 @@ export interface Limits {
   headerPromptChars: number;
   /** Days a moderator-removed trace keeps its content before cleanup purges it (unless on legal hold). */
   removedContentRetentionDays: number;
+  /**
+   * Largest canonical JSON the web process parses inside a request (download conversion on a
+   * cache miss, owner edits, publishing a pending revision). Above it, conversions answer 409
+   * and edits run one at a time. Owner-set (MAX_SYNC_PARSE_BYTES); the default matches
+   * `maxDecompressedBytes`, the cap that applied before
+   * (docs/plans/BETA_READINESS_PLAN.md W1).
+   */
+  maxSyncParseBytes: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -42,4 +50,5 @@ export const DEFAULT_LIMITS: Limits = {
   maxSearchChunks: 2_000,
   headerPromptChars: 4_000,
   removedContentRetentionDays: 90,
+  maxSyncParseBytes: 200 * 1024 * 1024,
 };

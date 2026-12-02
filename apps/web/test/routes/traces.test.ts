@@ -1,4 +1,4 @@
-import { blobKeys } from "@traces-host/core-server";
+import { type BucketSpec, blobKeys } from "@traces-host/core-server";
 import { gzipTrace, sourceKey, type TestContext } from "@traces-host/core-server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,7 @@ import { DELETE as unvote, PUT as vote } from "@/app/api/v1/traces/[id]/vote/rou
 import { GET as search } from "@/app/api/v1/traces/route";
 import { POST as completeUpload } from "@/app/api/v1/uploads/[id]/complete/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
+import { IP_RATE_LIMITS } from "@/server/http";
 import { call, createUser, makeTrace, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signInAs, signOut } from "../mocks/clerk-server";
 
@@ -168,6 +169,86 @@ describe("trace visibility and downloads", () => {
     expect(again.status).toBe(304);
   });
 
+  it("streams the stored gzip as is when the client accepts gzip", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    const {
+      rows: [row],
+    } = await t.pg.query<{ blob_key: string }>("select blob_key from traces where id = $1", [id]);
+    const stored = await t.blobs.head(row!.blob_key);
+    const gz = await call(getContent, "/api/v1/traces/x/content", {
+      params: { id },
+      headers: { "accept-encoding": "gzip, deflate, br" },
+    });
+    expect(gz.status).toBe(200);
+    expect(gz.headers.get("content-encoding")).toBe("gzip");
+    expect(gz.headers.get("content-length")).toBe(String(stored!.size));
+    expect(gz.headers.get("vary")).toBe("accept-encoding");
+    expect(gz.headers.get("content-type")).toBe("application/json");
+    expect(gz.body.schema).toBe("traces.host/v1");
+
+    const cached = await call(getContent, "/api/v1/traces/x/content", {
+      params: { id },
+      headers: { "accept-encoding": "gzip", "if-none-match": gz.headers.get("etag")! },
+    });
+    expect(cached.status).toBe(304);
+  });
+
+  it("gunzips content for clients that don't accept gzip", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    for (const acceptEncoding of [undefined, "identity", "gzip;q=0, br"]) {
+      const r = await call(getContent, "/api/v1/traces/x/content", {
+        params: { id },
+        headers: acceptEncoding ? { "accept-encoding": acceptEncoding } : {},
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-encoding")).toBeNull();
+      expect(r.headers.get("vary")).toBe("accept-encoding");
+      expect(r.body.schema).toBe("traces.host/v1");
+    }
+  });
+
+  it("refuses to convert very large traces on download and serves the stored file", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    signOut();
+    t.ctx.config.limits.maxSyncParseBytes = 10;
+    const big = await call(download, "/api/v1/traces/x/download?format=openai-chat", {
+      params: { id },
+    });
+    expect(big.status).toBe(409);
+    expect(big.body.error.details).toMatchObject({ reason: "too_large" });
+    const stored = await call(
+      download,
+      "/api/v1/traces/x/download?format=canonical&replacements=placeholders",
+      { params: { id } },
+    );
+    expect(stored.status).toBe(302);
+  });
+
+  it("rate-limits uncached conversions per IP once the convert limit is set", async () => {
+    const limits = IP_RATE_LIMITS as { convert: BucketSpec | null };
+    const before = limits.convert;
+    limits.convert = { capacity: 1, refillPerSec: 1 / 3600 };
+    try {
+      const owner = await createUser(t, "owner");
+      const id = await seedTrace(t, owner.id, { publish: true });
+      signOut();
+      const path = "/api/v1/traces/x/download?format=openai-chat";
+      expect((await call(download, path, { params: { id } })).status).toBe(302);
+      // Cached now, so it costs nothing.
+      expect((await call(download, path, { params: { id } })).status).toBe(302);
+      const other = await call(download, `${path}&includeReasoning=false`, { params: { id } });
+      expect(other.status).toBe(429);
+      expect(Number(other.headers.get("retry-after"))).toBeGreaterThan(0);
+    } finally {
+      limits.convert = before;
+    }
+  });
+
   it("redirects downloads, or returns JSON with Accept: application/json", async () => {
     const owner = await createUser(t, "owner");
     const id = await seedTrace(t, owner.id, { publish: true });
@@ -264,6 +345,19 @@ describe("owner actions", () => {
     expect(r.body.redactionCounts.manual).toBe(1);
     const content = await call(getContent, "/api/v1/traces/x/content", { params: { id } });
     expect(JSON.stringify(content.body)).not.toContain("retry logic");
+  });
+
+  it("applies manual redactions to traces above maxSyncParseBytes", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const id = await seedTrace(t, owner.id);
+    t.ctx.config.limits.maxSyncParseBytes = 1;
+    const r = await call(patchTrace, "/api/v1/traces/x", {
+      method: "PATCH",
+      params: { id },
+      body: { redactStrings: ["retry logic"] },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.redactionCounts.manual).toBe(1);
   });
 
   it("deletes a trace", async () => {

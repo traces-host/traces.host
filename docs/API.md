@@ -156,7 +156,7 @@ Each result has a `snippet` showing where it matched, when you searched with `q`
 - `pendingRevision` is the number of an update waiting for review. It's `null` for everyone but the owner.
 - `lastError` explains why the last upload failed, if it did.
 
-**`GET /traces/:id/content`** returns the full trace as JSON, with an `ETag`. Send it back in `If-None-Match` to get `304` when nothing changed. Add `?revision=pending` (owner only) to get the update waiting for review instead; `404` if there is none. Returns `409` while the trace is still processing.
+**`GET /traces/:id/content`** returns the full trace as JSON, with an `ETag`. Send it back in `If-None-Match` to get `304` when nothing changed. Add `?revision=pending` (owner only) to get the update waiting for review instead; `404` if there is none. Returns `409` while the trace is still processing. If the request has `Accept-Encoding: gzip`, the JSON comes gzipped with `Content-Encoding: gzip` (browsers and most HTTP clients decode it for you; with curl, pass `--compressed`).
 
 **`GET /traces/:id/download`** redirects (`302`) to a download link that's valid for 15 minutes. With `Accept: application/json`, it returns `{ url, filename, expiresAt }` instead. Options:
 
@@ -167,6 +167,8 @@ Each result has a `snippet` showing where it matched, when you searched with `q`
 | `replacements` | `surrogates` | `surrogates` replaces placeholders with synthetic values; `placeholders` returns the trace as reviewed. See [Synthetic replacements](REDACTION.md#synthetic-replacements). |
 
 Files are gzipped JSON: `<id>.json.gz` or `<id>.openai-chat.json.gz`.
+
+Every option except `format=canonical&replacements=placeholders` is a conversion, made the first time someone asks for it and then reused. A very large trace that hasn't been converted yet returns `409` with `details.reason` `too_large`: download it with `format=canonical&replacements=placeholders`, or include it in an [export](#exports).
 
 #### Changing your traces
 
@@ -360,7 +362,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
 
-Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Download conversions (per IP address) and title changes and redactions (per user) can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

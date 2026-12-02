@@ -47,6 +47,8 @@ const EnvSchema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** 32 bytes, base64 (openssl rand -base64 32). Required for inference admin and manual-redaction replay. */
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
+  /** Overrides limits.maxSyncParseBytes (bytes of canonical JSON). */
+  MAX_SYNC_PARSE_BYTES: z.coerce.number().int().positive().optional(),
   // Worker
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
 });
@@ -92,6 +94,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       appUrl: e.APP_URL.replace(/\/$/, ""),
       githubToken: e.GITHUB_TOKEN ?? null,
       secretBox: e.SECRETS_ENCRYPTION_KEY ? createSecretBox(e.SECRETS_ENCRYPTION_KEY) : null,
+      limits:
+        e.MAX_SYNC_PARSE_BYTES === undefined ? {} : { maxSyncParseBytes: e.MAX_SYNC_PARSE_BYTES },
     }),
   };
 }

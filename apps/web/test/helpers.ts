@@ -2,6 +2,7 @@
  * Route-handler test helpers: a PGlite-backed core-server context injected into the web app,
  * plus a tiny request builder. Everything runs in memory.
  */
+import { gunzipSync } from "node:zlib";
 import {
   createTestContext,
   createUser,
@@ -41,7 +42,11 @@ export async function call<P = Record<string, never>>(
   }
   const req = new Request(`${BASE}${path}`, { method: opts.method ?? "GET", headers, body });
   const res = await handler(req, { params: Promise.resolve((opts.params ?? {}) as P) });
-  const text = await res.text();
+  // Decode `content-encoding: gzip` the way fetch does in a browser.
+  const raw = Buffer.from(await res.arrayBuffer());
+  const text = (res.headers.get("content-encoding") === "gzip" ? gunzipSync(raw) : raw).toString(
+    "utf8",
+  );
   let parsed: unknown = text;
   try {
     parsed = text ? JSON.parse(text) : null;

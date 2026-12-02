@@ -1,3 +1,5 @@
+import type { BucketSpec } from "../services/rate-limit.js";
+
 /**
  * Every tunable knob for votes, reputation, ranking and quality filtering (PLAN §13).
  * Change values here only; formulas in `formulas.ts` read from this module.
@@ -55,7 +57,10 @@ export const SEARCH_RANKING = {
   trigramThreshold: 0.3,
 } as const;
 
-/** Token-bucket limits per user. */
+/**
+ * Token-bucket limits per user. A `null` limit is not configured yet and doesn't limit anything;
+ * the owner sets the value (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ */
 export const RATE_LIMITS = {
   upload: { capacity: 60, refillPerSec: 60 / 3600 },
   /** Gateway token mints (POST /api/v1/agent/token); tokens live an hour. */
@@ -65,4 +70,6 @@ export const RATE_LIMITS = {
   export: { capacity: 10, refillPerSec: 10 / 3600 },
   collectionCreate: { capacity: 30, refillPerSec: 30 / 3600 },
   collectionLike: { capacity: 200, refillPerSec: 200 / 86_400 },
+  /** Owner edits that rewrite the canonical (title change or manual redaction), W1. */
+  traceRewrite: null as BucketSpec | null,
 } as const;

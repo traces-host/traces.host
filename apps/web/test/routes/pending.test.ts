@@ -44,6 +44,13 @@ describe("pending revisions over REST", () => {
     expect(pending.status).toBe(200);
     expect(pending.headers.get("etag")).toMatch(/^"p2-/);
     expect(JSON.stringify(pending.body)).toContain("pending answer");
+    const gz = await call(getContent, "/api/v1/traces/x/content?revision=pending", {
+      params: { id },
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(gz.headers.get("content-encoding")).toBe("gzip");
+    expect(gz.headers.get("etag")).toBe(pending.headers.get("etag"));
+    expect(JSON.stringify(gz.body)).toContain("pending answer");
     const cached = await call(getContent, "/api/v1/traces/x/content?revision=pending", {
       params: { id },
       headers: { "if-none-match": pending.headers.get("etag")! },

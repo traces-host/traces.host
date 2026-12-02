@@ -21,13 +21,16 @@ import {
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { isPassthrough, materializeTrace } from "../exports/materialize.js";
 import { type TraceCardView, type TraceView, toTraceDetail } from "../mappers.js";
+import { RATE_LIMITS } from "../ranking/constants.js";
 import type { RankingService } from "../ranking/service.js";
 import { firstPrompt, reindexHeaderOnly, reindexTrace } from "../search/indexing.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gzipJson } from "../util/gzip.js";
+import { createSemaphore } from "../util/semaphore.js";
 import { clawbackForTrace, earnForTrace } from "./credit.js";
 import { type MergeResult, mergeManualRedactions } from "./manual-redactions.js";
+import type { RateLimitService } from "./rate-limit.js";
 import { purgeRemovedTraceContent } from "./removed-content.js";
 import {
   applyLiveRevision,
@@ -43,9 +46,11 @@ import {
   invalidateExportsForTraces,
   isAdmin,
   loadActiveUser,
+  openStoredBlob,
   readCanonical as readCanonicalBlob,
   requireAcceptedTerms,
   requireViewer,
+  type StoredBlob,
   type Viewer,
   writeAudit,
 } from "./shared.js";
@@ -107,6 +112,20 @@ export interface ListOwnerOptions {
 
 const MANUAL_PLACEHOLDER = "[REDACTED_MANUAL]";
 
+/**
+ * Edits and pending publishes that parse more than `limits.maxSyncParseBytes` run one at a time
+ * per process, so a few very large traces can't exhaust the web process's memory together. They
+ * are never refused: redacting a leak must always be possible (docs/plans/BETA_READINESS_PLAN.md W1).
+ */
+const largeSyncParses = createSemaphore(1);
+
+/** A trace revision's stored content, opened only when the caller needs the bytes. */
+export interface ContentHandle {
+  revision: number;
+  contentSha256: string | null;
+  open(): Promise<StoredBlob>;
+}
+
 /** Cache variant for a download, or null when the stored blob is served as-is. */
 function convertedVariant(
   format: ExportFormat,
@@ -121,8 +140,16 @@ function convertedVariant(
 
 export type TraceService = ReturnType<typeof createTraceService>;
 
-export function createTraceService(ctx: ServiceContext, deps: { ranking: RankingService }) {
+export function createTraceService(
+  ctx: ServiceContext,
+  deps: { ranking: RankingService; rateLimit: RateLimitService },
+) {
   const { db, clock, config } = ctx;
+
+  /** Runs `fn` directly, or behind `largeSyncParses` when it parses more than the limit. */
+  function withSyncParse<T>(bytes: number, fn: () => Promise<T>): Promise<T> {
+    return bytes > config.limits.maxSyncParseBytes ? largeSyncParses.run(fn) : fn();
+  }
 
   async function loadView(id: string, viewer: Viewer): Promise<TraceView> {
     const rows = await db
@@ -181,6 +208,33 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     return readCanonical(v.trace);
   }
 
+  /**
+   * The live revision's stored blob, with visibility rules applied. The blob is opened only on
+   * `open()`, so an ETag match never touches the bucket.
+   */
+  async function openContent(
+    id: string,
+    viewer: Viewer,
+  ): Promise<ContentHandle & { trace: TraceRow }> {
+    const { trace } = await loadView(id, viewer);
+    return {
+      trace,
+      revision: trace.revision,
+      contentSha256: trace.contentSha256,
+      open: () => openStoredBlob(ctx, trace),
+    };
+  }
+
+  /** The owner's pending revision as a stored blob (404 when there is none). */
+  async function openPendingContent(id: string, viewer: Viewer): Promise<ContentHandle> {
+    const { row } = await loadPending(id, viewer);
+    return {
+      revision: row.revision,
+      contentSha256: row.contentSha256,
+      open: () => openStoredBlob(ctx, row),
+    };
+  }
+
   async function incrementDownload(id: string): Promise<void> {
     await db
       .update(traces)
@@ -192,12 +246,20 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
    * Presigned download of the stored canonical blob, or of a conversion (openai-chat and/or
    * synthetic replacements for placeholders) that is generated once per revision and cached in
    * the bucket. Counts a download for published traces.
+   *
+   * A conversion that isn't cached yet parses the trace in this process: above
+   * `limits.maxSyncParseBytes` it answers 409 (reason `too_large`), and `beforeConvert` runs first
+   * otherwise (the web route rate-limits there).
    */
   async function download(
     id: string,
     viewer: Viewer,
     format: ExportFormat = "canonical",
-    opts: { includeReasoning?: boolean; replacements?: ReplacementMode } = {},
+    opts: {
+      includeReasoning?: boolean;
+      replacements?: ReplacementMode;
+      beforeConvert?: () => Promise<void>;
+    } = {},
   ): Promise<DownloadLink> {
     const { trace: t } = await loadView(id, viewer);
     if (!t.blobKey) throw conflict("This trace has not been processed yet");
@@ -215,6 +277,13 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       key = blobKeys.traceConverted(t.id, t.revision, variant);
       if (format === "openai-chat") filename = `${t.id}.openai-chat.json.gz`;
       if (!(await ctx.blobs.head(key))) {
+        if (t.sizeBytes > config.limits.maxSyncParseBytes) {
+          throw conflict(
+            "This trace is too large to convert on request. Download the stored file (format=canonical&replacements=placeholders) or create an export of it.",
+            { reason: "too_large", maxSyncParseBytes: config.limits.maxSyncParseBytes },
+          );
+        }
+        await opts.beforeConvert?.();
         const out = materializeTrace(await readCanonical(t), {
           seed: t.id,
           format,
@@ -301,9 +370,38 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     }
 
     // New revision: title change and/or manual redaction (plus a new pending revision).
-    const live = rewriteCanonical(await readCanonical(t), id, req.title, redactStrings);
+    if (RATE_LIMITS.traceRewrite)
+      await deps.rateLimit.consumeOrThrow(`trace-rewrite:${t.userId}`, 1, RATE_LIMITS.traceRewrite);
     const pendingRow =
       t.pendingRevision !== null ? await loadRevisionRow(db, id, t.pendingRevision) : null;
+    return withSyncParse(t.sizeBytes + (pendingRow?.sizeBytes ?? 0), () =>
+      rewriteRevision(t, viewer, pendingRow, {
+        req,
+        tags,
+        description,
+        titleChanged,
+        redactStrings,
+      }),
+    );
+  }
+
+  /** The part of `update` that writes a new revision (and a new pending one). */
+  async function rewriteRevision(
+    t: TraceRow,
+    viewer: Viewer,
+    pendingRow: Awaited<ReturnType<typeof loadRevisionRow>>,
+    e: {
+      req: UpdateTraceRequest;
+      tags: string[];
+      description: string | null;
+      titleChanged: boolean;
+      redactStrings: string[];
+    },
+  ): Promise<TraceView> {
+    const { req, tags, description, titleChanged, redactStrings } = e;
+    const id = t.id;
+    const now = clock.now();
+    const live = rewriteCanonical(await readCanonical(t), id, req.title, redactStrings);
     const pending = pendingRow
       ? rewriteCanonical(
           await readCanonical(pendingRow),
@@ -468,6 +566,17 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     if (t.status !== "published" && t.status !== "draft")
       throw conflict(`Cannot publish an update while the trace is ${t.status}`);
     const { row } = await loadPending(id, viewer);
+    await withSyncParse(row.sizeBytes, () => applyPendingRevision(t, row));
+    await purgeSupersededBlobs(ctx, id);
+    return loadView(id, viewer);
+  }
+
+  /** The part of `publishPendingRevision` that parses the pending revision and makes it live. */
+  async function applyPendingRevision(
+    t: TraceRow,
+    row: NonNullable<Awaited<ReturnType<typeof loadRevisionRow>>>,
+  ): Promise<void> {
+    const id = t.id;
     const canonical = await readCanonical(row);
     const pricing = applyCostEstimates(canonical);
     const compressedBytes = (await ctx.blobs.head(row.blobKey))?.size ?? 0;
@@ -504,8 +613,6 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
       return keys;
     });
     await deleteBlobsQuietly(ctx, invalidated);
-    await purgeSupersededBlobs(ctx, id);
-    return loadView(id, viewer);
   }
 
   /** Drops the pending revision (its blob is deleted); the live revision is unchanged. */
@@ -768,6 +875,8 @@ export function createTraceService(ctx: ServiceContext, deps: { ranking: Ranking
     get,
     getDetail,
     getContent,
+    openContent,
+    openPendingContent,
     download,
     update,
     publish,

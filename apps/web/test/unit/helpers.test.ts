@@ -44,6 +44,7 @@ import {
   computeWindow,
   indexAt,
 } from "@/lib/windowing";
+import { acceptsGzip } from "@/server/content";
 import { reportError, setErrorReportersForTesting } from "@/server/error-sink";
 import { errorResponse, route } from "@/server/http";
 import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
@@ -454,5 +455,19 @@ describe("request ids", () => {
     for (const bad of [null, "", "short", "has space here", "x".repeat(129), "<script>xx"]) {
       expect(requestIdFor(bad)).toMatch(/^[0-9a-f-]{36}$/);
     }
+  });
+});
+
+describe("content negotiation", () => {
+  it("accepts gzip only when the client lists it (or *) without q=0", () => {
+    expect(acceptsGzip("gzip, deflate, br, zstd")).toBe(true);
+    expect(acceptsGzip("br;q=1.0, gzip;q=0.8")).toBe(true);
+    expect(acceptsGzip("*")).toBe(true);
+    expect(acceptsGzip(null)).toBe(false);
+    expect(acceptsGzip("")).toBe(false);
+    expect(acceptsGzip("identity")).toBe(false);
+    expect(acceptsGzip("gzip;q=0")).toBe(false);
+    expect(acceptsGzip("*, gzip;q=0")).toBe(false);
+    expect(acceptsGzip("br, *;q=0")).toBe(false);
   });
 });

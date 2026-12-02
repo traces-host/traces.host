@@ -248,7 +248,13 @@ export {
   type ProcessOutcome,
 } from "./services/processing.js";
 export type { BucketSpec, ConsumeResult, RateLimitService } from "./services/rate-limit.js";
-export { isAdmin, requireAdmin, requireViewer, type Viewer } from "./services/shared.js";
+export {
+  isAdmin,
+  requireAdmin,
+  requireViewer,
+  type StoredBlob,
+  type Viewer,
+} from "./services/shared.js";
 export type { SiteStats, StatsService } from "./services/stats.js";
 export { clientRiskFlags, extractTraceColumns } from "./services/trace-content.js";
 export {
@@ -262,4 +268,5 @@ export { type ClientInfo, parseClientHeader, type UploadService } from "./servic
 export { type ClerkSyncResult, ClerkUserEvent, type UserService } from "./services/users.js";
 // storage & queue
 export * from "./storage/index.js";
+export { DecompressedTooLargeError, gunzipLimited } from "./util/gzip.js";
 export { createSecretBox, parseSecretsKey, type SecretBox } from "./util/secret-box.js";

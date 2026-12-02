@@ -176,7 +176,11 @@ export function clientIp(req: Request): string {
   return req.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-/** Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits. */
+/**
+ * Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits.
+ * A `null` limit is not configured yet and doesn't limit anything; the owner sets the value
+ * (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
   vote: { capacity: 600, refillPerSec: 600 / 86_400 },
@@ -185,16 +189,16 @@ export const IP_RATE_LIMITS = {
   deviceStart: { capacity: 10, refillPerSec: 10 / 3600 },
   devicePoll: { capacity: 120, refillPerSec: 1 },
   deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
-} as const satisfies Record<string, BucketSpec>;
+  /** Download conversions that aren't cached yet (parsed in the web process), W1. */
+  convert: null as BucketSpec | null,
+} as const satisfies Record<string, BucketSpec | null>;
 
 export type IpAction = keyof typeof IP_RATE_LIMITS;
 
 export async function limitByIp(services: Services, req: Request, action: IpAction): Promise<void> {
-  await services.rateLimit.consumeOrThrow(
-    `ip:${action}:${clientIp(req)}`,
-    1,
-    IP_RATE_LIMITS[action],
-  );
+  const spec: BucketSpec | null = IP_RATE_LIMITS[action];
+  if (!spec) return;
+  await services.rateLimit.consumeOrThrow(`ip:${action}:${clientIp(req)}`, 1, spec);
 }
 
 /** Wants JSON instead of a redirect (CLI and fetch clients). */

@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import { parseTrace, type Trace } from "@traces-host/format";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
@@ -12,6 +13,7 @@ import {
 } from "../db/schema.js";
 import { conflict, forbidden, notFound, unauthorized } from "../errors.js";
 import { hasAcceptedTerms, TERMS_VERSION } from "../legal.js";
+import { BlobNotFoundError } from "../storage/blob-store.js";
 import { gunzipGuarded } from "../util/gzip.js";
 
 /** Who is making a request. `null` = anonymous. */
@@ -81,6 +83,46 @@ export async function invalidateExportsForTraces(
   return rows.flatMap((r) => (r.blobKey ? [r.blobKey] : []));
 }
 
+/**
+ * Decompressed-size guard for a stored canonical blob: its recorded JSON size when known (every
+ * writer records the exact size), otherwise the global decompression-bomb limit.
+ */
+export function canonicalByteLimit(
+  ctx: Pick<ServiceContext, "config">,
+  t: Pick<TraceRow, "sizeBytes">,
+): number {
+  return t.sizeBytes > 0 ? t.sizeBytes + 1 : ctx.config.limits.maxDecompressedBytes;
+}
+
+/** A stored canonical blob, still gzipped and not yet read. */
+export interface StoredBlob {
+  /** The gzip object as stored. The caller consumes or destroys it. */
+  stream: Readable;
+  /** Size of the gzip object in the bucket. */
+  compressedBytes: number;
+  /** Most bytes the decompressed JSON may have (see `canonicalByteLimit`). */
+  maxDecompressedBytes: number;
+}
+
+/**
+ * Opens the stored canonical blob of a revision without decompressing or parsing it. Stored blobs
+ * are written by the server after validation, so serving them as is is safe
+ * (docs/plans/BETA_READINESS_PLAN.md W1).
+ */
+export async function openStoredBlob(
+  ctx: Pick<ServiceContext, "blobs" | "config">,
+  t: Pick<TraceRow, "blobKey" | "sizeBytes">,
+): Promise<StoredBlob> {
+  if (!t.blobKey) throw conflict("This trace has not been processed yet");
+  const head = await ctx.blobs.head(t.blobKey);
+  if (!head) throw new BlobNotFoundError(t.blobKey);
+  return {
+    stream: await ctx.blobs.getStream(t.blobKey),
+    compressedBytes: head.size,
+    maxDecompressedBytes: canonicalByteLimit(ctx, t),
+  };
+}
+
 /** Reads and validates the stored canonical blob of a processed trace. */
 export async function readCanonical(
   ctx: Pick<ServiceContext, "blobs" | "config">,
@@ -88,10 +130,7 @@ export async function readCanonical(
 ): Promise<Trace> {
   if (!t.blobKey) throw conflict("This trace has not been processed yet");
   const stream = await ctx.blobs.getStream(t.blobKey);
-  const { data } = await gunzipGuarded(
-    stream,
-    Math.max(ctx.config.limits.maxDecompressedBytes, t.sizeBytes + 1),
-  );
+  const { data } = await gunzipGuarded(stream, canonicalByteLimit(ctx, t));
   const parsed = parseTrace(JSON.parse(data.toString("utf8")));
   if (!parsed.ok) throw new Error(`stored trace failed validation: ${parsed.issues[0]}`);
   return parsed.trace;

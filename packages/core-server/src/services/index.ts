@@ -31,7 +31,7 @@ export function createServices(ctx: ServiceContext, opts: CreateServicesOptions 
   const users = createUserService(ctx, { ranking });
   const uploads = createUploadService(ctx, { rateLimit });
   const processing = createProcessingService(ctx, { ranking });
-  const traces = createTraceService(ctx, { ranking });
+  const traces = createTraceService(ctx, { ranking, rateLimit });
   const collections = createCollectionService(ctx);
   const exports = createExportService(ctx, { search, collections, rateLimit });
   const moderation = createModerationService(ctx, { ranking, rateLimit });

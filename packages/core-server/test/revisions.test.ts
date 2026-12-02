@@ -1,7 +1,14 @@
+import { gunzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseClientHeader, RATE_LIMITS, schema, toTraceDetail } from "../src/index.js";
+import {
+  type BucketSpec,
+  parseClientHeader,
+  RATE_LIMITS,
+  schema,
+  toTraceDetail,
+} from "../src/index.js";
 import { blobKeys } from "../src/storage/blob-store.js";
 import {
   createTestContext,
@@ -539,5 +546,126 @@ describe("Traces Code", () => {
     const buckets = await t.db.select().from(schema.rateLimits);
     expect(buckets.map((b) => b.key)).toEqual([`upload:${owner.id}`]);
     expect(buckets[0]!.tokens).toBeCloseTo(RATE_LIMITS.upload.capacity - 1);
+  });
+});
+
+describe("stored content and large traces (W1)", () => {
+  async function readAll(stream: NodeJS.ReadableStream): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const c of stream) chunks.push(c as Buffer);
+    return Buffer.concat(chunks);
+  }
+
+  it("opens the stored blob without parsing it, with visibility rules applied", async () => {
+    const owner = await createUser(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace({ reply: "live answer" }), {
+      key: "sess",
+      publish: true,
+    });
+    await uploadTrace(t, owner.id, makeTrace({ reply: "pending answer" }), { key: "sess" });
+    const row = await traceRow(id);
+
+    const live = await t.services.traces.openContent(id, null);
+    expect(live.revision).toBe(row.revision);
+    const blob = await live.open();
+    const gz = await readAll(blob.stream);
+    expect(gz.length).toBe(blob.compressedBytes);
+    expect(gz.length).toBe(row.compressedBytes);
+    expect(blob.maxDecompressedBytes).toBe(row.sizeBytes + 1);
+    expect(gunzipSync(gz).toString("utf8")).toContain("live answer");
+
+    const pending = await t.services.traces.openPendingContent(id, as(owner));
+    expect(pending.revision).toBe(row.pendingRevision);
+    const p = await pending.open();
+    expect(gunzipSync(await readAll(p.stream)).toString("utf8")).toContain("pending answer");
+    await expect(t.services.traces.openPendingContent(id, null)).rejects.toMatchObject({
+      code: "unauthorized",
+    });
+
+    await t.services.traces.unpublish(id, as(owner));
+    await expect(t.services.traces.openContent(id, null)).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  it("refuses to convert a download above maxSyncParseBytes, but serves the stored file", async () => {
+    const owner = await createUser(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace(), { publish: true });
+    t.ctx.config.limits.maxSyncParseBytes = 10;
+    await expect(t.services.traces.download(id, null, "openai-chat")).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "too_large", maxSyncParseBytes: 10 },
+    });
+    const stored = await t.services.traces.download(id, null, "canonical", {
+      replacements: "placeholders",
+    });
+    expect(stored.filename).toBe(`${id}.json.gz`);
+
+    // Under the limit the conversion runs, after the caller's hook.
+    t.ctx.config.limits.maxSyncParseBytes = 1024 * 1024 * 1024;
+    let hooks = 0;
+    const beforeConvert = async () => {
+      hooks++;
+    };
+    await t.services.traces.download(id, null, "openai-chat", { beforeConvert });
+    expect(hooks).toBe(1);
+    // Cached now: the hook doesn't run again.
+    await t.services.traces.download(id, null, "openai-chat", { beforeConvert });
+    expect(hooks).toBe(1);
+  });
+
+  it("still applies edits and pending publishes above maxSyncParseBytes, one at a time", async () => {
+    const owner = await createUser(t, "owner");
+    const a = (await uploadTrace(t, owner.id, makeTrace({ reply: "alpha secret" }), { key: "a" }))
+      .traceId;
+    const b = (await uploadTrace(t, owner.id, makeTrace({ reply: "beta secret" }), { key: "b" }))
+      .traceId;
+    t.ctx.config.limits.maxSyncParseBytes = 1;
+    const [ra, rb] = await Promise.all([
+      t.services.traces.update(a, as(owner), { redactStrings: ["alpha secret"] }),
+      t.services.traces.update(b, as(owner), { title: "Renamed" }),
+    ]);
+    expect(ra.trace.revision).toBe(2);
+    expect(rb.trace.title).toBe("Renamed");
+    expect(JSON.stringify(await t.services.traces.getContent(a, as(owner)))).not.toContain(
+      "alpha secret",
+    );
+
+    await uploadTrace(t, owner.id, makeTrace({ reply: "newer" }), { key: "b", publish: true });
+    await t.services.traces.publish(b, as(owner), { acceptCc0: true });
+    await uploadTrace(t, owner.id, makeTrace({ reply: "pending one" }), { key: "b" });
+    const published = await t.services.traces.publishPendingRevision(b, as(owner));
+    expect(published.trace.pendingRevision).toBeNull();
+    expect(JSON.stringify(await t.services.traces.getContent(b, null))).toContain("pending one");
+  });
+
+  it("rate-limits canonical rewrites per user once traceRewrite is set", async () => {
+    const limits = RATE_LIMITS as { traceRewrite: BucketSpec | null };
+    const before = limits.traceRewrite;
+    limits.traceRewrite = { capacity: 1, refillPerSec: 1 / 3600 };
+    try {
+      const owner = await createUser(t, "owner");
+      const { traceId: id } = await uploadTrace(t, owner.id, makeTrace());
+      await t.services.traces.update(id, as(owner), { title: "First" });
+      // Tag and description edits don't rewrite the canonical and aren't limited.
+      await t.services.traces.update(id, as(owner), { tags: ["x"] });
+      await expect(
+        t.services.traces.update(id, as(owner), { title: "Second" }),
+      ).rejects.toMatchObject({ code: "rate_limited" });
+      const keys = (await t.db.select().from(schema.rateLimits)).map((r) => r.key);
+      expect(keys).toContain(`trace-rewrite:${owner.id}`);
+    } finally {
+      limits.traceRewrite = before;
+    }
+  });
+
+  it("does not limit rewrites while traceRewrite is unset", async () => {
+    expect(RATE_LIMITS.traceRewrite).toBeNull();
+    const owner = await createUser(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace());
+    for (const title of ["One", "Two", "Three"])
+      await t.services.traces.update(id, as(owner), { title });
+    const keys = (await t.db.select().from(schema.rateLimits)).map((r) => r.key);
+    expect(keys.filter((k) => k.startsWith("trace-rewrite:"))).toEqual([]);
   });
 });
