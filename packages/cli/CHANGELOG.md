@@ -5,6 +5,9 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 
 ## Unreleased
 
+- `THIRD_PARTY_NOTICES.md` lists every workspace package bundled into the CLI (`sdk` and
+  `cli-protocol` were missing).
+
 ## 0.3.0
 
 - `traces rpc`: the CLI over JSON-RPC on stdin/stdout, for other programs (Traces Code uses it).

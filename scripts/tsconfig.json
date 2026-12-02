@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // Node runs these scripts with type stripping, which needs real `.ts` specifiers.
+    "allowImportingTsExtensions": true
+  },
+  "include": ["*.ts", "test", "../.railway/railway.ts"]
+}

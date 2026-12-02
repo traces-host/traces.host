@@ -25,6 +25,12 @@ reverted on the next apply). Always run `plan` before `apply`.
 
 ## What the file sets
 
+- **Deploys wait for CI.** Every GitHub source sets `checkSuites: true`, so Railway deploys a
+  `main` commit only after its GitHub checks pass. CI ([`ci.yml`](../.github/workflows/ci.yml))
+  runs the same build commands as Railway, checks the start files exist, and runs
+  [`scripts/check-railway.ts`](../scripts/check-railway.ts), which evaluates this file for
+  staging and production offline and checks it (CI gating, healthchecks, no literal secrets,
+  start files, minimum versions no higher than the repo's). A red `main` blocks deploys.
 - **Builder: Railpack** (Railway's default). It installs with pnpm (version from
   `packageManager`) and Node 24 (pinned in the root [`railpack.json`](../railpack.json), because
   `engines.node` is a range and would otherwise win).
@@ -166,7 +172,7 @@ repo root:
    Uploads can be created as soon as `web` is up, but `POST /uploads/:id/complete` can only
    enqueue processing after the worker has started once and created the `pgboss` schema.
 
-After setup, a push to `main` redeploys the services whose watch paths match. Changes to the
+After setup, a push to `main` redeploys the services whose watch paths match, once CI passes. Changes to the
 file itself take effect only when you run `railway config apply` again.
 
 ## Inference gateway

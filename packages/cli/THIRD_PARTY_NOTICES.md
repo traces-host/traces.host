@@ -1,9 +1,13 @@
 # Third-party notices
 
 The published CLI bundle (`dist/index.js`) includes the workspace packages
-`@traces-host/redact`, `@traces-host/parsers`, `@traces-host/format`,
-`@traces-host/api-contract` and `@traces-host/redact-ner`, plus the npm packages listed
-below. Paths in the betterleaks section refer to the `@traces-host/redact` sources.
+`@traces-host/sdk`, `@traces-host/redact`, `@traces-host/redact-ner`, `@traces-host/parsers`,
+`@traces-host/format`, `@traces-host/api-contract` and `@traces-host/cli-protocol` (all from
+this repository, MIT), plus the npm packages listed below. The other npm packages these
+workspace packages use (`zod`, `smol-toml`, and the optional `@napi-rs/keyring`,
+`onnxruntime-node` and `@huggingface/tokenizers`) are not bundled: npm installs them as
+dependencies of the CLI, each with its own license. Paths in the betterleaks section refer to
+the `@traces-host/redact` sources.
 
 ## betterleaks
 

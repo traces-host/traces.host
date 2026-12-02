@@ -19,6 +19,9 @@ import {
 
 const REPO = "traces-host/traces.host";
 
+/** Deploy a `main` commit only after its GitHub checks (CI, which builds every service) pass. */
+const SOURCE = { branch: "main", checkSuites: true };
+
 /** Packages every app service builds from; a change here redeploys all of them. */
 const SHARED_WATCH = [
   "/packages/agent-protocol/**",
@@ -31,6 +34,7 @@ const SHARED_WATCH = [
   "/pnpm-lock.yaml",
   "/pnpm-workspace.yaml",
   "/railpack.json",
+  "/tsconfig.base.json",
 ];
 
 /**
@@ -66,7 +70,7 @@ export default defineRailway(() => {
   };
 
   const web = service("web", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/web build",
       watchPatterns: ["/apps/web/**", "/docs/**", ...SHARED_WATCH],
@@ -100,7 +104,7 @@ export default defineRailway(() => {
   });
 
   const worker = service("worker", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/worker build",
       watchPatterns: ["/apps/worker/**", ...SHARED_WATCH],
@@ -117,7 +121,7 @@ export default defineRailway(() => {
   // Agent-only inference gateway (apps/gateway). No bucket: it reads Postgres and calls
   // the upstream model providers.
   const gateway = service("gateway", {
-    source: github(REPO, { branch: "main" }),
+    source: github(REPO, SOURCE),
     build: {
       buildCommand: "pnpm --filter @traces-host/gateway build",
       watchPatterns: ["/apps/gateway/**", ...SHARED_WATCH],

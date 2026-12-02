@@ -2,13 +2,16 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+permissions:
+  contents: read
+# Railway deploys a main commit only after these checks pass (checkSuites in .railway/railway.ts).
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -16,3 +19,31 @@ jobs:
       - run: pnpm test
       # Timing-sensitive; runs alone so the parallel suite does not skew it.
       - run: pnpm test:perf
+      - run: node scripts/check-railway.ts
+      - run: pnpm audit --prod --audit-level=high
+
+  # Runs the Railway build commands exactly, then checks the files the start commands run.
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Dummy values: the web build needs them present, never real ones.
+      APP_URL: http://localhost:3000
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk
+      CLERK_SECRET_KEY: sk_test_dummy
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @traces-host/web build
+      - run: pnpm --filter @traces-host/worker build
+      - run: pnpm --filter @traces-host/gateway build
+      - name: Start files exist and parse
+        run: |
+          for f in apps/web/.next/standalone/apps/web/server.js apps/worker/dist/index.js apps/gateway/dist/index.js; do
+            test -f "$f"
+            node --check "$f"
+          done
+      - run: node scripts/check-railway.ts --built

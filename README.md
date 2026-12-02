@@ -24,6 +24,7 @@ A public library of high-quality coding-agent traces. The `traces` CLI finds loc
 | `packages/cli` | `@traces-host/cli`, the `traces` command + Ink TUI |
 | `packages/agent-protocol` | Shared by Traces Code and the gateway: request signing, gateway tokens, session keys, wire types |
 | `packages/agent-core` | Traces Code's sign-in and gateway client, bundled into the agent |
+| `scripts/` | Repo checks and ops scripts: `check-railway.ts` (offline checks on `.railway/railway.ts`, run in CI) |
 | `docs/` | Public docs, served at `/docs` and combined at `/docs/llms.txt`: [GETTING_STARTED](docs/GETTING_STARTED.md), [CLI](docs/CLI.md), [REVIEWING](docs/REVIEWING.md), [REDACTION](docs/REDACTION.md), [COLLECTIONS](docs/COLLECTIONS.md), [TRACES_CODE](docs/TRACES_CODE.md), [FORMAT](docs/FORMAT.md), [API](docs/API.md). Internal: [DEPLOY](docs/DEPLOY.md). Past implementation plans are archived in [docs/plans](docs/plans/README.md). A new public page also needs an entry in `apps/web/src/lib/docs.ts`. |
 
 ## Development

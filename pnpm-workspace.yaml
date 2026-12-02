@@ -1,6 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "scripts"
 onlyBuiltDependencies:
   - onnxruntime-node
   - "@napi-rs/keyring"
