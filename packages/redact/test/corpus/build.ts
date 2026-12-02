@@ -109,7 +109,11 @@ export function buildRecallCorpus(
     const wheres = ["user", "assistant", "tool_result", "tool_args"] as const;
     ids.forEach((id, k) => {
       const p = plants[id]!;
-      const where = p.args ? "tool_args" : (p.where ?? wheres[(id + k) % wheres.length]!);
+      const where = p.args
+        ? "tool_args"
+        : p.command
+          ? "tool_result"
+          : (p.where ?? wheres[(id + k) % wheres.length]!);
       const text = wrapText(r, p.text);
       if (where === "user") messages.push({ role: "user", content: [{ type: "text", text }] });
       else if (where === "assistant")
@@ -131,7 +135,7 @@ export function buildRecallCorpus(
               id,
               name: "Bash",
               kind: "shell",
-              arguments: { command: "cat docs/notes.txt" },
+              arguments: { command: p.command ?? "cat docs/notes.txt" },
             },
           ],
         });

@@ -1,5 +1,6 @@
 import { type Detection, lineAt, PRIORITY } from "./common.js";
 import type { CompiledHints } from "./hints.js";
+import { BOT_EMAILS } from "./pii.js";
 
 /**
  * Paths and infrastructure: home directories of any user, internal hostnames, git
@@ -340,5 +341,82 @@ export function detectShas(text: string, gitContext: boolean, out: Detection[]):
       if (!lineCache.git) continue;
     }
     push(m.index, v);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// People in git output
+// ---------------------------------------------------------------------------
+
+/** A line start: the string start, a newline, or an escaped `\n` inside JSON-ish text. */
+const LINE_START = String.raw`(?<=^|\n|\\n)[ \t]*`;
+const GIT_TRAILER_RE = new RegExp(
+  `${LINE_START}(?:Author|Commit|Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Suggested-by|Helped-by)[ \\t]*:[ \\t]*([^\\n<>:]{1,80}?)[ \\t]*<([^\\s<>]{0,254})>`,
+  "gid",
+);
+/** `git blame`: `abc1234 (Jamie Doakes 2026-11-20 10:00:00 +0000 12) code`. */
+const GIT_BLAME_RE = new RegExp(
+  `${LINE_START}\\^?[0-9a-f]{7,40}(?: +[^\\s(]+)? +\\(([^\\n()]{1,80}?) +\\d{4}-\\d{2}-\\d{2}(?: \\d{2}:\\d{2}:\\d{2})? +[+-]\\d{4} +\\d+\\)`,
+  "gid",
+);
+/**
+ * `git blame --porcelain` and `git cat-file` headers, `git config --list`, and `git shortlog`
+ * (default, -s, -e).
+ */
+const GIT_CONTEXT_NAME_RES = [
+  new RegExp(`${LINE_START}(?:author|committer|tagger) ([^\\n<>]{1,80}?)(?: <[^\\n]*)?$`, "gimd"),
+  new RegExp(`${LINE_START}user\\.name=([^\\n]{1,80})$`, "gimd"),
+  new RegExp(`${LINE_START}([^\\n\\t()<>]{1,80}?) \\(\\d+\\):$`, "gimd"),
+  new RegExp(`${LINE_START}\\d+\\t([^\\n<>]{1,80}?)(?: <[^\\s<>]{0,254}>)?$`, "gimd"),
+];
+const PERSON_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_'’ .,-]*$/u;
+const NOT_PEOPLE = new Set(["github", "dependabot", "renovate", "gitlab", "copilot", "unknown"]);
+
+function isBotEmail(email: string): boolean {
+  const e = email.toLowerCase();
+  return BOT_EMAILS.has(e) || e.includes("[bot]") || /^noreply@/.test(e);
+}
+
+function personName(raw: string): string | null {
+  const name = raw.trim();
+  if (name.length < 2 || !PERSON_NAME_RE.test(name) || !/\p{L}/u.test(name)) return null;
+  const lower = name.toLowerCase();
+  if (NOT_PEOPLE.has(lower) || lower.includes("[bot]") || /\bbot$/.test(lower)) return null;
+  return name;
+}
+
+/**
+ * Author and committer names in git output (label PERSON): `Author:`/`Commit:` lines and
+ * trailers (`Co-authored-by:`, `Signed-off-by:` and the like) always; with `gitContext` also
+ * `git blame`, `git shortlog` and `user.name=` forms. Bots (noreply addresses, `[bot]` accounts,
+ * GitHub, dependabot) are kept.
+ */
+export function detectGitPeople(text: string, gitContext: boolean, out: Detection[]): void {
+  const push = (raw: string, start: number) => {
+    const name = personName(raw);
+    if (!name) return;
+    const offset = start + raw.indexOf(name);
+    out.push({
+      category: "person",
+      rule: "git-person",
+      label: "PERSON",
+      start: offset,
+      end: offset + name.length,
+      confidence: "high",
+      priority: PRIORITY.person,
+      key: name.toLowerCase(),
+    });
+  };
+  if (/(?:author|commit|-by)[ \t]*:/i.test(text)) {
+    for (const m of text.matchAll(GIT_TRAILER_RE)) {
+      if (isBotEmail(m[2]!)) continue;
+      push(m[1]!, m.indices![1]![0]);
+    }
+  }
+  if (!gitContext) return;
+  if (/\(/.test(text)) for (const m of text.matchAll(GIT_BLAME_RE)) push(m[1]!, m.indices![1]![0]);
+  for (const re of GIT_CONTEXT_NAME_RES) {
+    re.lastIndex = 0;
+    for (const m of text.matchAll(re)) push(m[1]!, m.indices![1]![0]);
   }
 }

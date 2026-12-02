@@ -76,6 +76,11 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
     text: `${r.str(HEX, 7)} fix: handle abort in retry loop\n${r.str(HEX, 7)} chore: bump vitest to 5.1.2\n${r.str(HEX, 7)} feat(cli): add --no-ner flag`,
     allow: ["git_sha"],
   }),
+  git_log_bots: (r) => ({
+    name: "git log with bot and Claude co-authors",
+    text: `commit ${r.str(HEX, 40)}\nAuthor: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nDate:   Tue Nov 18 10:00:00 2026 +0000\n\n    chore(deps): bump vitest from 5.1.1 to 5.1.2\n\n    Signed-off-by: dependabot[bot] <support@github.com>\n    Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>\n    Co-authored-by: GitHub <noreply@github.com>`,
+    allow: ["git_sha"],
+  }),
   git_status: () => ({
     name: "git status",
     text: "On branch main\nYour branch is up to date with 'origin/main'.\n\nChanges not staged for commit:\n\tmodified:   src/http.ts\n\tmodified:   test/http.test.ts",

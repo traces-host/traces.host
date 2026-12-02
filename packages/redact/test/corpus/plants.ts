@@ -27,6 +27,8 @@ export interface Plant {
   where?: "user" | "assistant" | "tool_result" | "tool_args";
   /** Tool-call arguments to plant instead of `{ file_path, content: text }` (implies tool_args). */
   args?: Record<string, unknown>;
+  /** Shell command whose output `text` is (implies tool_result). */
+  command?: string;
 }
 
 const j = (...parts: string[]) => parts.join("");
@@ -337,6 +339,11 @@ export const SECRET_GENERATORS: Record<string, Gen> = {
   },
 };
 
+const personName = (r: Rng) =>
+  // Not in the surrogate name lists, so a synthetic replacement can't coincide with a plant.
+  `${r.pick(["Xiomara", "Bartholomew", "Thaddeus", "Radomir", "Ottoline", "Quillon"])} ${r.pick(["Ferreira-Vasquez", "Abernathy", "Zubrowski", "Vantongeren", "Ruiz-Okoro", "Brennagh"])}`;
+const slug = (name: string) => name.toLowerCase().replace(/ /g, ".");
+
 export const PII_GENERATORS: Record<string, Gen> = {
   email: (r) => {
     const v = `${r.pick(["maria", "chen.wei", "a.okafor", "liam_k", "sofia"])}${r.int(1, 999)}@${r.pick(["fastmail.com", "proton.me", "acmeco.io", "gmail.com", "uni-hamburg.de"])}`;
@@ -435,6 +442,42 @@ export const PII_GENERATORS: Record<string, Gen> = {
   ssn_as_number: (r) => {
     const v = `${r.int(100, 665)}${r.int(10, 99)}${r.int(1000, 9999)}`;
     return { values: [v], text: `ssn ${v}`, args: { applicant: { ssn: Number(v) } } };
+  },
+  git_log_people: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `commit ${r.hex(40)}\nAuthor: ${a} <${slug(a)}@${r.pick(["fastmail.com", "acmeco.io"])}>\nDate:   Tue Nov 18 10:00:00 2026 +0000\n\n    Fix the retry race\n\n    Co-authored-by: ${b} <${slug(b)}@proton.me>\n    Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>`,
+      command: "git log -3",
+    };
+  },
+  git_trailer: (r) => {
+    const a = personName(r);
+    return { values: [a], text: `Signed-off-by: ${a} <${slug(a)}@uni-hamburg.de>` };
+  },
+  git_blame_people: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `^${r.hex(7)} (${a} 2026-11-20 10:00:00 +0000 12) const delay = 1000;\n${r.hex(8)} (${a} 2026-11-21 09:12:40 -0500 13) retry(fn);`,
+      command: "git blame src/http.ts",
+    };
+  },
+  git_shortlog_people: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `    ${r.int(10, 99)}\t${a}\n     ${r.int(1, 9)}\t${b}`,
+      command: "git shortlog -sn",
+    };
+  },
+  git_config_name: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `core.editor=vim\nuser.name=${a}\npull.rebase=true`,
+      command: "git config --list",
+    };
   },
   address: (r) => {
     const v = `${r.int(10, 9999)} ${r.pick(["Maple", "Oak", "Cedar", "Willow", "Lakeview", "Sunset"])} ${r.pick(["Street", "Avenue", "Road", "Drive", "Lane"])}`;

@@ -7,6 +7,7 @@ import {
 import { detectEntropy } from "./detect/entropy.js";
 import type { CompiledHints } from "./detect/hints.js";
 import {
+  detectGitPeople,
   detectGitRemotes,
   detectHomePaths,
   detectInternalHosts,
@@ -57,6 +58,7 @@ export class Scanner {
       detectHomePaths(text, hints, out);
       detectTildeUsers(text, out);
       detectGitRemotes(text, hints, out);
+      detectGitPeople(text, ctx.gitContext ?? false, out);
       detectPii(text, out);
       detectInternalHosts(text, out);
       detectShas(text, ctx.gitContext ?? false, out);

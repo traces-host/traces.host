@@ -24,7 +24,7 @@ const FILE_EXT_TLDS = new Set(
 );
 const EXAMPLE_DOMAIN_RE =
   /(?:^|\.)(?:example\.(?:com|org|net|edu)|example|test|invalid|localhost|domain\.(?:com|tld)|email\.com|company\.com|yourdomain\.com|yourcompany\.com|acme\.test)$/i;
-const BOT_EMAILS = new Set([
+export const BOT_EMAILS: ReadonlySet<string> = new Set([
   "noreply@anthropic.com",
   "noreply@github.com",
   "noreply@openai.com",

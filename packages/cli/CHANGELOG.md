@@ -25,6 +25,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 - Redaction: the check before upload also blocks when your identity details (home directory,
   project folder, username, emails, name, git owners, deny-list terms) or anyone's home path
   survive anywhere in the trace, using a plain-text search independent of the detectors.
+- Redaction: names in git output (`Author:` lines, `Co-authored-by:` and other trailers,
+  `git blame`, `git shortlog`, `user.name=`) are redacted.
 
 ## 0.3.0
 

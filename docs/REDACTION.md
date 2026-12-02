@@ -70,6 +70,7 @@ Secrets without a known format are caught by how random they look (their entropy
 | IBANs | Checksum-verified. Official example IBANs are kept. |
 | GPS coordinates | |
 | Street addresses | |
+| Names in git output | `Author:` and `Commit:` lines and trailers like `Co-authored-by:` and `Signed-off-by:`, anywhere. In the output of git commands, also `git blame`, `git shortlog` and `user.name=` lines. Bots, `noreply` addresses and Claude co-authors are kept. |
 
 ### Paths and infrastructure
 
