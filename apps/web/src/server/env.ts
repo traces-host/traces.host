@@ -6,6 +6,11 @@ const bool = z
   .enum(["true", "false", "1", "0", "yes", "no"])
   .transform((v) => v === "true" || v === "1" || v === "yes");
 
+const optionalString = z
+  .string()
+  .optional()
+  .transform((v) => (v?.trim() ? v.trim() : undefined));
+
 /**
  * Web-only settings. Database/bucket variables are validated by core-server's `loadConfig()`
  * when the service context is first built (so pages that never touch the DB don't need them).
@@ -56,6 +61,14 @@ const WebEnv = z.object({
    * The client IP is taken that many entries from the right, so clients cannot spoof it.
    */
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  /**
+   * The error tracker's OAuth client (docs/plans/BETA_READINESS_PLAN.md I3). Validated by
+   * `errorsOAuthClient()`, not here: a missing or malformed value turns /oauth/authorize and
+   * /oauth/token off (404) instead of failing every page.
+   */
+  ERRORS_OAUTH_CLIENT_ID: optionalString,
+  ERRORS_OAUTH_CLIENT_SECRET: optionalString,
+  ERRORS_OAUTH_REDIRECT_URI: optionalString,
 });
 
 export type WebEnv = z.infer<typeof WebEnv>;
