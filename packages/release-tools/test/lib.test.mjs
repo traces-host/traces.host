@@ -128,8 +128,10 @@ describe("changelog", () => {
       const text = fs.readFileSync(path.join(root, file), "utf8");
       const withEntry = text.replace("## Unreleased\n", "## Unreleased\n\n- A change.\n");
       const after = releaseChangelog(withEntry, "9.9.9", "2026-12-02");
-      assert.equal(changelogSection(after, "9.9.9"), "- A change.\n", file);
-      assert.match(after, /## Unreleased\n\n## 9\.9\.9 - 2026-12-02\n\n- A change\.\n\n## /);
+      // Other PRs may already have entries under Unreleased; they move along with this one.
+      assert.ok(changelogSection(after, "9.9.9").startsWith("- A change.\n"), file);
+      assert.match(after, /## Unreleased\n\n## 9\.9\.9 - 2026-12-02\n\n- A change\.\n/);
+      assert.equal(after.match(/^## Unreleased$/gm).length, 1);
     }
   });
 
