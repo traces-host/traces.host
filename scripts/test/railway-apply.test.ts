@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkGit, guardPlan, parseArgs, parsePlan } from "../railway-apply.mjs";
+import { checkGit, guardPlan, parseArgs, parsePlan, railwayEnv } from "../railway-apply.mjs";
 
 /**
  * Pinned plans in the shape `railway config plan --out` writes, as railwayapp/config reads it
@@ -111,5 +111,12 @@ describe("railway-apply arguments", () => {
       passthrough: ["--confirm-destructive"],
     });
     expect(() => parseArgs(["--force"])).toThrow("unknown argument: --force");
+  });
+});
+
+describe("railway-apply CLI environment", () => {
+  it("points $_ at railway so railway/iac version-checks the CLI, not node", () => {
+    const env = railwayEnv({ _: "/opt/homebrew/bin/node", PATH: "/usr/bin" });
+    expect(env).toEqual({ _: "railway", PATH: "/usr/bin" });
   });
 });

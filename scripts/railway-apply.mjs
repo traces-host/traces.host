@@ -211,6 +211,18 @@ async function declaredProtectedNames(environment) {
     .map((/** @type {{ name: string }} */ r) => r.name);
 }
 
+/**
+ * The environment to run `railway` with. railway/iac (3.17.0, `assertMinimumIacCliVersion`)
+ * finds the CLI to version-check through `$_`, which the shell sets to the program it last
+ * started: here that is `node`, so the SDK reads `v26.8.1`, fails to parse it and reports the
+ * CLI as too old. Pointing `$_` at `railway` makes it check the CLI we actually run.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function railwayEnv(env) {
+  return { ...env, _: "railway" };
+}
+
 /** @param {string[]} args */
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -242,7 +254,7 @@ async function main() {
     const plan = spawnSync(
       "railway",
       ["config", "plan", "--environment", args.environment, "--out", planFile],
-      { stdio: "inherit" },
+      { stdio: "inherit", env: railwayEnv(process.env) },
     );
     if (plan.status !== 0) {
       console.error("railway-apply: railway config plan failed");
@@ -280,7 +292,7 @@ async function main() {
         planFile,
         ...args.passthrough,
       ],
-      { stdio: "inherit" },
+      { stdio: "inherit", env: railwayEnv(process.env) },
     );
     process.exitCode = apply.status ?? 1;
   } finally {
