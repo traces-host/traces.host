@@ -12,6 +12,7 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   (90 days unless the server says otherwise).
 - Published from GitHub Actions with npm provenance (trusted publishing), so npm shows which commit and
   workflow built each release.
+- `--api` and `TRACES_API_URL` accept plain `http://` only for `localhost`, `*.localhost`, `127.0.0.0/8` and `[::1]`, so your token is never sent unencrypted; set `TRACES_ALLOW_INSECURE_HTTP=1` to override.
 
 ## 0.3.0
 

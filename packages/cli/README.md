@@ -30,7 +30,8 @@ Requires Node.js 22 or newer.
 
 A session can be named by its id, a unique id prefix (4+ characters), `agent:id`, or the path
 to its session file. Global flags: `--api <url>` (or `TRACES_API_URL`, default
-`https://traces.host`) and `--debug`.
+`https://traces.host`) and `--debug`. Plain `http://` servers are accepted only on this machine
+(`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`) unless `TRACES_ALLOW_INSECURE_HTTP=1`.
 
 ### Picker keys
 

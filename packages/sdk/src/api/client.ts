@@ -35,13 +35,34 @@ export interface RequestOptions<T> {
 
 export interface ApiClientOptions {
   baseUrl: string;
+  /** Accept a plain `http://` URL for a non-loopback host (`TRACES_ALLOW_INSECURE_HTTP=1`). */
+  allowInsecureHttp?: boolean;
   /** Sent in `x-traces-client`; also names the version in upgrade errors. */
   client: ClientIdentity;
   fetch?: FetchLike;
   tokens?: TokenProvider | null;
 }
 
-export function normalizeBaseUrl(url: string): string {
+/**
+ * Hosts where plain http never leaves the machine: `localhost`, `*.localhost`, `127.0.0.0/8` and
+ * `[::1]`. The WHATWG parser has already normalised the hostname (lower case, dotted IPv4).
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+  return (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "[::1]" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+  );
+}
+
+export interface NormalizeBaseUrlOptions {
+  /** Accept `http://` for any host. Off by default: the API token would travel in clear text. */
+  allowInsecureHttp?: boolean;
+}
+
+export function normalizeBaseUrl(url: string, opts: NormalizeBaseUrlOptions = {}): string {
   let u: URL;
   try {
     u = new URL(url);
@@ -50,6 +71,14 @@ export function normalizeBaseUrl(url: string): string {
   }
   if (u.protocol !== "https:" && u.protocol !== "http:") {
     throw new ApiRequestError(0, "bad_request", `API URL must be http(s): ${url}`);
+  }
+  if (u.protocol === "http:" && !opts.allowInsecureHttp && !isLoopbackHost(u.hostname)) {
+    throw new ApiRequestError(
+      0,
+      "bad_request",
+      `Refusing to send your traces.host token over plain http to ${u.host}. Use https, or set ` +
+        "TRACES_ALLOW_INSECURE_HTTP=1 if you really mean it (http is always allowed for localhost).",
+    );
   }
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }
@@ -61,7 +90,7 @@ export class ApiClient {
   readonly client: ClientIdentity;
 
   constructor(opts: ApiClientOptions) {
-    this.baseUrl = normalizeBaseUrl(opts.baseUrl);
+    this.baseUrl = normalizeBaseUrl(opts.baseUrl, { allowInsecureHttp: opts.allowInsecureHttp });
     this.client = opts.client;
     this.fetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.tokens = opts.tokens ?? null;

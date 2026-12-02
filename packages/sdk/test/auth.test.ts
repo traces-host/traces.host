@@ -1,6 +1,6 @@
 import type { CliConfig } from "@traces-host/api-contract";
 import { describe, expect, it } from "vitest";
-import { ApiClient } from "../src/api/client.js";
+import { ApiClient, isLoopbackHost, normalizeBaseUrl } from "../src/api/client.js";
 import { NotLoggedInError, UnauthorizedError, UpgradeRequiredError } from "../src/api/errors.js";
 import {
   CLERK_OAUTH_PATHS,
@@ -11,6 +11,7 @@ import {
   OAUTH_SCOPE,
 } from "../src/api/oauth.js";
 import { AuthManager, login } from "../src/core/auth.js";
+import { createContext } from "../src/core/context.js";
 import { CredentialStore, type OAuthCredentials } from "../src/core/credentials.js";
 import { formBody, json, memoryKeyring, mockFetch, TEST_CLIENT, tempDir } from "./helpers.js";
 
@@ -413,5 +414,65 @@ describe("token refresh and API errors", () => {
       "access_token",
     ]);
     expect(await s.load(API)).toBeNull();
+  });
+});
+
+describe("plain http API URLs", () => {
+  it("accepts http only for loopback hosts", () => {
+    for (const url of [
+      "http://localhost:3000",
+      "http://LOCALHOST",
+      "http://app.localhost:3000/",
+      "http://127.0.0.1:3000",
+      "http://127.1.2.3",
+      "http://127.1",
+      "http://[::1]:3000",
+    ])
+      expect(() => normalizeBaseUrl(url), url).not.toThrow();
+    expect(normalizeBaseUrl("http://127.1:3000/")).toBe("http://127.0.0.1:3000");
+    for (const url of [
+      "http://traces.host",
+      "http://192.168.1.10:3000",
+      "http://10.0.0.1",
+      "http://localhost.evil.test",
+      "http://127.0.0.1.nip.io",
+      "http://[::ffff:127.0.0.1]",
+      "http://0.0.0.0",
+    ])
+      expect(() => normalizeBaseUrl(url), url).toThrow(/plain http/);
+    expect(normalizeBaseUrl("https://traces.host/")).toBe("https://traces.host");
+  });
+
+  it("allows any http host only when explicitly asked", () => {
+    expect(normalizeBaseUrl("http://dev.example:8080", { allowInsecureHttp: true })).toBe(
+      "http://dev.example:8080",
+    );
+    expect(() => new ApiClient({ baseUrl: "http://dev.example", client: TEST_CLIENT })).toThrow(
+      /plain http/,
+    );
+    expect(
+      new ApiClient({ baseUrl: "http://dev.example", client: TEST_CLIENT, allowInsecureHttp: true })
+        .baseUrl,
+    ).toBe("http://dev.example");
+  });
+
+  it("createContext honours TRACES_ALLOW_INSECURE_HTTP=1 and nothing else", async () => {
+    const dir = await tempDir();
+    const paths = {
+      configDir: dir,
+      stateDir: dir,
+      cacheDir: dir,
+      redactConfig: `${dir}/redact.toml`,
+      credentials: `${dir}/credentials.json`,
+      uploadsState: `${dir}/uploads.json`,
+      summaryCache: `${dir}/summaries.json`,
+      modelsDir: `${dir}/models`,
+    };
+    const make = (env: Record<string, string>) =>
+      createContext({ client: TEST_CLIENT, api: "http://dev.example", env, paths, keyring: null });
+    expect(() => make({})).toThrow(/plain http/);
+    expect(() => make({ TRACES_ALLOW_INSECURE_HTTP: "true" })).toThrow(/plain http/);
+    expect(make({ TRACES_ALLOW_INSECURE_HTTP: "1" }).client.baseUrl).toBe("http://dev.example");
+    expect(isLoopbackHost("localhost")).toBe(true);
   });
 });

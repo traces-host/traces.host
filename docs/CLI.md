@@ -317,7 +317,7 @@ These options work with every command:
 
 | Option | Meaning |
 | --- | --- |
-| `--api <url>` | Use another traces.host server. Also `TRACES_API_URL`. The default is `https://traces.host`. |
+| `--api <url>` | Use another traces.host server. Also `TRACES_API_URL`. The default is `https://traces.host`. Plain `http://` is accepted only for `localhost`, `*.localhost`, `127.0.0.0/8` and `[::1]`, so your token never crosses a network unencrypted. |
 | `--debug` | Print debugging information to standard error. |
 | `-v`, `--version` | Print the CLI version. |
 
@@ -327,6 +327,7 @@ The CLI also reads these environment variables:
 | --- | --- |
 | `TRACES_TOKEN` | An API key to use instead of the stored login. |
 | `TRACES_API_URL` | The server, as `--api`. |
+| `TRACES_ALLOW_INSECURE_HTTP` | Set to `1` to allow a plain `http://` server that isn't on this machine. Your token is then sent unencrypted. |
 | `TRACES_CONFIG_DIR` | Where `redact.toml` and the fallback credentials file live. Default `~/.config/traces` (or `$XDG_CONFIG_HOME/traces`). |
 | `TRACES_STATE_DIR` | Where upload history lives. Default `~/.local/state/traces` (or `$XDG_STATE_HOME/traces`). |
 | `TRACES_CACHE_DIR` | Where NER models and cached session summaries live. Default `~/.cache/traces` (or `$XDG_CACHE_HOME/traces`). |
