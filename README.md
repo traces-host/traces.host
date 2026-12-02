@@ -38,12 +38,10 @@ pnpm --filter @traces-host/web build       # needs env vars, see apps/web/.env.e
 
 Requires Node ≥ 22 (servers use Node 24) and pnpm 10.
 
-## Releasing
+## Contributing and releasing
 
-```sh
-pnpm --filter @traces-host/cli release [patch|minor|major|x.y.z] [--dry-run]     # the traces CLI (@traces-host/cli)
-pnpm --filter @traces-host/agent release [patch|minor|major|x.y.z] [--dry-run]   # Traces Code (@traces-host/code), needs bun
-```
+Rules for agents and people, the PR flow and the release flow are in [AGENTS.md](AGENTS.md).
+Changelogs: [CLI](packages/cli/CHANGELOG.md), [Traces Code](apps/agent/CHANGELOG.md).
 
 Users install Traces Code with `npm install -g @traces-host/code` and run `traces-code`.
 

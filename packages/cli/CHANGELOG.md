@@ -1,0 +1,16 @@
+# Changelog: @traces-host/cli
+
+User-visible changes to the `traces` CLI. Feature PRs add a line under **Unreleased**; the
+release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.md#5-versions-and-releases)).
+
+## Unreleased
+
+## 0.3.0
+
+- `traces rpc`: the CLI over JSON-RPC on stdin/stdout, for other programs (Traces Code uses it).
+- The CLI's core moved into the bundled `@traces-host/sdk` package.
+- Redaction strength (`standard` or `strong`) replaces the NER model setting.
+
+## 0.2.2 and earlier
+
+Not recorded here; see the git history of `packages/cli`.
