@@ -38,6 +38,11 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   software or a convention (`/opt/homebrew`, `/var/www/html`).
 - Redaction: bare hexadecimal API keys (32 or 48+ characters after `=`, `:`, `Bearer` or a
   quote) are redacted unless the line names a hash or an id.
+- Redaction: names of people in tool output are redacted: values under name-like JSON keys
+  (`name`, `author`, `assignee`, `customer`, `first_name`, …) and name-like columns of `psql`,
+  MySQL, Markdown, CSV and TSV tables, when the value looks like a person's name; such a name is
+  then redacted everywhere in the trace. Name detection (NER) also reads prose in tool output
+  with whatever is left of its budget.
 
 ## 0.3.0
 

@@ -29,7 +29,9 @@ import {
 } from "./detect/files.js";
 import { type CompiledHints, compileHints } from "./detect/hints.js";
 import { isPublicMcpServer, mcpServerSpan, normalizeModel } from "./detect/names.js";
-import { commentSpans, entityToDetection } from "./detect/ner.js";
+import { commentSpans, entityToDetection, proseSpans } from "./detect/ner.js";
+import { detectNameArgument, detectStructuredNames } from "./detect/structured-names.js";
+import { TraceTerms } from "./detect/trace-terms.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
 import { resolveDetections } from "./resolve.js";
 import { type ScanContext, Scanner } from "./scan.js";
@@ -137,6 +139,8 @@ class Redactor {
   readonly rulesApplied = new Map<string, number>();
   /** Detections per argument key: the same few keys repeat across every tool call. */
   private readonly keyDetections = new Map<string, Detection[]>();
+  /** Values redacted wherever they appear once found anywhere (names from structured output). */
+  readonly traceTerms = new TraceTerms();
   nerPersons = 0;
   nerEntities = 0;
 
@@ -200,7 +204,41 @@ class Redactor {
       return item;
     }
     item.dets = this.scanner.detect(value, item.scan);
+    if (ctx.field === "tool_result" || ctx.field === "tool_args") this.structuredNames(item);
     return item;
+  }
+
+  /**
+   * Names of people in JSON fields, table columns and name-like arguments
+   * (docs/plans/PRODUCTION_READINESS_PLAN.md §R16). Multi-word names are also redacted
+   * everywhere else in the trace.
+   */
+  private structuredNames(item: Item): void {
+    if (item.ctx.numeric) return;
+    const found: Detection[] = [];
+    detectStructuredNames(item.value, this.hints, found);
+    if (item.ctx.field === "tool_args" && item.ctx.argPath)
+      detectNameArgument(item.value, item.ctx.argPath, this.hints, found);
+    for (const d of found) {
+      item.dets.push(d);
+      const name = item.value.slice(d.start, d.end);
+      // The uploader's own name is already a hint everywhere.
+      if (d.category === "person" && !d.persona && /\s/.test(name) && !name.includes("\\"))
+        this.traceTerms.add(name, {
+          label: d.label,
+          category: d.category,
+          rule: "structured-name",
+          key: d.key ?? name.toLowerCase(),
+          confidence: "medium",
+          priority: d.priority,
+        });
+    }
+  }
+
+  /** Adds trace-wide term matches to an item (after pass 1, once every term is known). */
+  addTraceTerms(item: Item): void {
+    if (item.replaceWith !== undefined || item.ctx.numeric) return;
+    this.traceTerms.detect(item.value, item.dets);
   }
 
   /** File kinds are basenames; never let an identity hint leak through the placeholder. */
@@ -236,6 +274,7 @@ class Redactor {
     let needRescan = dropped > 0;
     for (let round = 0; needRescan && round < 2; round++) {
       const again = this.scanner.detect(text, item.scan).filter((d) => !d.fakeSha);
+      if (!item.scan.numeric) this.traceTerms.detect(text, again);
       const r = resolveDetections(again, placeholderSpans(text, this.trusted));
       if (r.accepted.length === 0) break;
       const ap = applyDetections(text, r.accepted, this.alloc);
@@ -302,6 +341,23 @@ class Redactor {
       if (it.ctx.numeric || it.value.length < 20) return;
       for (const span of commentSpans(it.value))
         consider(i, span.start, it.value.slice(span.start, span.end));
+    });
+    // Whatever budget is left goes to prose in tool output (§R16). Text that doesn't fit isn't
+    // counted as skipped: tool output was never promised to NER.
+    let full = false;
+    items.forEach((it, i) => {
+      if (full || it.replaceWith !== undefined || it.ctx.field !== "tool_result") return;
+      if (it.value.length < 20) return;
+      for (const span of proseSpans(it.value)) {
+        const text = it.value.slice(span.start, span.end);
+        const bytes = utf8Length(text);
+        if (used + bytes > budget) {
+          full = true;
+          return;
+        }
+        used += bytes;
+        jobs.push({ item: i, offset: span.start, text, bytes });
+      }
     });
     const batches: (typeof jobs)[] = [];
     let cur: typeof jobs = [];
@@ -662,6 +718,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       for (const m of value.matchAll(LONG_SHA_RE)) r.alloc.registerLongSha(m[0]);
     items.push(r.prepare(value, ctx));
   });
+  if (r.traceTerms.size) for (const item of items) r.addTraceTerms(item);
 
   let nerStats = { bytesScanned: 0, skippedBytes: 0 };
   if (opts.ner) nerStats = await r.runNer(items, opts.ner, extraFlags);
@@ -670,7 +727,10 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
   let idx = 0;
   trace = mapTraceStrings(trace, (value, ctx) => {
     let item = items[idx++];
-    if (!item || item.value !== value || item.ctx.field !== ctx.field) item = r.prepare(value, ctx);
+    if (!item || item.value !== value || item.ctx.field !== ctx.field) {
+      item = r.prepare(value, ctx);
+      r.addTraceTerms(item);
+    }
     return r.apply(item, value);
   });
 
