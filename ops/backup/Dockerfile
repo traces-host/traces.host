@@ -4,7 +4,7 @@
 # pg_dump must be at least the server's version.
 FROM postgres:18-alpine
 
-RUN apk add --no-cache rclone ca-certificates
+RUN apk add --no-cache rclone ca-certificates curl
 
 COPY ops/backup/run.sh /usr/local/bin/traces-backup
 RUN chmod 0755 /usr/local/bin/traces-backup
