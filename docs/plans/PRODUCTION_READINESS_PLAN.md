@@ -1,6 +1,6 @@
 # Production readiness: fixes from the 2026-12-02 follow-up audit
 
-> Status: **IN PROGRESS (owner release steps).** Approved by the owner on 2026-12-02 with every proposed decision. On 2026-12-03, at the owner's request, every runbook PR from #58 to #87 was merged in runbook order, plus #89 and #94; production config was applied and the first backup ran (see "Merge record" below). Left: the CLI 0.4.0 release approval, then #88 and #90. Written from a read-only audit of `main` at `ab7c173`, after
+> Status: **IMPLEMENTED.** Approved by the owner on 2026-12-02 with every proposed decision. On 2026-12-03, at the owner's request, every runbook PR from #58 to #87 was merged in runbook order, plus #89 and #94; production config was applied and the first backup ran (see "Merge record" below). The same day the owner approved the CLI 0.4.0 and Traces Code 0.2.0 releases, and #88, #90 and #96 followed (see "Release record"). What remains are owner actions outside the repo ([Owner actions](#owner-actions)). Written from a read-only audit of `main` at `ab7c173`, after
 > [BETA_READINESS_PLAN.md](BETA_READINESS_PLAN.md) Phase 1 merged (PR #56). Lint, typecheck,
 > tests, `pnpm audit` and `check-railway` pass. File and line references come from `ab7c173`;
 > re-check each one before editing.
@@ -307,6 +307,25 @@ idempotence flake #59 fixes; rerun the job, or rebase once #59 is in.
     fixtures need refreshing from real `railway config plan --out` output;
   - Dependabot PRs #91–#93 (#93 is TypeScript 7, a major bump).
 
+### Release record (2026-12-03)
+
+- npm trusted publishers were created (with the owner's npm login and 2FA) for all 14 packages:
+  `@traces-host/cli` on `release-cli.yml`, `@traces-host/code` and the 12 `code-<target>`
+  packages on `release-agent.yml`, each bound to `traces-host/traces.host` and the `release`
+  environment. npm grants both publish and stage publish; the workflows only publish.
+- **CLI 0.4.0** (ships `redact@0.3.0`): the owner approved the "Release CLI" run; it published
+  with provenance, tagged `cli-v0.4.0` and created the GitHub release. npm `latest` is 0.4.0.
+- **#88** (I17) merged after npm showed 0.4.0. The first production plan also wanted
+  `backup-volume config.region ("us-east4-eqdc4a" → null)`, which Railway flags destructive:
+  the volume was declared without a region and Railway had placed it in the services' region.
+  **#96** declares that region (`BACKUP_VOLUME_REGION`) so the plan leaves the volume alone.
+- `railway-apply` (production) then made three changes, each passed with `--allow` (same guard
+  follow-up as above): `MIN_CLI_VERSION=0.4.0` and `MIN_REDACTOR_VERSION=0.3.0` on `web`, and
+  wait-for-CI on `backup`. A fresh plan reports the configuration up to date. `MIN_AGENT_VERSION`
+  stays 0.1.0.
+- **Traces Code 0.2.0** (#90): the owner approved the "Release Traces Code" run; `@traces-host/code`
+  and all 12 platform packages are on npm at 0.2.0 with provenance, tagged `code-v0.2.0`.
+
 ## Decisions
 
 | # | Decision | Chosen (owner, 2026-12-02) |
@@ -395,14 +414,11 @@ Before inviting users, outside the repo:
    **Done 2026-12-02** (owner-approved, applied through the GitHub API and read back): `main`
    requires a PR and the `check` and `build` jobs (admins may bypass); the `release` environment
    requires the owner's review and deploys only from `main`; private vulnerability reporting,
-   secret scanning, push protection, Dependabot alerts and security fixes are on. **Still yours:**
-   npm trusted publishers for `@traces-host/cli`, `@traces-host/code` and the 12
-   `@traces-host/code-<target>` packages, bound to this repository and the `release` environment.
+   secret scanning, push protection, Dependabot alerts and security fixes are on. npm trusted
+   publishers for all 14 packages followed on 2026-12-03 (see "Release record").
 5. DMCA designated agent registration (then fill `DMCA_AGENT` from #73).
 6. Check on staging, with Railway's edge in front, that `X-Forwarded-For` is appended (not passed
    through from the client); the IP limits depend on it (`http.ts:185-197`).
-7. #87 is merged and the "Release CLI" run is **waiting for your approval** of the `release`
-   environment (set up npm trusted publishing first). After npm `latest` shows 0.4.0, merge #88,
-   run `node scripts/railway-apply.mjs --environment production`, then merge #90 and approve its
-   release run.
+7. ~~**Releases.**~~ **Done 2026-12-03:** CLI 0.4.0 and Traces Code 0.2.0 are published, #88,
+   #90 and #96 are merged and the version gates are applied (see "Release record").
 8. Keep inference off until the G group ships; confirm today's `enabled` flag.

@@ -1,7 +1,9 @@
 # Beta readiness: fixes from the 2026-12-02 production audit
 
-> Status: **IN PROGRESS (Phase 1).** Approved 2026-12-02; Phase 1 is being implemented as a stack of
-> PRs, one per step in the order below. Written from a read-only audit of commit `8c6bc60`
+> Status: **IN PROGRESS (Phase 1 implemented; Phases 2 and 3 open).** Approved 2026-12-02. Phase 1
+> merged in PR #56; the follow-up audit's fixes, including Phase 2 items it promoted (such as W8),
+> are tracked in [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md), merged and released
+> 2026-12-03. Written from a read-only audit of commit `8c6bc60`
 > (lint, typecheck, all tests, `pnpm audit` and the worker/gateway/CLI builds pass). File and line
 > references come from that commit; re-check each one before editing.
 >
@@ -719,8 +721,9 @@ Tests: `apps/web/test/routes/auth.test.ts` (extend the Clerk mock with `clientId
 
   The agent workflow also installs bun from upstream's `packageManager`, builds all 12 targets on
   `ubuntu-latest` and smoke-tests on the host.
-- **OWNER:** configure npm trusted publishers for 14 packages (cli, code and 12 `code-<target>`);
-  new platform packages may need a token once.
+- ~~**OWNER:** configure npm trusted publishers for 14 packages (cli, code and 12 `code-<target>`);
+  new platform packages may need a token once.~~ Done 2026-12-03 (PRODUCTION_READINESS_PLAN.md,
+  "Release record").
 - DEPLOY.md: raise `MIN_AGENT_VERSION` only after the CI publish succeeds.
 - Verify: a manual run with `--dry-run`.
 
