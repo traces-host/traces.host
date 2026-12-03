@@ -1,7 +1,9 @@
 import { schema } from "@traces-host/core-server";
 import { describe, expect, it } from "vitest";
-import type { AnthropicEvent } from "../src/sse.js";
+import { chatTransform, passthroughTransform, type StreamTransform } from "../src/relay.js";
+import { type AnthropicEvent, SseParser } from "../src/sse.js";
 import { AnthropicUsageObserver } from "../src/translate/anthropic-usage.js";
+import { MessageAssembler } from "../src/translate/assemble.js";
 import {
   estimateInputTokens,
   IMAGE_TOKENS,
@@ -17,7 +19,6 @@ import {
 } from "../src/translate/request.js";
 import {
   ChatStreamTranslator,
-  chatCompletionToAnthropic,
   chatUsageToTokens,
   mapFinishReason,
 } from "../src/translate/response.js";
@@ -698,64 +699,296 @@ describe("usage mapping", () => {
   });
 });
 
-describe("non-streaming Chat → Anthropic", () => {
-  it("translates a completion (golden)", () => {
-    const out = chatCompletionToAnthropic(
-      {
-        id: "chatcmpl-9",
-        choices: [
-          {
-            message: {
-              role: "assistant",
-              content: "Let me check.",
-              reasoning_content: "Need the file.",
-              tool_calls: [
-                {
-                  id: "call_1",
-                  type: "function",
-                  function: { name: "read", arguments: '{"path":"a"}' },
-                },
-                {
-                  id: "call_2",
-                  type: "function",
-                  function: { name: "read", arguments: "not json" },
-                },
-              ],
+describe("non-streaming replies assembled from the stream (G14)", () => {
+  const enc = new TextEncoder();
+
+  /** Runs upstream SSE text through a stream transform and assembles what the client would get. */
+  function assembleFrom(transform: StreamTransform, upstream: string, size = 29) {
+    const parser = new SseParser();
+    const a = new MessageAssembler();
+    const feed = (parts: Uint8Array[]) => {
+      for (const p of parts) for (const ev of parser.push(p)) a.observe(ev);
+    };
+    for (let i = 0; i < upstream.length; i += size) {
+      feed(transform.chunk(enc.encode(upstream.slice(i, i + size))));
+    }
+    feed(transform.end());
+    for (const ev of parser.end()) a.observe(ev);
+    return { assembler: a, body: a.body(), transform };
+  }
+
+  const chatStream = (chunks: ChatChunk[]) =>
+    `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`;
+  const sse = (event: string, data: unknown) =>
+    `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  it("matches the removed non-stream path for Chat thinking, text and tool use", () => {
+    const { assembler, body, transform } = assembleFrom(
+      chatTransform({ messageId: "msg_x", model: "public" }),
+      chatStream([
+        { id: "chatcmpl-9", choices: [{ index: 0, delta: { role: "assistant", content: "" } }] },
+        { choices: [{ index: 0, delta: { reasoning_content: "Need the " } }] },
+        { choices: [{ index: 0, delta: { reasoning_content: "file." } }] },
+        { choices: [{ index: 0, delta: { content: "Let me check." } }] },
+        {
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "read", arguments: '{"pa' },
+                  },
+                ],
+              },
             },
-            finish_reason: "tool_calls",
+          ],
+        },
+        {
+          choices: [
+            {
+              index: 0,
+              delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a"}' } }] },
+            },
+          ],
+        },
+        {
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 1,
+                    id: "call_2",
+                    type: "function",
+                    function: { name: "read", arguments: "not json" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+        {
+          choices: [],
+          usage: {
+            prompt_tokens: 40,
+            completion_tokens: 9,
+            prompt_tokens_details: { cached_tokens: 8 },
           },
-        ],
-        usage: {
-          prompt_tokens: 40,
-          completion_tokens: 9,
-          prompt_tokens_details: { cached_tokens: 8 },
         },
-      },
-      { messageId: "msg_x", model: "public" },
+      ]),
     );
-    expect(out).toEqual({
-      tokens: { inputTokens: 32, outputTokens: 9, cacheReadTokens: 8, cacheWriteTokens: 0 },
-      body: {
-        id: "msg_x",
-        type: "message",
-        role: "assistant",
-        model: "public",
-        content: [
-          { type: "thinking", thinking: "Need the file.", signature: "tc.reasoning_content" },
-          { type: "text", text: "Let me check." },
-          { type: "tool_use", id: "call_1", name: "read", input: { path: "a" } },
-          { type: "tool_use", id: "call_2", name: "read", input: {} },
-        ],
-        stop_reason: "tool_use",
-        stop_sequence: null,
-        usage: {
-          input_tokens: 32,
-          output_tokens: 9,
-          cache_read_input_tokens: 8,
-          cache_creation_input_tokens: 0,
-        },
+    expect(assembler.completed).toBe(true);
+    // What `chatCompletionToAnthropic` returned for the same completion (golden from ab7c173).
+    expect(body).toEqual({
+      id: "msg_x",
+      type: "message",
+      role: "assistant",
+      model: "public",
+      content: [
+        { type: "thinking", thinking: "Need the file.", signature: "tc.reasoning_content" },
+        { type: "text", text: "Let me check." },
+        { type: "tool_use", id: "call_1", name: "read", input: { path: "a" } },
+        { type: "tool_use", id: "call_2", name: "read", input: {} },
+      ],
+      stop_reason: "tool_use",
+      stop_sequence: null,
+      usage: {
+        input_tokens: 32,
+        output_tokens: 9,
+        cache_read_input_tokens: 8,
+        cache_creation_input_tokens: 0,
       },
     });
+    expect(transform.tokens).toEqual({
+      inputTokens: 32,
+      outputTokens: 9,
+      cacheReadTokens: 8,
+      cacheWriteTokens: 0,
+    });
+  });
+
+  it("matches the removed non-stream path for a text-only Chat reply", () => {
+    const { body } = assembleFrom(
+      chatTransform({ messageId: "msg_t", model: "open-x" }),
+      chatStream([
+        { choices: [{ index: 0, delta: { role: "assistant", content: "Hi" } }] },
+        { choices: [{ index: 0, delta: { content: "!" }, finish_reason: "stop" }] },
+        { choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } },
+      ]),
+    );
+    expect(body).toEqual({
+      id: "msg_t",
+      type: "message",
+      role: "assistant",
+      model: "open-x",
+      content: [{ type: "text", text: "Hi!" }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: {
+        input_tokens: 7,
+        output_tokens: 3,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    });
+  });
+
+  it("matches the body Anthropic returns without streaming, for thinking, text and tool use", () => {
+    // The non-streaming body the removed path passed through unchanged.
+    const message = {
+      id: "msg_01",
+      type: "message",
+      role: "assistant",
+      model: "claude-up",
+      content: [
+        { type: "thinking", thinking: "Check the file first.", signature: "EqQBCgIYAhIM" },
+        { type: "text", text: "Reading it now." },
+        { type: "tool_use", id: "toolu_01", name: "read", input: { path: "a.ts", lines: [1, 2] } },
+      ],
+      stop_reason: "tool_use",
+      stop_sequence: null,
+      usage: {
+        input_tokens: 120,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 4000,
+        output_tokens: 61,
+        service_tier: "standard",
+      },
+    };
+    const stream = [
+      sse("message_start", {
+        type: "message_start",
+        message: {
+          ...message,
+          content: [],
+          stop_reason: null,
+          usage: { ...message.usage, output_tokens: 1 },
+        },
+      }),
+      sse("content_block_start", {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: "Check the " },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: "file first." },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "signature_delta", signature: "EqQBCgIYAhIM" },
+      }),
+      sse("content_block_stop", { type: "content_block_stop", index: 0 }),
+      sse("content_block_start", {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "text", text: "" },
+      }),
+      sse("ping", { type: "ping" }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "text_delta", text: "Reading it now." },
+      }),
+      sse("content_block_stop", { type: "content_block_stop", index: 1 }),
+      sse("content_block_start", {
+        type: "content_block_start",
+        index: 2,
+        content_block: { type: "tool_use", id: "toolu_01", name: "read", input: {} },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 2,
+        delta: { type: "input_json_delta", partial_json: "" },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 2,
+        delta: { type: "input_json_delta", partial_json: '{"path": "a.ts", ' },
+      }),
+      sse("content_block_delta", {
+        type: "content_block_delta",
+        index: 2,
+        delta: { type: "input_json_delta", partial_json: '"lines": [1, 2]}' },
+      }),
+      sse("content_block_stop", { type: "content_block_stop", index: 2 }),
+      sse("message_delta", {
+        type: "message_delta",
+        delta: { stop_reason: "tool_use", stop_sequence: null },
+        usage: { output_tokens: 61 },
+      }),
+      sse("message_stop", { type: "message_stop" }),
+    ].join("");
+    const { assembler, body, transform } = assembleFrom(passthroughTransform(), stream);
+    expect(assembler.completed).toBe(true);
+    expect(body).toEqual(message);
+    expect(transform.tokens).toEqual({
+      inputTokens: 120,
+      outputTokens: 61,
+      cacheReadTokens: 4000,
+      cacheWriteTokens: 0,
+    });
+  });
+
+  it("keeps a tool's starting input when no JSON arrives and joins citations", () => {
+    const a = new MessageAssembler();
+    const feed = (event: string, data: unknown) => a.observe({ event, data: JSON.stringify(data) });
+    feed("message_start", { type: "message_start", message: { id: "m", content: [], usage: {} } });
+    feed("content_block_start", {
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "tool_use", id: "t", name: "now", input: {} },
+    });
+    feed("content_block_stop", { type: "content_block_stop", index: 0 });
+    feed("content_block_start", {
+      type: "content_block_start",
+      index: 1,
+      content_block: { type: "text", text: "" },
+    });
+    feed("content_block_delta", {
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "citations_delta", citation: { cited_text: "x" } },
+    });
+    feed("content_block_delta", {
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "text_delta", text: "y" },
+    });
+    expect(a.completed).toBe(false);
+    expect(a.body()?.content).toEqual([
+      { type: "tool_use", id: "t", name: "now", input: {} },
+      { type: "text", text: "y", citations: [{ cited_text: "x" }] },
+    ]);
+  });
+
+  it("reports the error that ended the stream and is never complete without message_stop", () => {
+    const failed = assembleFrom(
+      chatTransform({ messageId: "msg_e", model: "m" }),
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "par" } }] })}\n\ndata: ${JSON.stringify({ error: { message: "overloaded" } })}\n\n`,
+    );
+    expect(failed.assembler.completed).toBe(false);
+    expect(failed.assembler.error).toEqual({ type: "api_error", message: "overloaded" });
+    const cut = assembleFrom(
+      passthroughTransform(),
+      sse("message_start", { type: "message_start", message: { id: "m", content: [] } }),
+    );
+    expect(cut.assembler.completed).toBe(false);
+    expect(cut.assembler.error?.message).toBe("Upstream stream ended early");
+    expect(new MessageAssembler().body()).toBeNull();
   });
 });
 
@@ -1055,29 +1288,31 @@ describe("anthropic-beta allowlist", () => {
 
 describe("usage anomalies", () => {
   it("flags server tools, a non-standard service tier and 1-hour cache writes", () => {
+    const delta = (usage: unknown) => ({
+      event: "message_delta",
+      data: JSON.stringify({ type: "message_delta", usage }),
+    });
     const o = new AnthropicUsageObserver();
-    o.observeMessage({
-      type: "message",
-      usage: {
+    o.observe(
+      delta({
         input_tokens: 1,
         output_tokens: 1,
         server_tool_use: { web_search_requests: 2 },
         service_tier: "priority",
         cache_creation: { ephemeral_1h_input_tokens: 10, ephemeral_5m_input_tokens: 0 },
-      },
-    });
+      }),
+    );
     expect(o.anomalies).toEqual(["server_tool_use", "service_tier:priority", "cache_write_1h"]);
     const clean = new AnthropicUsageObserver();
-    clean.observeMessage({
-      type: "message",
-      usage: {
+    clean.observe(
+      delta({
         input_tokens: 1,
         output_tokens: 1,
         server_tool_use: { web_search_requests: 0 },
         service_tier: "standard",
         cache_creation: { ephemeral_1h_input_tokens: 0 },
-      },
-    });
+      }),
+    );
     expect(clean.anomalies).toEqual([]);
   });
 });
@@ -1130,12 +1365,6 @@ describe("usage estimates", () => {
     m.observeDelta({ type: "input_json_delta", partial_json: '{"a"' }); // 4 bytes
     m.observeDelta({ type: "signature_delta", signature: "ignored" });
     expect(m.tokens).toBe(3); // 9 bytes
-    const n = new OutputMeter();
-    n.observeContent([
-      { type: "text", text: "abcdef" },
-      { type: "tool_use", id: "t", name: "x", input: { a: 1 } }, // {"a":1} = 7 bytes
-    ]);
-    expect(n.tokens).toBe(5); // 13 bytes
   });
 
   it("bills reported usage for complete responses", () => {

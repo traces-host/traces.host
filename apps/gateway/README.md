@@ -27,7 +27,10 @@ Everything else is a bare 404 with no CORS headers.
    the same provider, then the next route, at most 4 attempts, all before the first byte.
 4. Stream to the client while reading usage from the stream; on completion, error or client
    abort, record one `inference_usage` row and charge both windows. Timeouts: 120 s for upstream
-   headers, 5 min of silence between chunks.
+   headers, 5 min of silence between chunks. The upstream is always asked to stream: for a
+   client `stream:false` request the gateway reads the same stream to the end and answers with
+   the assembled `message` JSON (`src/translate/assemble.ts`), so aborts and timeouts bill the
+   same way as for a stream.
 
 In memory, per process: the runtime snapshot (15 s, single-flight, stale copy kept if a reload
 fails), user limit state (30 s, dropped after each of that user's requests), in-flight counts,

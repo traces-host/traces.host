@@ -30,21 +30,21 @@ import {
   UserStateCache,
 } from "./caches.js";
 import type { GatewayConfig } from "./config.js";
-import { errorResponse, json, jsonBytes, notFound, sse } from "./http.js";
+import { errorResponse, json, notFound, sse } from "./http.js";
 import {
   chatTransform,
   passthroughTransform,
-  readAll,
   relay,
   type StreamTransform,
   type UsageStatus,
 } from "./relay.js";
 import { createAttemptPlanner, routeCooldownKey, type Target } from "./routing.js";
-import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
-import { estimateInputTokens, OutputMeter, settleUsage } from "./translate/estimate.js";
+import { SseParser } from "./sse.js";
+import { MessageAssembler } from "./translate/assemble.js";
+import { estimateInputTokens, settleUsage } from "./translate/estimate.js";
 import { sanitizeAnthropicRequest } from "./translate/request.js";
-import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
-import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
+import { ZERO_TOKENS } from "./translate/response.js";
+import type { AnthropicRequest } from "./translate/types.js";
 import {
   buildUpstreamRequest,
   callUpstream,
@@ -112,8 +112,11 @@ const COOLDOWN_UNAVAILABLE_MS = 5 * 60_000;
 /** Request-level 4xx statuses another key or provider may well serve (G6); no cooldown. */
 const FAILOVER_STATUSES = new Set([408, 409, 410]);
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
-/** Non-streaming upstream bodies are buffered; anything larger is an upstream bug. */
-const MAX_UPSTREAM_JSON_BYTES = 64 * 1024 * 1024;
+/**
+ * A non-streaming response is assembled in memory from the upstream stream (G14); a stream this
+ * large is an upstream bug, so the exchange is cut off as an upstream failure.
+ */
+const MAX_ASSEMBLED_BYTES = 64 * 1024 * 1024;
 
 type Route = "health" | "catalog" | "usage" | "infer";
 
@@ -385,6 +388,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
     done: (o: Outcome) => void;
   }): Promise<Response> {
     const { auth, body, anthropicBeta, model, snap, signal, done } = a;
+    // Always stream from the upstream, whatever the client asked for: headers then arrive as
+    // soon as generation starts, and an abort or timeout bills what was generated
+    // (docs/plans/PRODUCTION_READINESS_PLAN.md G14). `respond` assembles a non-stream reply.
+    const streamed: AnthropicRequest = { ...body, stream: true };
     const pin = auth.session ? await affinity.get(auth.session, model.id) : null;
     const planner = createAttemptPlanner({
       snapshot: snap,
@@ -421,7 +428,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         route: target.route,
         model,
         apiKey,
-        body,
+        body: streamed,
         anthropicBeta,
       });
       const r = await callUpstream(
@@ -580,72 +587,75 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("upstream_error", "The model provider sent an empty response");
     }
 
-    if (a.body.stream === true) {
-      const transform: StreamTransform = anthropic
-        ? passthroughTransform()
-        : chatTransform({ messageId: newMessageId(), model: a.model.id });
-      return sse(
-        relay({
-          upstream: upstreamBody,
-          transform,
-          abort: call.abort,
-          clientSignal: a.signal,
-          idleTimeoutMs: config.upstreamIdleTimeoutMs,
-          onDone: (status) => {
-            call.detach();
-            finish(
-              status,
-              res.status,
-              transform.tokens,
-              transform.meteredTokens,
-              transform.anomalies,
-            );
-          },
-        }),
-      );
-    }
-
-    let raw: Uint8Array;
-    try {
-      raw = await readAll(upstreamBody, config.upstreamIdleTimeoutMs, MAX_UPSTREAM_JSON_BYTES);
-    } catch {
-      call.abort.abort();
-      call.detach();
-      if (a.signal.aborted) {
-        finish("aborted", null, ZERO_TOKENS, 0);
-        return new Response(null, { status: 499 });
-      }
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider's response failed");
-    }
-    call.detach();
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(raw));
-    } catch {
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider sent an invalid response");
-    }
-    if (anthropic) {
-      const usage = new AnthropicUsageObserver();
-      usage.observeMessage(parsed);
-      finish(
-        usage.completed ? "ok" : "error",
-        res.status,
-        usage.tokens,
-        usage.meteredTokens,
-        usage.anomalies,
-      );
-      return jsonBytes(200, raw);
-    }
-    const out = chatCompletionToAnthropic(parsed as ChatCompletion, {
-      messageId: newMessageId(),
-      model: a.model.id,
+    const transform: StreamTransform = anthropic
+      ? passthroughTransform()
+      : chatTransform({ messageId: newMessageId(), model: a.model.id });
+    const stream = relay({
+      upstream: upstreamBody,
+      transform,
+      abort: call.abort,
+      clientSignal: a.signal,
+      idleTimeoutMs: config.upstreamIdleTimeoutMs,
+      onDone: (status) => {
+        call.detach();
+        finish(status, res.status, transform.tokens, transform.meteredTokens, transform.anomalies);
+      },
     });
-    const meter = new OutputMeter();
-    meter.observeContent(out.body.content);
-    finish("ok", res.status, out.tokens, meter.tokens);
-    return json(200, out.body);
+    if (a.body.stream === true) return sse(stream);
+    return assemble(stream, a.signal, call.abort, target);
+  }
+
+  /**
+   * Serves a client `stream:false` request: reads the relayed Anthropic events to the end (the
+   * relay records usage as for any stream) and answers with the assembled `message` body.
+   */
+  async function assemble(
+    stream: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    abortUpstream: AbortController,
+    target: Target,
+  ): Promise<Response> {
+    const reader = stream.getReader();
+    const parser = new SseParser();
+    const message = new MessageAssembler();
+    // Cancelling the relay records the request as aborted and stops the upstream.
+    const onAbort = () => void reader.cancel().catch(() => {});
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    let size = 0;
+    let tooLarge = false;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        if (tooLarge) continue;
+        size += r.value.byteLength;
+        if (size > MAX_ASSEMBLED_BYTES) {
+          // The relay sees the upstream fail, ends with an error event and records `error`.
+          tooLarge = true;
+          abortUpstream.abort();
+          continue;
+        }
+        for (const ev of parser.push(r.value)) message.observe(ev);
+      }
+      for (const ev of parser.end()) message.observe(ev);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+    // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    if (signal.aborted) return new Response(null, { status: 499 });
+    if (tooLarge) {
+      return errorResponse("upstream_error", "The model provider's response was too large");
+    }
+    const body = message.body();
+    if (message.completed && body) return json(200, body);
+    const reason = message.error?.message;
+    return errorResponse(
+      "upstream_error",
+      reason
+        ? sanitizeUpstreamMessage(reason, target.route, target.provider)
+        : "The model provider's response failed",
+    );
   }
 
   async function idle(): Promise<void> {
