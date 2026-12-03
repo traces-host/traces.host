@@ -160,8 +160,13 @@ export async function requireSessionUser(
   return a;
 }
 
+/**
+ * Admin pages and actions: a browser session with the admin role. API keys and OAuth tokens are
+ * refused even for admins, so a leaked CLI credential cannot moderate
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md W10).
+ */
 export async function requireAdminUser(): Promise<AuthedUser> {
-  const a = await requireUser();
+  const a = await requireSessionUser();
   if (a.viewer.role !== "admin") throw forbidden("Admin only");
   return a;
 }

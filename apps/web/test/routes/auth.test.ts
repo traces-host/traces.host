@@ -2,11 +2,14 @@ import type { TestContext } from "@traces-host/core-server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs/server", () => import("../mocks/clerk-server"));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+import { adminAction } from "@/app/admin/actions";
 import { GET as cliConfig } from "@/app/api/v1/cli/config/route";
 import { POST as createCollection } from "@/app/api/v1/collections/route";
 import { GET as me } from "@/app/api/v1/me/route";
 import { POST as acceptTerms } from "@/app/api/v1/me/terms/route";
+import { IDLE } from "@/server/actions";
 import { call, createUser, setup, teardown, userAndSignIn } from "../helpers";
 import {
   CLI_OAUTH,
@@ -135,6 +138,43 @@ describe("authentication", () => {
       headers: { origin: "https://elsewhere.test" },
     });
     expect(bearer.status).toBe(201);
+  });
+});
+
+describe("admin actions", () => {
+  const ban = (username: string) => {
+    const f = new FormData();
+    f.set("op", "ban");
+    f.set("username", username);
+    f.set("note", "spam");
+    return adminAction(IDLE, f);
+  };
+
+  it.each(["oauth_token", "api_key"] as const)("refuse an admin's %s", async (tokenType) => {
+    await userAndSignIn(t, "root", tokenType, { admin: true });
+    const target = await createUser(t, "spammer");
+    expect(await ban("spammer")).toEqual({
+      status: "error",
+      error: "This action requires a browser session",
+    });
+    expect((await t.services.users.getById(target.id))?.bannedAt).toBeNull();
+  });
+
+  it("refuse a bearer token even when ADMIN_GITHUB_IDS grants admin", async () => {
+    const u = await userAndSignIn(t, "boss", "api_key");
+    vi.stubEnv("ADMIN_GITHUB_IDS", u.githubId ?? "");
+    await createUser(t, "spammer");
+    expect(await ban("spammer")).toMatchObject({ status: "error" });
+  });
+
+  it("accept an admin's browser session and refuse a non-admin's", async () => {
+    await userAndSignIn(t, "member");
+    const target = await createUser(t, "spammer");
+    expect(await ban("spammer")).toEqual({ status: "error", error: "Admin only" });
+
+    await userAndSignIn(t, "root", "session_token", { admin: true });
+    expect(await ban("spammer")).toMatchObject({ status: "ok" });
+    expect((await t.services.users.getById(target.id))?.bannedAt).not.toBeNull();
   });
 });
 
