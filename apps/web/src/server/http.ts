@@ -198,8 +198,8 @@ export function clientIp(req: Request): string {
 
 /**
  * Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits.
- * A `null` limit is not configured yet and doesn't limit anything; the owner sets the value
- * (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ * The values are the owner's (convert, search, collectionSearch and content set 2026-12-02,
+ * docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values); a `null` limit wouldn't limit anything.
  */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
@@ -209,18 +209,21 @@ export const IP_RATE_LIMITS = {
   deviceStart: { capacity: 10, refillPerSec: 10 / 3600 },
   devicePoll: { capacity: 120, refillPerSec: 1 },
   deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
-  /** Download conversions that aren't cached yet (parsed in the web process), W1. */
-  convert: null as BucketSpec | null,
+  /** Download conversions that aren't cached yet (parsed in the web process), W1: 20 an hour. */
+  convert: { capacity: 20, refillPerSec: 20 / 3600 } as BucketSpec | null,
   // In-process buckets (limitByIpLocal), W2.
-  /** GET /traces (search). */
-  search: null as BucketSpec | null,
-  /** GET /collections/search. */
-  collectionSearch: null as BucketSpec | null,
+  /** GET /traces (search): 30 a minute. */
+  search: { capacity: 30, refillPerSec: 30 / 60 } as BucketSpec | null,
+  /** GET /collections/search: 30 a minute. */
+  collectionSearch: { capacity: 30, refillPerSec: 30 / 60 } as BucketSpec | null,
   /**
    * GET /traces/:id/content: a request needs 1 token. Sending a trace then also takes 1 token per
    * `bytesPerToken` of the stored (gzipped) blob, so large traces use up the allowance faster.
+   * 120 tokens, 2 a second, 1 MiB a token.
    */
-  content: null as (BucketSpec & { bytesPerToken: number }) | null,
+  content: { capacity: 120, refillPerSec: 2, bytesPerToken: 1024 * 1024 } as
+    | (BucketSpec & { bytesPerToken: number })
+    | null,
 } as const satisfies Record<string, BucketSpec | null>;
 
 export type IpAction = keyof typeof IP_RATE_LIMITS;

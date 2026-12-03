@@ -228,10 +228,42 @@ describe("anonymous read limits", () => {
   });
   const fromIp = (ip: string) => ({ headers: { "x-forwarded-for": ip } });
 
-  it("are off until the owner sets them", async () => {
-    expect([limits.search, limits.collectionSearch, limits.content]).toEqual([null, null, null]);
-    for (let i = 0; i < 5; i++)
-      expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+  it("use the owner's values (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values)", () => {
+    expect(IP_RATE_LIMITS.search).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.collectionSearch).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.content).toEqual({
+      capacity: 120,
+      refillPerSec: 2,
+      bytesPerToken: 1_048_576,
+    });
+    expect(IP_RATE_LIMITS.convert).toEqual({ capacity: 20, refillPerSec: 20 / 3600 });
+  });
+
+  it("allow a burst of 30 searches per IP, then refill one every 2 seconds", async () => {
+    // Only Date is faked: the in-process buckets read Date.now(), and time stands still.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [handler, path] of [
+        [search, "/api/v1/traces"],
+        [searchCollections, "/api/v1/collections/search"],
+      ] as const) {
+        const start = Date.parse("2026-12-02T12:00:00Z");
+        vi.setSystemTime(start);
+        for (let i = 0; i < 30; i++)
+          expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        const limited = await call(handler, path, fromIp("203.0.113.1"));
+        expect(limited.status).toBe(429);
+        expect(limited.headers.get("retry-after")).toBe("2");
+        expect((await call(handler, path, fromIp("203.0.113.2"))).status).toBe(200);
+        vi.setSystemTime(start + 1_900);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+        vi.setSystemTime(start + 2_000);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("limit searches per IP with 429 and retry-after", async () => {
@@ -378,7 +410,7 @@ describe("trace visibility and downloads", () => {
     expect(stored.status).toBe(302);
   });
 
-  it("rate-limits uncached conversions per IP once the convert limit is set", async () => {
+  it("rate-limits uncached conversions per IP", async () => {
     const limits = IP_RATE_LIMITS as { convert: BucketSpec | null };
     const before = limits.convert;
     limits.convert = { capacity: 1, refillPerSec: 1 / 3600 };
