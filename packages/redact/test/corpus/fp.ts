@@ -16,6 +16,8 @@ export interface FpItem {
   toolName?: string;
   /** Model id of that call's message (checked through the full pipeline). */
   model?: string;
+  /** Output of that call (a shell command unless `toolName` is set), checked through the full pipeline. */
+  result?: string;
 }
 
 const uuid = (r: Rng) =>
@@ -309,6 +311,86 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       "gemini-2.5-pro",
     ]),
     args: {},
+  }),
+  // Structured output with name-like keys and columns that holds no person (§R16).
+  ci_jobs_json: (r) => ({
+    name: "CI jobs as JSON",
+    text: "ok",
+    args: { command: "gh run view --json jobs" },
+    result: JSON.stringify({
+      jobs: r
+        .pick([
+          ["Build and test", "Lint", "Typecheck"],
+          ["Build And Test", "Run Tests", "Set Up Node"],
+          ["Install Dependencies", "Deploy Preview", "Release Please"],
+          ["CodeQL", "Dependency Review", "Close Stale Issues"],
+          ["Unit Tests", "Smoke Tests", "Publish Package"],
+        ])
+        .map((name, i) => ({
+          name,
+          conclusion: "success",
+          steps: [{ name: "Checkout Code", number: i + 1 }, { name: "Setup Pnpm" }],
+        })),
+    }),
+  }),
+  package_json: (r) => ({
+    name: "package.json",
+    text: "ok",
+    args: { command: "cat package.json" },
+    result: JSON.stringify(
+      {
+        name: r.pick(["@acme/web", "falcon-api", "lodash", "my-app"]),
+        version: `${r.int(0, 9)}.${r.int(0, 30)}.${r.int(0, 9)}`,
+        description: "A Fast HTTP Client",
+        author: r.pick(["Vercel", "Microsoft Corporation", "Google LLC", "OpenJS Foundation"]),
+        contributors: ["dependabot[bot]"],
+        scripts: { build: "tsc -b", test: "vitest run" },
+        dependencies: { react: "^19.0.0", zod: "^3.23.8" },
+      },
+      null,
+      2,
+    ),
+  }),
+  enum_json: (r) => ({
+    name: "enum-like JSON values",
+    text: "ok",
+    args: { command: "curl -s localhost:3000/api/me" },
+    result: JSON.stringify({
+      user: r.pick(["Admin", "Guest", "System", "Anonymous", "Default"]),
+      name: r.pick(["Default", "Pro Plan", "Main", "Starter Plan", "Untitled"]),
+      display_name: r.pick(["Admin", "Default Workspace", "Team Plan", "Production"]),
+      owner: r.pick(["Organization", "System", "Admin User", "Unknown"]),
+      status: r.pick(["Active", "Pending Review", "Archived"]),
+      contact: r.pick(["Support Team", "Sales", "Billing"]),
+    }),
+  }),
+  tool_json: (r) => ({
+    name: "tool and package listings as JSON",
+    text: "ok",
+    args: {
+      command: r.pick(["pnpm list --json", "docker inspect web-1", "kubectl get pods -o json"]),
+    },
+    result: r.pick([
+      '[{"name":"@acme/web","version":"1.0.0","dependencies":{"react":{"version":"19.0.0"}}}]',
+      '[{"Name":"/web-1","Config":{"User":"node","Image":"postgres:16-alpine"}}]',
+      '{"items":[{"metadata":{"name":"web-7d9f8c-x2x9z","namespace":"default"}}]}',
+      '{"extensions":[{"displayName":"Docker Explorer"},{"displayName":"GitHub Pull Requests"},{"displayName":"Prettier - Code formatter"}]}',
+      '{"parameters":[{"name":"Authorization","in":"header"},{"name":"X-Request-Id","in":"header"}]}',
+      '{"author":{"login":"octocat"},"title":"Fix Retry Loop","assignees":[{"login":"hubot"}]}',
+    ]),
+  }),
+  tables_no_people: (r) => ({
+    name: "tables without people",
+    text: "ok",
+    args: { command: "psql -c 'select * from plans'" },
+    result: r.pick([
+      " id |     name      | price\n----+---------------+-------\n  1 | Starter Plan  |     0\n  2 | Pro Plan      |    20\n(2 rows)",
+      "| Name | Version | License |\n|---|---|---|\n| react | 19.0.0 | MIT |\n| Next.js | 15.1.0 | MIT |\n| React Router | 7.0.0 | MIT |",
+      "name,version,license\nlodash,4.17.21,MIT\nzod,3.23.8,MIT\n",
+      "+----+-----------+\n| id | user      |\n+----+-----------+\n|  1 | root      |\n|  2 | admin     |\n+----+-----------+",
+      "| Step | Status |\n|---|---|\n| Run Tests | ok |\n| Build Image | ok |",
+      "Name\tStatus\nweb\tRunning\napi\tStopped\n",
+    ]),
   }),
   storage_local: () => ({
     name: "js .local",

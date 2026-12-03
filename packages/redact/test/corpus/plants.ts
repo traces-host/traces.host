@@ -495,6 +495,92 @@ export const PII_GENERATORS: Record<string, Gen> = {
       command: "git config --list",
     };
   },
+  // Names in structured tool output (docs/plans/PRODUCTION_READINESS_PLAN.md §R16).
+  json_name_api: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `{"number": ${r.int(1, 999)}, "title": "Retry fails", "user": {"login": "${r.str(LOWER, 8)}", "name": "${a}"}, "state": "open"}`,
+      command: `gh api repos/acme/api/issues/${r.int(1, 999)}`,
+    };
+  },
+  json_name_mcp_result: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `[{"id":"ENG-${r.int(10, 99)}","assignee":"${a}","reporter":{"displayName":"${b}"},"priority":2}]`,
+      command: "linear issues --json",
+    };
+  },
+  json_escaped_name: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `{"result": "{\\"customer\\": {\\"full_name\\": \\"${a}\\", \\"plan\\": \\"pro\\"}}"}`,
+      command: "curl -s localhost:3000/api/customers/7",
+    };
+  },
+  json_name_list: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `{"reviewers": ["${a}", "${b}"], "approved": false}`,
+      command: "gh pr view 12 --json reviewers",
+    };
+  },
+  psql_names: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: ` id |         name          |   plan\n----+-----------------------+---------\n  1 | ${a} | pro\n  2 | ${b} | starter\n(2 rows)`,
+      command: "psql -c 'select id, name, plan from customers limit 2'",
+    };
+  },
+  mysql_names: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `+----+---------------------------+\n| id | customer_name             |\n+----+---------------------------+\n|  1 | ${a} |\n+----+---------------------------+\n1 row in set (0.00 sec)`,
+      command: "mysql -e 'select id, customer_name from orders'",
+    };
+  },
+  csv_names: (r) => {
+    const a = personName(r);
+    const [first, last] = a.split(" ");
+    return {
+      values: [first!, last!],
+      text: `id,first_name,last_name,signup\n${r.int(1, 99)},${first},${last},2026-11-02`,
+      command: "head -3 exports/signups.csv",
+    };
+  },
+  markdown_table_names: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `| Author | Commits |\n|---|---:|\n| ${a} | ${r.int(2, 90)} |`,
+      command: "cat CONTRIBUTORS.md",
+    };
+  },
+  name_argument: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: "assign it",
+      toolName: "mcp__linear__update_issue",
+      args: { id: `ENG-${r.int(10, 99)}`, assignee: a },
+    };
+  },
+  seed_file_names: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: "seed",
+      args: {
+        file_path: "prisma/seed.ts",
+        content: `await db.user.create({ data: { name: "${a}", email: "${slug(a)}@proton.me" } });`,
+      },
+    };
+  },
   address: (r) => {
     const v = `${r.int(10, 9999)} ${r.pick(["Maple", "Oak", "Cedar", "Willow", "Lakeview", "Sunset"])} ${r.pick(["Street", "Avenue", "Road", "Drive", "Lane"])}`;
     return { values: [v], text: `Ship it to ${v}, Springfield, IL 62704` };

@@ -73,6 +73,7 @@ Plain hexadecimal strings look less random, so they get their own rule: 32 or 48
 | GPS coordinates | |
 | Street addresses | |
 | Names in git output | `Author:` and `Commit:` lines and trailers like `Co-authored-by:` and `Signed-off-by:`, anywhere. In the output of git commands, also `git blame`, `git shortlog` and `user.name=` lines. Bots, `noreply` addresses and Claude co-authors are kept. |
+| Names in structured tool output | In tool output and tool arguments: a value under a name-like key in JSON (also JSON-escaped, Python dicts and JS object literals), like `name`, `full_name`, `firstName`, `author`, `assignee`, `customer`, `reporter`, `contact`, `user` or `<something>_name`, and the cells of a name-like column in `psql`, MySQL, Markdown, CSV and TSV tables. The value must look like a person's name: two to four capitalised words (initials and particles like `van` allowed), or one capitalised word under a key such as `first_name`, `last_name` or `author`. CI job names (`Build And Test`), roles (`Admin`), plans (`Pro Plan`), organisations (`OpenJS Foundation`), package and technology names are kept. A name of two or more words found this way is also replaced everywhere else in the trace. Handles (`login`, `username` values like `octocat`) are kept. |
 
 ### Paths and infrastructure
 
@@ -86,7 +87,7 @@ Plain hexadecimal strings look less random, so they get their own rule: 32 or 48
 
 ### Names (NER)
 
-Rules can't recognize a person's name in a sentence. For that, the CLI runs a named-entity recognition (NER) model on your computer. It reads natural-language text: prompts, replies, reasoning, and comments inside code. It does not scan plain tool output. How thoroughly it looks is set with `strength`:
+Rules can't recognize a person's name in a sentence. For that, the CLI runs a named-entity recognition (NER) model on your computer. It reads natural-language text: prompts, replies, reasoning, and comments inside code. Whatever is left of its budget (about 2 MB of text per trace) then goes to prose-like lines in tool output, such as an issue's description or an email body; code, tables, JSON, base64 and long hex or number runs are skipped. How thoroughly it looks is set with `strength`:
 
 | Strength | Models | Size | Finds |
 | --- | --- | --- | --- |
@@ -176,7 +177,7 @@ Alongside the redacted trace, the CLI uploads risk flags: notes about what deser
 | `ner_persons` | warn | NER found names of people. |
 | `identity_hints_missing` | warn | The CLI couldn't collect your identity details, so usernames and paths may be missed. |
 | `ner_disabled` | info | You turned NER off (`--no-ner` or `ner = false`), so names of people and organizations may remain. |
-| `ner_budget_exceeded` | info | The trace had more text than NER scans (about 2 MB), so some text was checked by rules only. |
+| `ner_budget_exceeded` | info | The trace had more text than NER scans (about 2 MB), so some text was checked by rules only. Prose in tool output that doesn't fit isn't counted. |
 | `deny_terms` | info | Terms from your deny list were redacted. |
 | `tool_results_truncated` | info | Some tool output was longer than 64 KB and was cut. |
 
@@ -199,7 +200,7 @@ Change settings with `traces config`, for example `traces config add deny "Acme 
 ## Limitations
 
 - **Unusual secrets slip through.** Custom token formats, secrets split across lines or built by string concatenation, and encoded values (base64, hex dumps) can evade the rules and the randomness check.
-- **NER is imperfect.** It misses some names, especially unusual ones and names inside code, and sometimes redacts ordinary words. It doesn't scan plain tool output.
+- **NER is imperfect.** It misses some names, especially unusual ones and names inside code, and sometimes redacts ordinary words. In tool output it reads only prose-like lines, and only with the budget left after prompts, replies and comments; names in structured output rely on the name-like keys and columns above, so a name in an unlabelled field, in YAML, or in a script without capital letters can remain.
 - **The final check looks for known things only.** Two checks can block an upload. One re-runs the detectors and blocks on high-confidence secrets with known formats, on your identity details and on an MCP server name that isn't public. The other is independent of the detectors: it searches every string, argument key and number of the trace, as plain text, for your home directory, project folder (and the other folders the session ran in), username (4+ characters; shorter or very common ones only inside `/Users/<name>` and `/home/<name>`), emails, full name, git owners, GitHub username and deny-list terms, and for any home-directory path like `/home/<name>/` left behind. Names of other people, random-looking tokens and other personal data never block an upload; they rely on the first pass and your review.
 - **There is no server-side safety net.** Redaction runs once, in the CLI. If NER is off or failed to load, or your CLI is out of date, nothing on the server makes up for it.
 - **The server can't prove a trace was redacted.** traces.host accepts uploads only from the traces CLI, refuses CLIs and redactor versions below its minimum, and checks the redactor version recorded inside each trace. All of that is reported by the client: a modified client can skip redaction entirely and still claim a current version, and the server can't tell.
