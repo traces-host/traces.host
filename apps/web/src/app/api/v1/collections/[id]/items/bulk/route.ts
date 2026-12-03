@@ -10,7 +10,8 @@ type P = { id: string };
 export const POST = route<P>(async (req, { params }) => {
   const { id } = await params;
   const { viewer } = await requireUser(req);
-  const { traceIds } = await parseBody(req, BulkAddItemsRequest);
+  // Up to BULK_ADD_MAX (500) ids of up to 100 characters.
+  const { traceIds } = await parseBody(req, BulkAddItemsRequest, { maxBytes: 256 * 1024 });
   const services = await getServices();
   const r = await services.collections.addItems(id, viewer, traceIds);
   const c = await services.collections.loadAccess(id, viewer);

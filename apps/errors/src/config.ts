@@ -30,6 +30,10 @@ export interface ErrorsConfig {
   ingestRatePerMin: number;
   /** Discord/Slack-style incoming webhook. Null → no alerts. */
   alertWebhookUrl: string | null;
+  /** Alerts per service per hour; more are skipped and summarised. Null → no cap (owner value). */
+  alertMaxPerServicePerHour: number | null;
+  /** Services that never alert; their issues still open (owner value). */
+  alertMutedServices: string[];
   /** Events older than this are deleted. Null → keep everything (owner value). */
   eventRetentionDays: number | null;
   /** Public origin for links in alerts, when known. */
@@ -115,6 +119,25 @@ export function parseIngestKeys(raw: string | undefined, problems: string[]): In
   return out;
 }
 
+/** `service,service`: names as in ERRORS_INGEST_KEYS. */
+export function parseServiceList(
+  raw: string | undefined,
+  name: string,
+  problems: string[],
+): string[] {
+  const out = new Set<string>();
+  for (const part of (raw ?? "").split(",")) {
+    const service = part.trim();
+    if (!service) continue;
+    if (!SERVICE_NAME.test(service)) {
+      problems.push(`${name}: each entry is a service name in [a-z0-9-]`);
+      continue;
+    }
+    out.add(service);
+  }
+  return [...out];
+}
+
 /** Parses process env. Throws one readable error listing every malformed variable. */
 export function loadErrorsEnv(env: Record<string, string | undefined> = process.env): ErrorsEnv {
   const problems: string[] = [];
@@ -157,6 +180,17 @@ export function errorsConfig(
     "ERRORS_EVENT_RETENTION_DAYS",
     problems,
     36_500,
+  );
+  const alertMaxPerServicePerHour = positiveInt(
+    env.ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR,
+    "ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR",
+    problems,
+    1_000_000,
+  );
+  const alertMutedServices = parseServiceList(
+    env.ERRORS_ALERT_MUTED_SERVICES,
+    "ERRORS_ALERT_MUTED_SERVICES",
+    problems,
   );
   let alertWebhookUrl: string | null = env.ERRORS_ALERT_WEBHOOK_URL?.trim() || null;
   if (alertWebhookUrl) {
@@ -209,6 +243,8 @@ export function errorsConfig(
     ingestBurst,
     ingestRatePerMin,
     alertWebhookUrl,
+    alertMaxPerServicePerHour,
+    alertMutedServices,
     eventRetentionDays,
     publicUrl,
     signIn,

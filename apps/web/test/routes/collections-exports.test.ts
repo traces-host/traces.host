@@ -141,6 +141,49 @@ describe("collections", () => {
   });
 });
 
+describe("bearer credentials never act as admin (docs/plans/PRODUCTION_READINESS_PLAN.md W10)", () => {
+  const ids = (r: { body: { items: { id: string }[] } }) => r.body.items.map((c) => c.id);
+
+  it.each(["api_key", "oauth_token"] as const)(
+    "an admin's %s cannot read another user's private collection",
+    async (via) => {
+      await userAndSignIn(t, "curator");
+      const priv = await makeCollection("private", "Secret picks");
+      const pub = await makeCollection("public", "Public picks");
+
+      await userAndSignIn(t, "root", via, { admin: true });
+      expect(
+        (await call(getCollection, "/api/v1/collections/x", { params: { id: priv } })).status,
+      ).toBe(404);
+      expect(ids(await call(listCollections, "/api/v1/collections?owner=curator"))).toEqual([pub]);
+
+      signInAs("clerk_root", "session_token");
+      expect(
+        (await call(getCollection, "/api/v1/collections/x", { params: { id: priv } })).status,
+      ).toBe(200);
+      expect(ids(await call(listCollections, "/api/v1/collections?owner=curator"))).toContain(priv);
+    },
+  );
+
+  it("a user's own API key still manages their private collection", async () => {
+    await userAndSignIn(t, "curator", "api_key");
+    const id = await makeCollection("private");
+    expect((await call(getCollection, "/api/v1/collections/x", { params: { id } })).status).toBe(
+      200,
+    );
+    const patched = await call(patchCollection, "/api/v1/collections/x", {
+      method: "PATCH",
+      params: { id },
+      body: { title: "Renamed" },
+    });
+    expect(patched.status).toBe(200);
+    expect(
+      (await call(deleteCollection, "/api/v1/collections/x", { method: "DELETE", params: { id } }))
+        .status,
+    ).toBe(204);
+  });
+});
+
 describe("exports", () => {
   it("creates an export, builds it and reports its status", async () => {
     const author = await createUser(t, "author");

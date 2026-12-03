@@ -332,12 +332,28 @@ describe("misc", () => {
     expect(c.service.limits.maxUploadBytes).toBe(50 * 1024 * 1024);
   });
 
+  it("caps in-request parses at 64 MiB unless MAX_SYNC_PARSE_BYTES says otherwise", () => {
+    // Owner value (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values).
+    const env = {
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+      APP_URL: "https://traces.host",
+    };
+    expect(loadConfig(env).service.limits.maxSyncParseBytes).toBe(64 * 1024 * 1024);
+    expect(
+      loadConfig({ ...env, MAX_SYNC_PARSE_BYTES: "1048576" }).service.limits.maxSyncParseBytes,
+    ).toBe(1024 * 1024);
+  });
+
   it("config keeps today's worker concurrency and limits unless overridden (§C5)", () => {
     const base = {
       DATABASE_URL: "postgres://x",
       BUCKET: "b",
       ACCESS_KEY_ID: "a",
       SECRET_ACCESS_KEY: "s",
+      APP_URL: "https://traces.host",
     };
     const today = loadConfig(base);
     expect(today.workerConcurrency).toBe(2);
