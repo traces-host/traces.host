@@ -97,6 +97,8 @@ export class ChatStreamTranslator {
   #finishReason: string | null = null;
   #sawFinish = false;
   #tokens: TokenCounts = { ...ZERO_TOKENS };
+  /** The largest raw usage counts seen so far (see `#addUsage`). */
+  #usage = { prompt: 0, completion: 0, cached: 0 };
   #error: string | null = null;
 
   /**
@@ -123,6 +125,25 @@ export class ChatStreamTranslator {
     return this.#error !== null;
   }
 
+  /**
+   * Usage counts are cumulative, so each raw field keeps the largest value seen: a later chunk
+   * that reports zeros (some proxies repeat an empty usage object) can't erase real usage. The
+   * maxima are taken before the cached split, so one chunk's split can't be counted twice.
+   */
+  #addUsage(u: ChatUsage): void {
+    const cached = nonNegative(u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens);
+    this.#usage = {
+      prompt: Math.max(this.#usage.prompt, nonNegative(u.prompt_tokens)),
+      completion: Math.max(this.#usage.completion, nonNegative(u.completion_tokens)),
+      cached: Math.max(this.#usage.cached, cached),
+    };
+    this.#tokens = chatUsageToTokens({
+      prompt_tokens: this.#usage.prompt,
+      completion_tokens: this.#usage.completion,
+      prompt_tokens_details: { cached_tokens: this.#usage.cached },
+    });
+  }
+
   push(chunk: ChatChunk): AnthropicEvent[] {
     if (this.#finished) return [];
     const out: AnthropicEvent[] = [];
@@ -131,7 +152,7 @@ export class ChatStreamTranslator {
       this.#error = this.#scrub(chunk.error.message || "Upstream error");
       return out;
     }
-    if (chunk.usage) this.#tokens = chatUsageToTokens(chunk.usage);
+    if (chunk.usage) this.#addUsage(chunk.usage);
     const choice = chunk.choices?.[0];
     if (!choice) return out;
     const d = choice.delta;

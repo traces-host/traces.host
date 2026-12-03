@@ -27,6 +27,7 @@ import {
   AffinityStore,
   Cooldowns,
   GlobalSpend,
+  isPermanentWriteError,
   KeyCache,
   KeyTouches,
   RequestRateLimiter,
@@ -107,10 +108,15 @@ export interface Gateway {
   activeRequests(): number;
   /** Resolves once background writes (usage, affinity) have settled. */
   idle(): Promise<void>;
-  /** Writes spooled usage rows now (also runs on a timer after `start()`). */
+  /** Writes the spooled usage rows that are due (also runs on a timer after `start()`). */
   flushUsageSpool(): Promise<void>;
-  /** Stops timers, waits for background writes and flushes key stamps. */
-  close(): Promise<void>;
+  /**
+   * Stops timers, cuts usage-write retries short (rows still failing go to the spool), waits for
+   * background writes, makes a last attempt at every spooled row and flushes key stamps. Once
+   * `signal` aborts it stops waiting and logs what is left, so shutdown fits Railway's draining
+   * window.
+   */
+  close(opts?: { signal?: AbortSignal }): Promise<void>;
   /** Forces the next request to reload the runtime snapshot. */
   invalidateSnapshot(): void;
 }
@@ -183,9 +189,17 @@ export function createGateway(deps: GatewayDeps): Gateway {
       userStates.invalidate(row.userId);
       usageCache.invalidate(row.userId);
     },
+    clock,
     logger,
     config.usageSpoolMax,
+    config.usageSpoolFlushMs,
   );
+  /** Resolves once `close()` starts: pending usage-write retries stop waiting. */
+  let markClosing!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    markClosing = resolve;
+  });
+  let isClosing = false;
   /** Whether the spool is past its fail-closed size, so each crossing logs once. */
   let spoolWarned = false;
 
@@ -321,7 +335,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         snap,
         `unpriced:${model.id}`,
         { model: model.id },
-        "enabled model has no input or output price; not serving it",
+        "enabled model has no input, output or cache read price; not serving it",
       );
     }
     if (!model?.enabled || !isPriced(model)) {
@@ -354,19 +368,28 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
       return errorResponse("inference_disabled", "Free inference is switched off right now");
     }
-    if (spoolOverflowing() || (await overGlobalCap(snap.settings))) {
-      return errorResponse("inference_disabled", "Free inference is paused right now");
+    // A request's worst case (G7) counts against the global caps and the user's limits.
+    const reservation = reservationMicros(body, model);
+    const paused = () => errorResponse("inference_disabled", "Free inference is paused right now");
+    if (spoolOverflowing()) return paused();
+    if (hasGlobalCap(snap.settings)) {
+      await globalSpend.get();
+      if (overGlobalCap(snap.settings, reservation)) return paused();
     }
-    const state = await userStates.get(auth.userId, snap.settings);
+    // Re-loaded if one of the user's requests finished during the wait, so its spend is either
+    // in this state or still reserved below (never in neither).
+    const state = await userStates.getCurrent(auth.userId, snap.settings);
     if (!state || state.banned || state.blocked) {
       return errorResponse("blocked", "Inference is not available for this account");
     }
+    // No await from here to `reservations.add`, so two requests can't both pass on the same
+    // headroom. The global caps are checked again: other users' requests were admitted while
+    // this one waited for its state.
+    if (overGlobalCap(snap.settings, reservation)) return paused();
     const nowMs = startedAt.getTime();
     // Limits are reserved, not just checked (BETA_READINESS_PLAN.md G7): the user's other
     // admitted requests count at their worst case until their usage is written, and spooled
-    // rows (G5) until they reach the database. No await from here to `reservations.add`, so two
-    // requests can't both pass on the same headroom.
-    const reservation = reservationMicros(body, model);
+    // rows (G5) until they reach the database.
     const pending = reservations.reserved(auth.userId) + spool.pendingMicros(auth.userId);
     // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while it covers this
     // request and everything pending, the windows don't gate it. Recording takes the cost from
@@ -377,10 +400,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
       const w = state.windows[kind];
       // The cached state can outlive its window; an elapsed window has nothing spent.
       const live = w.resetsAt !== null && w.resetsAt.getTime() > nowMs;
-      // Credit pays first, so only what it can't cover lands on the window. One request may
-      // still overshoot the limit (it is checked before, not after, this request's cost).
-      const spent = (live ? w.spentMicros : 0) + Math.max(0, pending - state.creditMicros);
-      if (limit !== null && spent >= limit) {
+      // Credit pays first, so only what it can't cover lands on the window. This request counts
+      // at its worst case, so it is refused when that doesn't fit in what is left: a nearly
+      // spent window can't admit one more maximal request.
+      const spent =
+        (live ? w.spentMicros : 0) + Math.max(0, pending + reservation - state.creditMicros);
+      if (limit !== null && spent > limit) {
         return errorResponse(
           "limit_reached",
           kind === "5h" ? "5-hour usage limit reached" : "Weekly usage limit reached",
@@ -409,15 +434,24 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
   }
 
+  function hasGlobalCap(settings: InferenceSnapshot["settings"]): boolean {
+    return settings.globalLimitHourMicros !== null || settings.globalLimitDayMicros !== null;
+  }
+
   /**
-   * Whether recorded spend over the last hour or day has reached its global cap (G3). Logs an
-   * error when a window first passes 80% of its cap; the pause lifts as the window rolls.
+   * Whether spend over the last hour or day, counting every in-flight request at its worst case
+   * (G7) and then this one (`reservation`), would pass its global cap (G3). Synchronous: the
+   * totals come from the last `globalSpend.get()`, which the caller awaits first. Logs an error
+   * when a window first passes 80% of its cap; the pause lifts as the window rolls.
    */
-  async function overGlobalCap(settings: InferenceSnapshot["settings"]): Promise<boolean> {
+  function overGlobalCap(settings: InferenceSnapshot["settings"], reservation: number): boolean {
     const caps = { hour: settings.globalLimitHourMicros, day: settings.globalLimitDayMicros };
     if (caps.hour === null && caps.day === null) return false;
-    const spend = await globalSpend.get();
-    const spent = { hour: spend.hourMicros, day: spend.dayMicros };
+    const spend = globalSpend.peek();
+    // No totals yet means the first read failed, and `get()` threw; refuse rather than guess.
+    if (!spend) return true;
+    const inFlight = reservations.total();
+    const spent = { hour: spend.hourMicros + inFlight, day: spend.dayMicros + inFlight };
     let over = false;
     for (const w of ["hour", "day"] as const) {
       const cap = caps[w];
@@ -425,12 +459,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
       const high = spent[w] >= cap * 0.8;
       if (high && !capWarned[w]) {
         logger.error(
-          { window: w, spentMicros: spent[w], capMicros: cap },
+          { window: w, spentMicros: spent[w], inFlightMicros: inFlight, capMicros: cap },
           "global inference spend passed 80% of its cap",
         );
       }
       capWarned[w] = high;
-      if (spent[w] >= cap) over = true;
+      if (spent[w] + reservation > cap) over = true;
     }
     return over;
   }
@@ -530,19 +564,42 @@ export function createGateway(deps: GatewayDeps): Gateway {
   /**
    * Writes one usage row, retrying after each of `usageRetryDelaysMs`; the request id makes a
    * retry of a write that did commit a no-op. When every attempt fails the row goes to the spool
-   * (BETA_READINESS_PLAN.md G5). Never throws.
+   * (BETA_READINESS_PLAN.md G5); once `close()` has started, the first failure does. A row that
+   * can never be written (e.g. the user was deleted mid-request) is dropped and logged at error
+   * level instead of being retried or spooled. Never throws.
    */
   async function writeUsage(row: RecordUsageInput): Promise<void> {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= config.usageRetryDelaysMs.length; attempt++) {
       if (attempt > 0) {
-        await new Promise((r) => setTimeout(r, config.usageRetryDelaysMs[attempt - 1]));
+        if (isClosing) break;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          new Promise((r) => {
+            timer = setTimeout(r, config.usageRetryDelaysMs[attempt - 1]);
+          }),
+          closing,
+        ]);
+        clearTimeout(timer);
+        if (isClosing) break;
       }
       try {
         await runtime.recordUsage(row);
         return;
       } catch (err) {
         lastErr = err;
+        if (isPermanentWriteError(err)) {
+          logger.error(
+            {
+              err,
+              userId: row.userId,
+              requestId: row.requestId,
+              costMicros: row.costMicros,
+            },
+            "usage row can never be written; dropped",
+          );
+          return;
+        }
       }
     }
     const kept = spool.add(row);
@@ -645,7 +702,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
         signal,
         config.upstreamHeadersTimeoutMs,
       );
-      if (r.kind === "aborted") return clientGone(done, last, attempts);
+      if (r.kind === "aborted") {
+        if (!r.dispatched) return clientGone(done, last, attempts);
+        return clientGoneAfterDispatch(a.body, done, target, attempts);
+      }
       if (r.kind === "timeout" || r.kind === "network") {
         logger.warn(
           { ...log, reason: r.kind, err: r.kind === "network" ? r.error : undefined },
@@ -711,12 +771,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.error({ ...log, httpStatus: status }, "upstream key out of credit; failing over");
         continue;
       }
-      if (status === 403) {
-        cooldowns.set(target.key.id, COOLDOWN_FAILURE_MS);
-        logger.warn({ ...log, httpStatus: status }, "upstream refused the request; failing over");
-        continue;
-      }
-      if (status === 404 && isUnknownModel(detail, target.route)) {
+      if (status === 404 && isUnknownModel(detail)) {
         // The provider doesn't serve this upstream model (retired or misnamed): bench the route.
         discard(res);
         cooldowns.set(routeCooldownKey(model.id, target.provider.id), COOLDOWN_UNAVAILABLE_MS);
@@ -729,9 +784,11 @@ export function createGateway(deps: GatewayDeps): Gateway {
         continue;
       }
 
-      // Any other 4xx is about the request itself (too long, bad parameter): another key or
-      // provider would say the same, so the upstream's message goes back to the agent, scrubbed
-      // of the upstream model name, hosts and request ids.
+      // Any other 4xx is about the request itself (too long, bad parameter, a moderation block):
+      // another key or provider would say the same, so the upstream's message goes back to the
+      // agent, scrubbed of the upstream model name, hosts and request ids. Not failing over keeps
+      // a flagged prompt off the other keys (and their accounts), and no cooldown means one
+      // user's requests can't take keys out of service for everyone (G15).
       const message = detail ? detail.message : await upstreamErrorMessage(res);
       done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
       return errorResponse(
@@ -757,9 +814,43 @@ export function createGateway(deps: GatewayDeps): Gateway {
       : errorResponse("upstream_error", "The model provider failed. Try again shortly.");
   }
 
+  /**
+   * The client left before this attempt was sent: the request never left the gateway, so it
+   * isn't billed (BETA_READINESS_PLAN.md decision 2).
+   */
   function clientGone(done: (o: Outcome) => void, target: Target | null, attempts: number) {
     done({ status: "aborted", httpStatus: null, tokens: ZERO_TOKENS, target, attempts });
     // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    return new Response(null, { status: 499 });
+  }
+
+  /**
+   * The client left after the upstream request was sent but before its headers arrived. The
+   * prompt was already dispatched and the provider may well bill it, so the estimated input is
+   * billed (as for any request that didn't complete, G2); nothing was generated for the client.
+   */
+  function clientGoneAfterDispatch(
+    body: AnthropicRequest,
+    done: (o: Outcome) => void,
+    target: Target,
+    attempts: number,
+  ) {
+    const { tokens, estimated } = settleUsage({
+      reported: ZERO_TOKENS,
+      ok: false,
+      distrustZeroUsage: true,
+      estimateInput: () => estimateInputTokens(body),
+      meteredOutput: 0,
+    });
+    done({
+      status: "aborted",
+      httpStatus: null,
+      tokens,
+      reported: ZERO_TOKENS,
+      estimated,
+      target,
+      attempts,
+    });
     return new Response(null, { status: 499 });
   }
 
@@ -897,13 +988,29 @@ export function createGateway(deps: GatewayDeps): Gateway {
     },
     idle,
     flushUsageSpool: () => spool.flush(),
-    async close() {
+    async close(opts = {}) {
       if (flushTimer) clearInterval(flushTimer);
       if (spoolTimer) clearInterval(spoolTimer);
       flushTimer = null;
       spoolTimer = null;
-      await idle();
-      await spool.flush();
+      isClosing = true;
+      markClosing();
+      const { signal } = opts;
+      const stopped = signal
+        ? new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          })
+        : null;
+      const bounded = (p: Promise<unknown>) => (stopped ? Promise.race([p, stopped]) : p);
+      await bounded(idle());
+      if (background.size > 0) {
+        logger.error(
+          { writes: background.size },
+          "shutdown deadline reached with usage writes still running",
+        );
+      }
+      await bounded(spool.flush({ force: true, signal }));
       if (spool.size > 0) {
         const micros = spool.pending.reduce((n, r) => n + r.costMicros, 0);
         logger.error(
@@ -911,7 +1018,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
           "usage rows still unwritten at shutdown; they are lost",
         );
       }
-      await touches.flush();
+      await bounded(touches.flush());
     },
     invalidateSnapshot() {
       snapshots.invalidate();

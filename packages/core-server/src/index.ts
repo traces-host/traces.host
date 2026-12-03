@@ -218,6 +218,7 @@ export {
   type ProviderInput,
   type RecordUsageInput,
   type RouteInput,
+  routeIsPriced,
   type SettingsPatch,
   type TokenCounts,
   type UserInferenceState,

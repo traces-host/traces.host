@@ -243,7 +243,7 @@ export default async function AdminInferencePage({ searchParams }: Props) {
       <SettingsSection
         id="models"
         title="Models"
-        description="The catalog Traces Code shows. A model is offered when it is enabled, has non-zero input and output prices, and has an enabled route to an enabled provider. Enabling a model or a route needs those prices first."
+        description="The catalog Traces Code shows. A model is offered when it is enabled, has non-zero input, output and cache read prices, and has an enabled route to an enabled provider. A route to an Anthropic-format provider also needs a cache write price. Enabling a model or a route needs those prices first."
       >
         <div>
           <NewModelButton />

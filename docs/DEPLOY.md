@@ -93,7 +93,9 @@ backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
   - Start: `node apps/gateway/dist/index.js`, listening on `$PORT`.
   - Healthcheck: `GET /healthz` (60 s timeout). It does not touch the database.
   - On SIGTERM it stops accepting connections, gives in-flight streams 60 s, records their
-    usage and flushes key stamps; `drainingSeconds: 75` leaves room for that.
+    usage (a last attempt at any spooled rows included) and flushes key stamps by 68 s, and exits
+    by 73 s whatever is left, logging what it couldn't write; `drainingSeconds: 75` leaves room
+    for that.
   - It needs Postgres but not the bucket, and runs no migrations (`web` does).
   - One replica: the per-user in-flight cap is held in process memory.
 - **`errors`** ([apps/errors](../apps/errors/README.md), see [Error tracker](#error-tracker))
@@ -355,7 +357,9 @@ an admin turns it on.
       e.g. `https://api.anthropic.com/v1` or an OpenAI-compatible `https://…/v1`. Add one or
       more API keys; only the last four characters are ever shown again.
    2. **Models:** create the public catalog entries with their USD prices per 1M tokens (input,
-      output, cache read, cache write) and capabilities. Mark one as the default.
+      output, cache read, cache write) and capabilities. Mark one as the default. A model is
+      served only with non-zero input, output and cache read prices, and a route to an
+      `anthropic`-format provider also needs a cache write price.
    3. **Routes:** for each model, add the providers that serve it with the upstream model name.
       Lower priority wins; weight splits traffic within a priority tier.
    4. **Settings:** set the default 5-hour and weekly limits and the per-user concurrency cap,
