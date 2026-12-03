@@ -213,9 +213,10 @@ export const IP_RATE_LIMITS = {
   convert: null as BucketSpec | null,
   /**
    * Reports from visitors who aren't signed in, W8: checked in process first (limitByIpLocal),
-   * then in Postgres (limitByIp), on top of `report`, which applies to every report.
+   * then in Postgres (limitByIp), on top of `report`, which applies to every report. 10 per day
+   * per IP (owner value, approved 2026-12-02).
    */
-  reportAnon: null as BucketSpec | null,
+  reportAnon: { capacity: 10, refillPerSec: 10 / 86_400 } as BucketSpec | null,
   // In-process buckets (limitByIpLocal), W2.
   /** GET /traces (search). */
   search: null as BucketSpec | null,
