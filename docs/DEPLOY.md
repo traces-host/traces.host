@@ -231,6 +231,26 @@ so a job never waits for a connection. With one replica each that is 42, doubled
 deploy overlap. Adding web replicas or raising a concurrency adds to it; check the sum before
 you do. `errors` uses its own database.
 
+**Bucket timeouts (optional, per service).** Every bucket call has a connection timeout (5 s), a
+request timeout from sending to the response headers (web 15 s, worker 60 s), an idle-socket
+timeout that also bounds a download's body (30 s), and 3 attempts
+(`S3_TIMEOUT_PROFILES` in `packages/core-server/src/storage/s3.ts`). `S3_CONNECTION_TIMEOUT_MS`,
+`S3_REQUEST_TIMEOUT_MS`, `S3_SOCKET_TIMEOUT_MS` and `S3_MAX_ATTEMPTS` override them for the service
+they are set on; add them to that service's `env` in the file. A timed-out call fails with
+`TimeoutError` in the logs.
+
+**What `/api/health` checks.** Web's healthcheck fails (and the previous deploy keeps serving)
+when a setting is malformed. On Railway (`RAILWAY_ENVIRONMENT` or `RAILWAY_ENVIRONMENT_NAME` is
+set) it also requires:
+
+- `APP_URL` set and not a localhost or loopback address (the worker checks this at start too);
+- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (`pk_test_` or `pk_live_`), `CLERK_SECRET_KEY` (`sk_test_`
+  or `sk_live_`) and `CLERK_WEBHOOK_SIGNING_SECRET` (`whsec_`) all set;
+- in the `production` environment, live Clerk keys (`pk_live_`, `sk_live_`);
+- `MIN_CLI_VERSION`, `MIN_REDACTOR_VERSION` and `MIN_AGENT_VERSION` as semver versions (everywhere).
+
+Error messages name the variable, never its value.
+
 ## First-time setup
 
 Needs the Railway CLI (5.42.1 or newer for the file; `scripts/railway-apply.mjs` also needs
@@ -444,6 +464,10 @@ The same steps with `--environment production`, plus:
   Run step 3 (`railway domain --service web`) for that environment and redeploy. A custom domain
   fills `RAILWAY_PUBLIC_DOMAIN` only once its DNS is verified. The worker fails at start for the
   same reason.
+- **`web` healthcheck fails with HTTP 503 and the logs say `Invalid web environment
+  configuration` or `Invalid environment configuration`:** the lines after it name each bad
+  variable (see [What `/api/health` checks](#variables)). Fix it on Railway; the previous
+  deploy keeps serving until then.
 - **`web` healthcheck fails with HTTP 500 and the logs say `Clerk keys are missing`:** set the
   hand-managed Clerk variables (step 4) in that environment. The Clerk middleware runs on
   `/api/health` too, so no request succeeds without them.
