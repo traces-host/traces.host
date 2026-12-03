@@ -10,6 +10,7 @@ import type {
   InferenceSnapshot,
   KeyMeta,
   Logger,
+  RecordUsageInput,
   UserInferenceState,
 } from "@traces-host/core-server";
 
@@ -393,5 +394,64 @@ export class GlobalSpend {
       this.#loading = null;
     });
     return this.#loading;
+  }
+}
+
+/**
+ * Usage rows whose write failed after every retry (docs/plans/BETA_READINESS_PLAN.md G5), kept in
+ * memory and written again by `flush` (on a timer and at shutdown). Each row carries its request
+ * id, so a row whose "failed" write did commit is not charged twice. At most `max` rows; a row
+ * that doesn't fit is refused (the caller logs it as lost).
+ */
+export class UsageSpool {
+  #rows: RecordUsageInput[] = [];
+  #flushing: Promise<void> | null = null;
+
+  constructor(
+    private readonly write: (row: RecordUsageInput) => Promise<unknown>,
+    private readonly logger: Logger,
+    private readonly max: number,
+  ) {}
+
+  get size(): number {
+    return this.#rows.length;
+  }
+
+  /** Cost of a user's spooled rows, not yet visible to the database (G7 counts it). */
+  pendingMicros(userId: string): number {
+    let n = 0;
+    for (const r of this.#rows) if (r.userId === userId) n += r.costMicros;
+    return n;
+  }
+
+  /** False when the spool is full and the row was not kept. */
+  add(row: RecordUsageInput): boolean {
+    if (this.#rows.length >= this.max) return false;
+    this.#rows.push(row);
+    return true;
+  }
+
+  /** Writes rows oldest first, stopping at the first failure (the database is still down). */
+  flush(): Promise<void> {
+    this.#flushing ??= (async () => {
+      while (this.#rows.length > 0) {
+        const row = this.#rows[0]!;
+        try {
+          await this.write(row);
+        } catch (err) {
+          this.logger.warn({ err, spooled: this.#rows.length }, "spooled usage write failed");
+          return;
+        }
+        this.#rows.shift();
+      }
+    })().finally(() => {
+      this.#flushing = null;
+    });
+    return this.#flushing;
+  }
+
+  /** The rows still unwritten (for the shutdown log). */
+  get pending(): readonly RecordUsageInput[] {
+    return this.#rows;
   }
 }

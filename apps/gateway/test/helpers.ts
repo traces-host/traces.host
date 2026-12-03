@@ -7,7 +7,7 @@ import { mintToken, sessionKey, signedHeaders } from "@traces-host/agent-protoco
 import { schema, silentLogger } from "@traces-host/core-server";
 import { createTestContext, createUser, type TestContext } from "@traces-host/core-server/testing";
 import { type GatewayConfig, gatewayConfig } from "../src/config.js";
-import { createGateway, type Gateway } from "../src/gateway.js";
+import { createGateway, type Gateway, type GatewayRuntime } from "../src/gateway.js";
 
 export const SECRET = "test-agent-token-secret-0123456789abcdef";
 export const CLIENT_VERSION = "1.2.0";
@@ -200,7 +200,13 @@ export interface CallOptions {
   bodyStream?: ReadableStream<Uint8Array>;
 }
 
-export async function createHarness(config: Partial<GatewayConfig> = {}): Promise<Harness> {
+export async function createHarness(
+  config: Partial<GatewayConfig> = {},
+  opts: {
+    /** Wraps the PGlite runtime the gateway uses (e.g. to make usage writes fail). */
+    runtime?: (base: GatewayRuntime) => GatewayRuntime;
+  } = {},
+): Promise<Harness> {
   const t = await createTestContext();
   const adminRow = await createUser(t, "root", { admin: true });
   const user = await createUser(t, "alice");
@@ -208,7 +214,7 @@ export async function createHarness(config: Partial<GatewayConfig> = {}): Promis
   const upstream = new FakeUpstream();
   let ids = 0;
   const gw = createGateway({
-    runtime: t.services.inference,
+    runtime: opts.runtime ? opts.runtime(t.services.inference) : t.services.inference,
     clock: t.clock,
     fetch: upstream.fetch,
     config: gatewayConfig({ tokenSecret: SECRET, minAgentVersion: MIN_VERSION, ...config }),

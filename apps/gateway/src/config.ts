@@ -45,6 +45,14 @@ export interface GatewayConfig {
   keyTouchFlushMs: number;
   /** How often the global spend totals (hour and day) are re-read from the database. */
   globalSpendRefreshMs: number;
+  /** Waits before each retry of a failed usage write (BETA_READINESS_PLAN.md G5). */
+  usageRetryDelaysMs: readonly number[];
+  /** Usage rows kept in memory after their retries failed; past this, new ones are lost. */
+  usageSpoolMax: number;
+  /** Above this many spooled rows the gateway refuses new requests (`inference_disabled`). */
+  usageSpoolFailClosedAt: number;
+  /** How often spooled usage rows are written again. */
+  usageSpoolFlushMs: number;
 }
 
 export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAgentVersion"> = {
@@ -61,6 +69,10 @@ export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAge
   affinityTouchIntervalMs: 10 * 60_000,
   keyTouchFlushMs: 60_000,
   globalSpendRefreshMs: 30_000,
+  usageRetryDelaysMs: [500, 2_000, 8_000],
+  usageSpoolMax: 10_000,
+  usageSpoolFailClosedAt: 1_000,
+  usageSpoolFlushMs: 5_000,
 };
 
 export function gatewayConfig(

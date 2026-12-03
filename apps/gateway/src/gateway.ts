@@ -17,6 +17,7 @@ import {
   inferenceBlocker,
   isPriced,
   type Logger,
+  type RecordUsageInput,
   schema,
   type TokenCounts,
   WINDOW_KINDS,
@@ -31,6 +32,7 @@ import {
   RequestRateLimiter,
   SnapshotCache,
   TtlCache,
+  UsageSpool,
   UserStateCache,
 } from "./caches.js";
 import type { GatewayConfig } from "./config.js";
@@ -104,6 +106,8 @@ export interface Gateway {
   activeRequests(): number;
   /** Resolves once background writes (usage, affinity) have settled. */
   idle(): Promise<void>;
+  /** Writes spooled usage rows now (also runs on a timer after `start()`). */
+  flushUsageSpool(): Promise<void>;
   /** Stops timers, waits for background writes and flushes key stamps. */
   close(): Promise<void>;
   /** Forces the next request to reload the runtime snapshot. */
@@ -170,6 +174,18 @@ export function createGateway(deps: GatewayDeps): Gateway {
   const usageCache = new TtlCache<UsageResponse | null>(clock, config.usageCacheTtlMs);
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
+  let spoolTimer: ReturnType<typeof setInterval> | null = null;
+  const spool = new UsageSpool(
+    async (row) => {
+      await runtime.recordUsage(row);
+      userStates.invalidate(row.userId);
+      usageCache.invalidate(row.userId);
+    },
+    logger,
+    config.usageSpoolMax,
+  );
+  /** Whether the spool is past its fail-closed size, so each crossing logs once. */
+  let spoolWarned = false;
 
   /** Logs a configuration problem at error level once per snapshot. */
   function logProblemOnce(snap: InferenceSnapshot, key: string, fields: object, msg: string) {
@@ -336,7 +352,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
       return errorResponse("inference_disabled", "Free inference is switched off right now");
     }
-    if (await overGlobalCap(snap.settings)) {
+    if (spoolOverflowing() || (await overGlobalCap(snap.settings))) {
       return errorResponse("inference_disabled", "Free inference is paused right now");
     }
     const state = await userStates.get(auth.userId, snap.settings);
@@ -364,7 +380,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
 
     slot.kept = true;
-    const done = finisher({ auth, model, startedAt, slot });
+    const done = finisher({ auth, model, startedAt, slot, requestId: randomUUID() });
     try {
       return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
@@ -420,6 +436,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
     model: schema.InferenceModelRow;
     startedAt: Date;
     slot: Slot;
+    requestId: string;
   }) {
     let finished = false;
     return (o: Outcome) => {
@@ -461,29 +478,72 @@ export function createGateway(deps: GatewayDeps): Gateway {
         usageCache.invalidate(r.auth.userId);
       };
       track(
-        runtime
-          .recordUsage({
-            userId: r.auth.userId,
-            modelId: r.model.id,
-            providerId: o.target?.provider.id ?? null,
-            keyId: o.target?.key.id ?? null,
-            sessionKey: r.auth.session || null,
-            ...o.tokens,
-            costMicros: cost,
-            estimated: o.estimated ?? false,
-            reported: o.estimated ? o.reported : undefined,
-            status: o.status,
-            httpStatus: o.httpStatus,
-            durationMs,
-            startedAt: r.startedAt,
-          })
-          // Counted locally once the row is written (or the write failed), so the global caps
-          // see it before the next database read.
+        writeUsage({
+          requestId: r.requestId,
+          userId: r.auth.userId,
+          modelId: r.model.id,
+          providerId: o.target?.provider.id ?? null,
+          keyId: o.target?.key.id ?? null,
+          sessionKey: r.auth.session || null,
+          ...o.tokens,
+          costMicros: cost,
+          estimated: o.estimated ?? false,
+          reported: o.estimated ? o.reported : undefined,
+          status: o.status,
+          httpStatus: o.httpStatus,
+          durationMs,
+          startedAt: r.startedAt,
+        })
+          // Counted locally once the row is written (or spooled), so the global caps see it
+          // before the next database read.
           .finally(() => globalSpend.add(cost))
           .finally(release),
         "recording usage",
       );
     };
+  }
+
+  /**
+   * Writes one usage row, retrying after each of `usageRetryDelaysMs`; the request id makes a
+   * retry of a write that did commit a no-op. When every attempt fails the row goes to the spool
+   * (BETA_READINESS_PLAN.md G5). Never throws.
+   */
+  async function writeUsage(row: RecordUsageInput): Promise<void> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= config.usageRetryDelaysMs.length; attempt++) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, config.usageRetryDelaysMs[attempt - 1]));
+      }
+      try {
+        await runtime.recordUsage(row);
+        return;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    const kept = spool.add(row);
+    logger.error(
+      {
+        err: lastErr,
+        userId: row.userId,
+        requestId: row.requestId,
+        costMicros: row.costMicros,
+        spooled: spool.size,
+      },
+      kept
+        ? "usage write failed; spooled for later"
+        : "usage write failed and the spool is full; row lost",
+    );
+  }
+
+  /** Too much unrecorded spend to keep serving: admission can't see it (G5). */
+  function spoolOverflowing(): boolean {
+    const over = spool.size > config.usageSpoolFailClosedAt;
+    if (over && !spoolWarned) {
+      logger.error({ spooled: spool.size }, "usage spool is over its limit; pausing inference");
+    }
+    spoolWarned = over;
+    return over;
   }
 
   async function dispatch(a: {
@@ -787,6 +847,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
       if (flushTimer) return;
       flushTimer = setInterval(() => void touches.flush(), config.keyTouchFlushMs);
       flushTimer.unref?.();
+      spoolTimer = setInterval(() => void spool.flush(), config.usageSpoolFlushMs);
+      spoolTimer.unref?.();
     },
     activeRequests() {
       let n = 0;
@@ -794,10 +856,21 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return n;
     },
     idle,
+    flushUsageSpool: () => spool.flush(),
     async close() {
       if (flushTimer) clearInterval(flushTimer);
+      if (spoolTimer) clearInterval(spoolTimer);
       flushTimer = null;
+      spoolTimer = null;
       await idle();
+      await spool.flush();
+      if (spool.size > 0) {
+        const micros = spool.pending.reduce((n, r) => n + r.costMicros, 0);
+        logger.error(
+          { rows: spool.size, costMicros: micros },
+          "usage rows still unwritten at shutdown; they are lost",
+        );
+      }
       await touches.flush();
     },
     invalidateSnapshot() {
