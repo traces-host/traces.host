@@ -14,18 +14,23 @@ describe("bundled price data", () => {
   it("is large, well-formed and has no negative or non-finite prices", () => {
     expect(PRICE_ROWS.length).toBeGreaterThan(5_000);
     const nums = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    // One assertion over every row: an expect per field (tens of thousands) timed out on busy CI
+    // runners, and the list names the bad rows.
+    const bad: string[] = [];
     for (const r of PRICE_ROWS) {
       const e = rowToEntry(r);
-      expect(e.provider).toMatch(/^[a-z0-9.-]+$/);
-      expect(e.id.length).toBeGreaterThan(0);
-      expect(nums(e.input) && nums(e.output)).toBe(true);
-      for (const v of [e.cacheRead, e.cacheWrite, e.reasoning])
-        expect(v === null || nums(v)).toBe(true);
-      for (const t of e.tiers) {
-        expect(Number.isInteger(t.above) && t.above > 0).toBe(true);
-        expect(nums(t.input) && nums(t.output)).toBe(true);
-      }
+      const ok =
+        /^[a-z0-9.-]+$/.test(e.provider) &&
+        e.id.length > 0 &&
+        nums(e.input) &&
+        nums(e.output) &&
+        [e.cacheRead, e.cacheWrite, e.reasoning].every((v) => v === null || nums(v)) &&
+        e.tiers.every(
+          (t) => Number.isInteger(t.above) && t.above > 0 && nums(t.input) && nums(t.output),
+        );
+      if (!ok) bad.push(`${e.provider}/${e.id}`);
     }
+    expect(bad).toEqual([]);
   });
 
   it("records its provenance", () => {
