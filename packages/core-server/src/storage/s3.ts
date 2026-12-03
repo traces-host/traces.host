@@ -15,6 +15,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type {
   BlobHead,
   BlobStore,
+  FailedBlobDelete,
   ListedBlob,
   PresignedPut,
   PresignGetOptions,
@@ -269,6 +270,39 @@ export class S3BlobStore implements BlobStore {
       if (failed.length > 0)
         throw new Error(`Failed to delete ${failed.length} objects (first: ${failed[0]?.Key})`);
     }
+  }
+
+  async deleteManyBestEffort(keys: string[]): Promise<{ failed: FailedBlobDelete[] }> {
+    const unique = [...new Set(keys)];
+    const failed: FailedBlobDelete[] = [];
+    for (let i = 0; i < unique.length; i += 1000) {
+      const batch = unique.slice(i, i + 1000);
+      try {
+        const res = await this.#send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+          }),
+        );
+        const errors = (res.Errors ?? []).filter((e) => e.Code !== "NoSuchKey");
+        const unattributed = errors.find((e) => !e.Key || !batch.includes(e.Key));
+        if (unattributed) {
+          // An error the store didn't tie to one of our keys: nothing in the batch is confirmed.
+          const error = `${unattributed.Code ?? "Error"}: ${unattributed.Message ?? "delete failed"}`;
+          for (const key of batch) failed.push({ key, error });
+          continue;
+        }
+        for (const e of errors)
+          failed.push({
+            key: e.Key!,
+            error: `${e.Code ?? "Error"}: ${e.Message ?? "delete failed"}`,
+          });
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        for (const key of batch) failed.push({ key, error });
+      }
+    }
+    return { failed };
   }
 
   async list(prefix: string): Promise<ListedBlob[]> {

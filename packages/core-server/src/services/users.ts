@@ -22,7 +22,8 @@ import { JOB_NAMES } from "../queue/jobs.js";
 import { canUserVote } from "../ranking/eligibility.js";
 import type { RankingService } from "../ranking/service.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { deleteBlobsQuietly, invalidateExportsForTraces, writeAudit } from "./shared.js";
+import { enqueueBlobDeletes, flushBlobDeletes } from "./blob-outbox.js";
+import { invalidateExportsForTraces, writeAudit } from "./shared.js";
 
 // ---- Clerk webhook payloads (only the fields we use; everything else passes through) ----
 
@@ -264,13 +265,9 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
       .from(traces)
       .where(eq(traces.userId, userId));
     const traceIds = ownTraces.map((t) => t.id);
-    const pendingUploads = await db
-      .select({ blobKey: uploads.blobKey })
-      .from(uploads)
-      .where(eq(uploads.userId, userId));
-    const blobKeysToDelete: string[] = pendingUploads.map((u) => u.blobKey);
 
-    await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
+      const blobKeysToDelete: string[] = [];
       const votes = await tx
         .delete(traceVotes)
         .where(eq(traceVotes.userId, userId))
@@ -324,19 +321,29 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
         .update(auditLog)
         .set({ details: sql`${auditLog.details} - 'githubId' - 'voterId'` })
         .where(and(eq(auditLog.targetType, "user"), eq(auditLog.targetId, userId)));
+      // Read just before the delete, which cascades to the account's uploads and traces.
+      const pendingUploads = await tx
+        .select({ blobKey: uploads.blobKey })
+        .from(uploads)
+        .where(eq(uploads.userId, userId));
+      const doomed = await tx
+        .select({ id: traces.id })
+        .from(traces)
+        .where(eq(traces.userId, userId));
       await tx.delete(users).where(eq(users.id, userId));
+      // Every revision and converted copy lives under traces/<id>/. The deletions are owed from
+      // the moment the account is gone and retried until the bucket confirms them (§C4).
+      return enqueueBlobDeletes(
+        tx,
+        [
+          ...blobKeysToDelete,
+          ...pendingUploads.map((u) => u.blobKey),
+          ...doomed.map((t) => ({ key: blobKeys.tracePrefix(t.id), isPrefix: true })),
+        ],
+        { reason: "user_deleted", now },
+      );
     });
-
-    // Blobs after commit: every revision and converted copy lives under traces/<id>/.
-    for (const id of traceIds) {
-      try {
-        const listed = await ctx.blobs.list(blobKeys.tracePrefix(id));
-        blobKeysToDelete.push(...listed.map((b) => b.key));
-      } catch (err) {
-        ctx.logger?.error({ err, traceId: id }, "listing trace blobs failed");
-      }
-    }
-    await deleteBlobsQuietly(ctx, blobKeysToDelete);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /**

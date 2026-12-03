@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -26,6 +27,11 @@ import {
   schema,
   toApiError,
 } from "../src/index.js";
+import {
+  blobDeleteBackoffMs,
+  drainBlobDeletes,
+  enqueueBlobDeletes,
+} from "../src/services/blob-outbox.js";
 import { blobKeys } from "../src/storage/blob-store.js";
 import { resolveS3Timeouts, S3_TIMEOUT_PROFILES } from "../src/storage/s3.js";
 import {
@@ -157,6 +163,144 @@ describe("cleanup", () => {
   });
 });
 
+describe("blob deletion outbox", () => {
+  let t: TestContext;
+  beforeEach(async () => {
+    t = await createTestContext();
+  });
+  afterEach(async () => {
+    await t.close();
+  });
+  const outbox = () => t.db.select().from(schema.pendingBlobDeletes);
+
+  it("a failing delete doesn't stop later cleanup steps, and nothing is forgotten", async () => {
+    const ada = await createUser(t, "ada");
+    const tr = await uploadTrace(t, ada.id, makeTrace(), { publish: true });
+    const e = await t.services.exports.createExport(
+      { userId: ada.id, role: "user" },
+      { filter: {} },
+    );
+    await t.drain();
+    // A superseded revision whose blob is still there (step 5 uses a throwing deleteMany).
+    await t.blobs.put(blobKeys.traceRevision(tr.traceId, 0), "old");
+    await t.db.insert(schema.traceRevisions).values({
+      traceId: tr.traceId,
+      revision: 0,
+      blobKey: blobKeys.traceRevision(tr.traceId, 0),
+      contentSha256: "x",
+      sizeBytes: 3,
+      source: "upload",
+      supersededAt: t.clock.now(),
+    });
+    // Rows only later steps remove.
+    await t.db
+      .insert(schema.rateLimits)
+      .values({ key: "stale", tokens: 1, updatedAt: new Date("2026-01-01T00:00:00Z") });
+
+    t.blobs.failDeletes = () => true;
+    t.clock.advanceHours(25);
+    const report = await t.services.cleanup.run();
+    expect(report.failedSteps).toEqual(["superseded-revisions"]);
+    expect(report).toMatchObject({ expiredExports: 1, staleRateLimits: 1 });
+    // The export's zip is still there, so its row keeps pointing at it for the next run.
+    const exportRow = async () =>
+      (await t.db.select().from(schema.exportsTable).where(eq(schema.exportsTable.id, e.id)))[0];
+    expect((await exportRow())?.blobKey).toBe(blobKeys.export(e.id));
+    expect(t.blobs.keys()).toContain(blobKeys.export(e.id));
+
+    t.blobs.failDeletes = null;
+    const recovered = await t.services.cleanup.run();
+    expect(recovered).toMatchObject({ failedSteps: [], supersededRevisions: 1 });
+    expect((await exportRow())?.blobKey).toBeNull();
+    expect(t.blobs.keys()).toEqual([await revisionBlobKey(t, tr.traceId, 1)]);
+  });
+
+  it("the cleanup job doesn't throw when a step does", async () => {
+    t.blobs.list = () => Promise.reject(new Error("bucket unreachable"));
+    t.clock.advanceHours(25);
+    const report = await t.services.cleanup.run();
+    expect(report.failedSteps).toEqual(["orphan-incoming"]);
+  });
+
+  it("retries a failed deletion with exponential backoff until the bucket confirms it", async () => {
+    const ada = await createUser(t, "ada");
+    const tr = await uploadTrace(t, ada.id, makeTrace(), { publish: true });
+    t.blobs.failDeletes = (k) => k.startsWith(`traces/${tr.traceId}/`);
+    await t.services.traces.delete(tr.traceId, { userId: ada.id, role: "user" });
+    expect(t.blobs.keys().some((k) => k.startsWith(`traces/${tr.traceId}/`))).toBe(true);
+    const start = t.clock.now().getTime();
+    const [row] = await outbox();
+    expect(row).toMatchObject({
+      key: `traces/${tr.traceId}/`,
+      isPrefix: true,
+      reason: "trace_deleted",
+      attempts: 1,
+    });
+    // The in-process attempt failed once: the next try is 2^1 minutes away.
+    expect(row!.nextAttemptAt.getTime() - start).toBe(2 * 60_000);
+    expect(row!.lastError).toContain("simulated delete failure");
+
+    // Not due yet: nothing is claimed.
+    expect(await drainBlobDeletes(t.ctx)).toEqual({ deleted: 0, failed: 0 });
+    t.clock.advance(2 * 60_000);
+    expect(await drainBlobDeletes(t.ctx)).toEqual({ deleted: 0, failed: 1 });
+    const [again] = await outbox();
+    expect(again!.attempts).toBe(2);
+    expect(again!.nextAttemptAt.getTime() - t.clock.now().getTime()).toBe(4 * 60_000);
+    // A claimed row is rescheduled when it is claimed, so an overlapping run skips it.
+    expect(await drainBlobDeletes(t.ctx)).toEqual({ deleted: 0, failed: 0 });
+
+    // Long outages back off to at most a day between tries.
+    await t.db
+      .update(schema.pendingBlobDeletes)
+      .set({ attempts: 40, nextAttemptAt: t.clock.now() });
+    expect(await drainBlobDeletes(t.ctx)).toEqual({ deleted: 0, failed: 1 });
+    const [capped] = await outbox();
+    expect(capped!.nextAttemptAt.getTime() - t.clock.now().getTime()).toBe(86_400_000);
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(86_400_000);
+    expect(await drainBlobDeletes(t.ctx)).toEqual({ deleted: 1, failed: 0 });
+    expect(await outbox()).toHaveLength(0);
+    expect(t.blobs.keys().some((k) => k.startsWith(`traces/${tr.traceId}/`))).toBe(false);
+  });
+
+  it("drains at most the given number of rows, oldest due first", async () => {
+    await t.db.transaction((tx) =>
+      enqueueBlobDeletes(tx, ["a/1", "a/2", "a/3"], {
+        reason: "write_discarded",
+        now: t.clock.now(),
+      }),
+    );
+    for (const k of ["a/1", "a/2", "a/3"]) await t.blobs.put(k, "x");
+    t.clock.advance(60_000);
+    expect(await drainBlobDeletes(t.ctx, 2)).toEqual({ deleted: 2, failed: 0 });
+    expect(await outbox()).toHaveLength(1);
+    expect(await drainBlobDeletes(t.ctx, 2)).toEqual({ deleted: 1, failed: 0 });
+    expect(t.blobs.keys()).toEqual([]);
+  });
+
+  it("queues nothing for empty input, drops duplicates and refuses broad prefixes", async () => {
+    const now = t.clock.now();
+    expect((await enqueueBlobDeletes(t.db, [], { reason: "trace_deleted", now })).rows).toEqual([]);
+    const q = await enqueueBlobDeletes(t.db, ["x/1", "x/1", "", null, { key: "x/1" }], {
+      reason: "trace_deleted",
+      now,
+    });
+    expect(q.rows.map((r) => r.key)).toEqual(["x/1"]);
+    for (const key of ["", "/", "traces/", "traces//", "traces/t_1"])
+      await expect(
+        enqueueBlobDeletes(t.db, [{ key, isPrefix: true }], { reason: "trace_deleted", now }),
+      ).rejects.toThrow("unsafe prefix");
+  });
+
+  it("backs off 2^attempts minutes, capped at a day", () => {
+    expect([0, 1, 2, 3, 10, 11, 50].map(blobDeleteBackoffMs)).toEqual([
+      60_000, 120_000, 240_000, 480_000, 61_440_000, 86_400_000, 86_400_000,
+    ]);
+  });
+});
+
 describe("storage", () => {
   it("S3 timeouts: web is shorter than the worker, env overrides single values (§C13)", () => {
     expect(S3_TIMEOUT_PROFILES.web).toEqual({
@@ -231,6 +375,51 @@ describe("storage", () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it("S3 best-effort deletes report per-key failures and never throw", async () => {
+    const client = new S3Client({
+      region: "auto",
+      credentials: { accessKeyId: "a", secretAccessKey: "b" },
+    });
+    const mock = mockClient(client);
+    mock
+      .on(DeleteObjectsCommand)
+      .resolvesOnce({
+        Errors: [
+          { Key: "b", Code: "AccessDenied", Message: "nope" },
+          { Key: "c", Code: "NoSuchKey", Message: "gone" },
+        ],
+      })
+      .rejectsOnce(new Error("socket hang up"))
+      .resolvesOnce({ Errors: [{ Code: "InternalError", Message: "try again" }] });
+    const store = new S3BlobStore({
+      bucket: "b",
+      accessKeyId: "a",
+      secretAccessKey: "b",
+      region: "auto",
+      client,
+    });
+    expect(await store.deleteManyBestEffort(["a", "b", "c", "a"])).toEqual({
+      failed: [{ key: "b", error: "AccessDenied: nope" }],
+    });
+    expect(mock.commandCalls(DeleteObjectsCommand)[0]!.args[0].input.Delete?.Objects).toEqual([
+      { Key: "a" },
+      { Key: "b" },
+      { Key: "c" },
+    ]);
+    expect(await store.deleteManyBestEffort(["x", "y"])).toEqual({
+      failed: [
+        { key: "x", error: "socket hang up" },
+        { key: "y", error: "socket hang up" },
+      ],
+    });
+    // An error tied to no key confirms nothing in the batch.
+    expect((await store.deleteManyBestEffort(["p", "q"])).failed.map((f) => f.key)).toEqual([
+      "p",
+      "q",
+    ]);
+    expect(await store.deleteManyBestEffort([])).toEqual({ failed: [] });
   });
 
   it("S3 presigned PUT signs content-length and checksum; GET sets the filename", async () => {

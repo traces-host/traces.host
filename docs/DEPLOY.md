@@ -502,6 +502,13 @@ The same steps with `--environment production`, plus:
   4. Restore the objects from the backup volume's mirror ([RUNBOOK.md](RUNBOOK.md#restore-blobs)).
 - **Traces fail with `Bucket not found` (`BucketNotFoundError`):** `BUCKET`/`ENDPOINT` point at
   a bucket that does not exist. See the previous item.
+- **The worker logs `cleanup step failed` or `queued blob deletions failed again`:** one cleanup
+  step threw (the report's `failedSteps` names it; the other steps still ran), or the bucket
+  refused deletes. Deletions owed by trace and account deletions, purges, manual redactions and
+  invalidated exports wait in the `pending_blob_deletes` table with the bucket's answer in
+  `last_error`, and the hourly cleanup retries them with backoff (2^attempts minutes, at most a
+  day). Check that the bucket credentials may delete. Rows disappear once the bucket confirms the
+  delete, so a growing table means deletion is still failing.
 
 ## Clerk
 

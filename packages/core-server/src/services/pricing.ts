@@ -13,14 +13,9 @@ import {
 import { JOB_NAMES } from "../queue/jobs.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { encodeJsonGz } from "../util/gzip.js";
+import { discardBlobs } from "./blob-outbox.js";
 import { nextRevisionNumber } from "./revisions.js";
-import {
-  deleteBlobsQuietly,
-  readCanonical,
-  requireAdmin,
-  type Viewer,
-  writeAudit,
-} from "./shared.js";
+import { readCanonical, requireAdmin, type Viewer, writeAudit } from "./shared.js";
 
 /** Statuses whose stored blob is current and may be re-estimated. */
 const ELIGIBLE: TraceStatusValue[] = ["draft", "published", "quarantined"];
@@ -147,7 +142,7 @@ export function createPricingService(ctx: ServiceContext) {
         return true;
       });
     } finally {
-      if (!written) await deleteBlobsQuietly(ctx, [blobKey]);
+      if (!written) await discardBlobs(ctx, [blobKey], "write_discarded");
     }
     return written ? "rewritten" : "skipped";
   }
