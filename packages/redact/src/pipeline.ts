@@ -28,8 +28,14 @@ import {
   type SensitiveAccess,
 } from "./detect/files.js";
 import { type CompiledHints, compileHints } from "./detect/hints.js";
-import { isPublicMcpServer, mcpServerSpan, normalizeModel } from "./detect/names.js";
+import {
+  isPublicMcpServer,
+  mcpServerSpan,
+  normalizeModel,
+  privateServerTerms,
+} from "./detect/names.js";
 import { commentSpans, entityToDetection, proseSpans } from "./detect/ner.js";
+import { wslWindowsHomes } from "./detect/paths.js";
 import { detectNameArgument, detectStructuredNames } from "./detect/structured-names.js";
 import { TraceTerms } from "./detect/trace-terms.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
@@ -291,6 +297,7 @@ class Redactor {
    */
   redactToolName(name: string): string {
     const dets = this.scanner.detect(name, { hintsOnly: true });
+    this.traceTerms.detect(name, dets);
     const mcp = privateMcpServer(name);
     if (mcp) dets.push(mcp);
     if (dets.length === 0) return name;
@@ -494,6 +501,63 @@ function privateMcpServer(name: string): Detection | null {
   };
 }
 
+/** Calls `fn` with every tool name in the trace (tool calls and tool results, subagents too). */
+function forEachToolName(trace: Trace, fn: (name: string) => void): void {
+  const visit = (messages: Message[], subs: Subagent[]) => {
+    for (const m of messages) {
+      if (m.role === "assistant") for (const p of m.content) if (p.type === "tool_call") fn(p.name);
+      if (m.role === "tool") fn(m.name);
+    }
+    for (const s of subs) visit(s.messages, s.subagents);
+  };
+  visit(trace.messages, trace.subagents);
+}
+
+/**
+ * Registers every private MCP server name as a trace-wide term with the tool name's placeholder
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R17), so `megabank-internal` doesn't survive in
+ * arguments, results or replies and give the placeholder away. Medium confidence: the tool name
+ * itself is still verified (R7); a path rewrite that happens to contain the name never blocks.
+ */
+function registerMcpServers(trace: Trace, r: Redactor): void {
+  const seen = new Set<string>();
+  forEachToolName(trace, (name) => {
+    const mcp = privateMcpServer(name);
+    if (!mcp || seen.has(mcp.key!)) return;
+    seen.add(mcp.key!);
+    for (const v of privateServerTerms(name.slice(mcp.start, mcp.end)))
+      r.traceTerms.add(
+        v,
+        {
+          label: mcp.label,
+          category: mcp.category,
+          rule: "mcp-server-name-text",
+          key: mcp.key!,
+          confidence: "medium",
+          priority: PRIORITY.hint,
+        },
+        true,
+      );
+  });
+}
+
+/**
+ * Hints with the Windows home folders a WSL session reached (`/mnt/c/Users/<x>/…`) added as
+ * home directories, when the uploader's own home is a Linux one
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R18). The Windows user is the same person, so its
+ * name is then redacted everywhere and checked before upload like any identity hint.
+ */
+function withWslHomes(trace: Trace, opts: RedactOptions): RedactOptions {
+  const h = opts.hints;
+  if (!h.homeDirs.some((d) => /^\/(?:home\/[^/]+|root)\/?$/.test(d.trim()))) return opts;
+  const found = new Set<string>();
+  forEachTraceString(trace, (v) => wslWindowsHomes(v, found));
+  const known = new Set(h.homeDirs.map((d) => d.trim().replace(/\/+$/, "").toLowerCase()));
+  const extra = [...found].filter((d) => !known.has(d.toLowerCase())).slice(0, 4);
+  if (extra.length === 0) return opts;
+  return { ...opts, hints: { ...h, homeDirs: [...h.homeDirs, ...extra] } };
+}
+
 /**
  * Argument path for a finding: keys can be the leaked value itself, so any segment that isn't
  * a plain word (`file_path`, `edits[0]`) is masked like a preview.
@@ -691,8 +755,8 @@ function uploadableFlag(f: RiskFlag): RiskFlag {
   return { code: f.code, severity: f.severity, message };
 }
 
-export async function redactTrace(input: Trace, opts: RedactOptions): Promise<RedactResult> {
-  const maxBytes = opts.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
+export async function redactTrace(input: Trace, given: RedactOptions): Promise<RedactResult> {
+  const maxBytes = given.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
   const truncatedTrace = truncateToolResults(input, maxBytes);
   let truncated = 0;
   {
@@ -706,8 +770,10 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
     });
   }
   let trace = refreshDerived(sanitizeMetadata(truncatedTrace));
+  const opts = withWslHomes(trace, given);
   const r = new Redactor(opts);
   r.trustPriorPass(trace);
+  registerMcpServers(trace, r);
   const extraFlags: RiskFlag[] = [];
 
   // Pass 1: classify and detect on every string (same traversal order as pass 2).

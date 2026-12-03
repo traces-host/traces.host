@@ -43,6 +43,12 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   MySQL, Markdown, CSV and TSV tables, when the value looks like a person's name; such a name is
   then redacted everywhere in the trace. Name detection (NER) also reads prose in tool output
   with whatever is left of its budget.
+- Redaction: a private MCP server's name is redacted everywhere in the trace (arguments, tool
+  output, replies), not only in tool names, with the same placeholder.
+- Redaction: Windows home folders are redacted in their WSL (`/mnt/c/Users/<name>`) and Git
+  Bash (`/c/Users/<name>`) forms and with spaces in the folder name (`C:\Users\Jane Doe`), and
+  the check before upload blocks on them. Under WSL, the Windows user name the session reached
+  is redacted everywhere too.
 
 ## 0.3.0
 

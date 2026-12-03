@@ -1,3 +1,5 @@
+import { COMMON_WORDS, TECH_TERMS } from "./words.js";
+
 /**
  * Model and tool names. Both are structural strings (they also drive pricing and the tool
  * list), but they can carry an organization's name: fine-tuned model ids embed the org and a
@@ -72,6 +74,54 @@ export function mcpServerSpan(name: string): { start: number; end: number } | nu
   const sep = name.indexOf("__", start);
   const end = sep < 0 ? name.length : sep;
   return end > start ? { start, end } : null;
+}
+
+/** Words that say nothing about whose server it is (`plugin_acme_tools` → only `acme`). */
+const GENERIC_SERVER_WORDS = new Set(
+  "tools tool server servers mcp api apis client clients local remote dev prod internal plugin plugins core main app apps service services data docs utils db search notes".split(
+    " ",
+  ),
+);
+
+function distinctiveWord(w: string): boolean {
+  const lower = w.toLowerCase();
+  return (
+    w.length >= 3 &&
+    !GENERIC_SERVER_WORDS.has(lower) &&
+    !COMMON_WORDS.has(lower) &&
+    !TECH_TERMS.has(lower) &&
+    !publicName(lower.replace(/_/g, "-"))
+  );
+}
+
+/**
+ * Spellings of a private MCP server's name to redact everywhere in the trace, not only in tool
+ * names (docs/plans/PRODUCTION_READINESS_PLAN.md §R17): the name as written and with `-` and `_`
+ * swapped; for a claude.ai connector (`claude_ai_Megabank_Ledger`) the connector's own name,
+ * also with spaces; for a Claude Code plugin server (`plugin_quillfeather_tools`) the plugin and
+ * server names and each distinctive word in them. A name that is only a common, technical or
+ * generic word (`notes`, `postgres`) stays: it identifies no one.
+ */
+export function privateServerTerms(server: string): string[] {
+  const out = new Set<string>();
+  const add = (name: string) => {
+    if (!name || name.length < 3) return;
+    const words = name.split(/[-_ ]+/).filter(Boolean);
+    if (!words.some(distinctiveWord)) return;
+    for (const v of [name, name.replace(/_/g, "-"), name.replace(/-/g, "_")]) out.add(v);
+  };
+  add(server);
+  const connector = /^claude_ai_(.+)$/i.exec(server)?.[1];
+  if (connector) {
+    add(connector);
+    if (connector.includes("_")) out.add(connector.replace(/_/g, " "));
+  }
+  const plugin = /^plugin_(.+)$/i.exec(server)?.[1];
+  if (plugin) {
+    add(plugin);
+    for (const w of plugin.split(/_/)) if (w.length >= 4 && distinctiveWord(w)) add(w);
+  }
+  return [...out].filter((v) => v.length >= 3);
 }
 
 /** Model vendors that OpenRouter's `~<vendor>/<model>-latest` aliases name. */

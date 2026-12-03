@@ -714,6 +714,30 @@ export const HINT_GENERATORS: Record<string, Gen> = {
     toolName: "mcp__plugin_quillfeather_tools__sync",
     args: {},
   }),
+  // WSL, Git Bash and Windows homes with spaces (docs/plans/PRODUCTION_READINESS_PLAN.md §R18).
+  wsl_home: () => ({
+    values: ["/mnt/c/Users/zquarrington", "zquarrington"],
+    text: "cp /mnt/c/Users/zquarrington/Downloads/dump.sql .",
+  }),
+  git_bash_home: () => ({
+    values: ["/c/Users/zquarrington", "zquarrington"],
+    text: "$ cd /c/Users/zquarrington/source/repos/app",
+  }),
+  windows_home_spaces: () => ({
+    values: ["Zebulon Quarrington", "Quarrington"],
+    text: '{"cwd": "C:\\Users\\Zebulon Quarrington\\source\\app"} and C:\\Users\\Zebulon Quarrington\\Desktop',
+  }),
+  wsl_home_spaces: () => ({
+    values: ["Zebulon Quarrington", "Quarrington"],
+    text: 'ls "/mnt/c/Users/Zebulon Quarrington/OneDrive"',
+  }),
+  // Private MCP server names outside the tool name (§R17).
+  private_mcp_server_in_args: () => ({
+    values: ["vantablack-crm", "vantablack_crm"],
+    text: "lookup",
+    toolName: "mcp__vantablack-crm__lookup",
+    args: { note: "Read from Vantablack-CRM", source: "vantablack_crm" },
+  }),
   finetune_model_org: (r) => {
     const id = r.str("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 8);
     return {
