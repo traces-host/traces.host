@@ -233,7 +233,7 @@ describe("check-railway", () => {
           "backup-volume": {
             volume: "volume.backup-volume",
             mountPath: "/backups",
-            volumeConfig: { sizeMB: 5000 },
+            volumeConfig: { sizeMB: 5000, region: "us-east4-eqdc4a" },
           },
         });
         expect(b.variables?.BACKUP_CRON_SCHEDULE).toEqual({
