@@ -78,17 +78,6 @@ export class AnthropicUsageObserver {
     else if (type === "error") this.#errored = true;
   }
 
-  /** Usage from a non-streaming `message` body. */
-  observeMessage(body: unknown): void {
-    if (body && typeof body === "object") {
-      const b = body as { type?: unknown; usage?: RawUsage; content?: unknown };
-      this.#apply(b.usage);
-      this.#meter.observeContent(b.content);
-      if (b.type === "message") this.#stopped = true;
-      if (b.type === "error") this.#errored = true;
-    }
-  }
-
   /**
    * Anthropic reports cumulative counts, so the largest value seen wins. That also keeps a proxy
    * that zero-fills `message_delta.usage.input_tokens` from erasing the count from the start.

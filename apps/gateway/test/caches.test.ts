@@ -7,7 +7,9 @@ import {
   KeyCache,
   KeyTouches,
   LruCache,
+  RequestRateLimiter,
   SnapshotCache,
+  TtlCache,
 } from "../src/caches.js";
 import { routeSeed, weightedPick } from "../src/routing.js";
 
@@ -121,6 +123,41 @@ describe("small caches", () => {
     keys.retain({ keys: new Map() } as unknown as InferenceSnapshot);
     keys.get({ ...k, secret: "sb1:b" });
     expect(open).toHaveBeenCalledTimes(3);
+  });
+
+  it("refills a user's request bucket evenly and keeps users apart (G4)", () => {
+    const clock = new ManualClock();
+    let limit: number | null = 3;
+    const r = new RequestRateLimiter(clock, () => limit);
+    expect([r.take("a"), r.take("a"), r.take("a")]).toEqual([0, 0, 0]);
+    expect(r.take("a")).toBe(20_000);
+    expect(r.take("b")).toBe(0);
+    clock.advance(10_000);
+    expect(r.take("a")).toBe(10_000);
+    clock.advance(10_000);
+    expect(r.take("a")).toBe(0);
+    // A long idle refills to the burst, never beyond.
+    clock.advance(10 * 60_000);
+    expect([r.take("a"), r.take("a"), r.take("a")]).toEqual([0, 0, 0]);
+    expect(r.take("a")).toBeGreaterThan(0);
+    limit = null;
+    expect(r.take("a")).toBe(0);
+  });
+
+  it("shares and expires cached answers and forgets failed ones (G4)", async () => {
+    const clock = new ManualClock();
+    const c = new TtlCache<number>(clock, 15_000);
+    let n = 0;
+    const load = vi.fn(async () => ++n);
+    expect(await Promise.all([c.get("u", load), c.get("u", load)])).toEqual([1, 1]);
+    clock.advance(14_999);
+    expect(await c.get("u", load)).toBe(1);
+    clock.advance(1);
+    expect(await c.get("u", load)).toBe(2);
+    c.invalidate("u");
+    expect(await c.get("u", load)).toBe(3);
+    await expect(c.get("v", async () => Promise.reject(new Error("db")))).rejects.toThrow("db");
+    expect(await c.get("v", load)).toBe(4);
   });
 
   it("expires cooldowns on the clock", () => {

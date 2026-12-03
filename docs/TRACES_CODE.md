@@ -29,7 +29,7 @@ traces.host stops serving versions that are too old. When that happens, Traces C
 3. Traces Code shows a link and a code. Open the link, sign in to traces.host with GitHub, check the code and approve. The code is valid for 15 minutes.
 4. Pick a model and ask for what you want done. Traces Code reads your code, runs commands and edits files, like OpenCode.
 
-Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and doesn't expire. You can revoke it at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
+Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and expires after a period traces.host sets (currently 90 days); after that, run `/connect` again to sign in. You can revoke it sooner at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
 
 ### Using it next to OpenCode
 

@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { pipeline as pipelineCb, type Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { createGunzip, gzip, gzipSync } from "node:zlib";
+
+const gzipAsync = promisify(gzip);
 
 export class DecompressedTooLargeError extends Error {
   constructor(readonly limit: number) {
@@ -64,10 +67,34 @@ export function gunzipLimited(source: Readable, maxBytes: number): Readable {
   return pipelineCb(source, createGunzip(), counter, () => {});
 }
 
-export function gzipJson(value: unknown): { gz: Buffer; json: string; jsonBytes: number } {
-  const json = JSON.stringify(value);
-  const raw = Buffer.from(json, "utf8");
-  return { gz: gzipSync(raw, { level: 6 }), json, jsonBytes: raw.length };
+export interface EncodedJson {
+  gz: Buffer;
+  /** sha256 hex of the uncompressed JSON bytes (the same as hashing the JSON string). */
+  sha256: string;
+  /** Uncompressed JSON bytes. */
+  jsonBytes: number;
+}
+
+/**
+ * Serializes `value` and gzips it on the libuv thread pool, so a large trace doesn't block the
+ * event loop (health checks, other jobs). Only the UTF-8 bytes are kept: the JSON string is
+ * dropped once encoded, and the hash is taken from the bytes (docs/plans/BETA_READINESS_PLAN.md
+ * §C5).
+ */
+export async function encodeJsonGz(value: unknown): Promise<EncodedJson> {
+  const raw = Buffer.from(JSON.stringify(value), "utf8");
+  const sha256 = sha256Hex(raw);
+  const gz = await gzipAsync(raw, { level: 6 });
+  return { gz, sha256, jsonBytes: raw.length };
+}
+
+/**
+ * Synchronous variant for small, size-capped values (on-request download conversions, at most
+ * `maxSyncParseBytes`). Large or worker-side writes use encodeJsonGz.
+ */
+export function gzipJson(value: unknown): { gz: Buffer; jsonBytes: number } {
+  const raw = Buffer.from(JSON.stringify(value), "utf8");
+  return { gz: gzipSync(raw, { level: 6 }), jsonBytes: raw.length };
 }
 
 export const sha256Hex = (data: string | Uint8Array): string =>

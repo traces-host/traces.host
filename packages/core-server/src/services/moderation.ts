@@ -1,5 +1,18 @@
 import type { ReportRequest } from "@traces-host/api-contract";
-import { and, desc, eq, ilike, inArray, isNotNull, like, lt, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
 import { escapeLike } from "../db/helpers.js";
@@ -20,10 +33,15 @@ import { badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import { RANKING, RATE_LIMITS } from "../ranking/constants.js";
 import type { RankingService } from "../ranking/service.js";
+import {
+  enqueueBlobDeletes,
+  flushBlobDeletes,
+  NO_PENDING_BLOB_DELETES,
+  type PendingBlobDeletes,
+} from "./blob-outbox.js";
 import { clawbackForTrace } from "./credit.js";
 import type { RateLimitService } from "./rate-limit.js";
 import {
-  deleteBlobsQuietly,
   invalidateExportsForTraces,
   loadActiveUser,
   requireAdmin,
@@ -33,7 +51,7 @@ import {
 } from "./shared.js";
 import { canViewTrace } from "./traces.js";
 
-const LEAK_REASONS = new Set(["pii_leak", "secret_leak"]);
+const LEAK_REASONS = new Set<ReportRow["reason"]>(["pii_leak", "secret_leak"]);
 
 export type RemovalReason = "spam" | "malicious" | "pii" | "copyright" | "other";
 
@@ -199,19 +217,23 @@ export function createModerationService(
       LEAK_REASONS.has(req.reason) &&
       (isOwner || reporter.reputation >= RANKING.trustedReporterRep);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     const report = await db.transaction(async (tx) => {
       const [locked] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!locked) throw notFound("Trace");
       const willQuarantine =
         quarantine && locked.status !== "quarantined" && locked.status !== "removed";
       if (willQuarantine) {
-        blobs = await quarantineInTx(
+        blobs = await enqueueBlobDeletes(
           tx,
-          locked,
-          isOwner ? "self_report" : "report",
-          `Reported: ${req.reason}${isOwner ? " (by owner)" : ""}`,
-          now,
+          await quarantineInTx(
+            tx,
+            locked,
+            isOwner ? "self_report" : "report",
+            `Reported: ${req.reason}${isOwner ? " (by owner)" : ""}`,
+            now,
+          ),
+          { reason: "export_invalidated", now },
         );
       }
       const [r] = await tx
@@ -228,8 +250,58 @@ export function createModerationService(
         .returning();
       return r!;
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return { report, quarantined: report.status === "auto_quarantined" };
+  }
+
+  /**
+   * Files a report from someone who isn't signed in (docs/plans/BETA_READINESS_PLAN.md W8): a
+   * person whose data leaked must not need an account to ask for a takedown. The web route has
+   * already checked the IP limits, the honeypot and the form token. An anonymous report never
+   * quarantines the trace, whatever the reason: it always waits in the admin queue (leak reasons
+   * sort first there). A repeat from the same connection for the same trace and reason, while the
+   * first is pending, returns the first.
+   */
+  async function createAnonymousReport(
+    traceId: string,
+    req: Pick<ReportRequest, "reason" | "details" | "contact">,
+    source: { ipHash: string },
+  ): Promise<ReportResult> {
+    const [row] = await db
+      .select({ trace: traces, authorBannedAt: users.bannedAt })
+      .from(traces)
+      .innerJoin(users, eq(users.id, traces.userId))
+      .where(eq(traces.id, traceId));
+    const t = row?.trace;
+    if (!t || !canViewTrace(t, null, { bannedAt: row.authorBannedAt })) throw notFound("Trace");
+    const [dup] = await db
+      .select()
+      .from(reports)
+      .where(
+        and(
+          eq(reports.traceId, traceId),
+          isNull(reports.reporterId),
+          eq(reports.reporterIpHash, source.ipHash),
+          eq(reports.reason, req.reason),
+          inArray(reports.status, PENDING_REPORT),
+        ),
+      );
+    if (dup) return { report: dup, quarantined: false };
+    const [report] = await db
+      .insert(reports)
+      .values({
+        id: newId("report"),
+        traceId,
+        reporterId: null,
+        reason: req.reason,
+        details: req.details ?? null,
+        reporterContact: req.contact ?? null,
+        reporterIpHash: source.ipHash,
+        status: "open",
+        createdAt: clock.now(),
+      })
+      .returning();
+    return { report: report!, quarantined: false };
   }
 
   // ------------------------------------------------------------- admin
@@ -244,12 +316,15 @@ export function createModerationService(
     const admin = requireAdmin(viewer);
     await loadTrace(traceId);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     await db.transaction(async (tx) => {
       const [t] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!t) throw notFound("Trace");
       if (t.status === "removed") throw conflict("Trace was removed");
-      blobs = await quarantineInTx(tx, t, "admin", reason, now);
+      blobs = await enqueueBlobDeletes(tx, await quarantineInTx(tx, t, "admin", reason, now), {
+        reason: "export_invalidated",
+        now,
+      });
       await writeAudit(
         tx,
         {
@@ -262,7 +337,7 @@ export function createModerationService(
         now,
       );
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return loadTrace(traceId);
   }
 
@@ -328,7 +403,7 @@ export function createModerationService(
   ): Promise<TraceRow> {
     const admin = requireAdmin(viewer);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     await db.transaction(async (tx) => {
       const [t] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!t) throw notFound("Trace");
@@ -356,7 +431,10 @@ export function createModerationService(
         if (rep.before !== rep.after)
           await deps.ranking.refreshAuthorScores(tx, t.userId, rep.after);
       }
-      blobs = await invalidateExportsForTraces(tx, [traceId], now);
+      blobs = await enqueueBlobDeletes(tx, await invalidateExportsForTraces(tx, [traceId], now), {
+        reason: "export_invalidated",
+        now,
+      });
       await tx
         .update(reports)
         .set({
@@ -380,7 +458,7 @@ export function createModerationService(
         now,
       );
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return loadTrace(traceId);
   }
 
@@ -525,16 +603,29 @@ export function createModerationService(
     });
   }
 
+  /**
+   * Reports, newest first. While listing only pending reports, leak reports (pii_leak,
+   * secret_leak) come before every other reason, so a takedown request is never buried under
+   * spam reports (docs/plans/BETA_READINESS_PLAN.md W8).
+   */
   async function listReports(
     viewer: Viewer,
     opts: { status?: ReportStatusValue[]; limit?: number } = {},
   ): Promise<ReportRow[]> {
     requireAdmin(viewer);
+    const status = opts.status ?? PENDING_REPORT;
+    const leaksFirst = status.every((s) => PENDING_REPORT.includes(s));
     return db
       .select()
       .from(reports)
-      .where(inArray(reports.status, opts.status ?? ["open", "auto_quarantined"]))
-      .orderBy(desc(reports.createdAt), desc(reports.id))
+      .where(inArray(reports.status, status))
+      .orderBy(
+        ...(leaksFirst
+          ? [sql`case when ${inArray(reports.reason, [...LEAK_REASONS])} then 0 else 1 end`]
+          : []),
+        desc(reports.createdAt),
+        desc(reports.id),
+      )
       .limit(Math.min(opts.limit ?? 100, 500));
   }
 
@@ -747,6 +838,7 @@ export function createModerationService(
 
   return {
     createReport,
+    createAnonymousReport,
     quarantine,
     restore,
     remove,

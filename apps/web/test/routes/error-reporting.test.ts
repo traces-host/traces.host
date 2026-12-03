@@ -8,7 +8,7 @@ import { POST as clientError } from "@/app/api/errors/client/route";
 import { GET as ready } from "@/app/api/health/ready/route";
 import { resetClientErrorLimitsForTesting } from "@/server/client-errors";
 import { setErrorReportersForTesting } from "@/server/error-sink";
-import { CACHE_MS, resetReadinessForTesting } from "@/server/readiness";
+import { CACHE_MS, CHECK_TIMEOUT_MS, resetReadinessForTesting } from "@/server/readiness";
 import { BASE, call, setup, teardown } from "../helpers";
 import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
 
@@ -46,6 +46,21 @@ describe("GET /api/health/ready", () => {
     expect((await call(ready, "/api/health/ready")).status).toBe(200);
     vi.setSystemTime(Date.now() + CACHE_MS);
     expect((await call(ready, "/api/health/ready")).status).toBe(503);
+  });
+
+  it("shares one round trip between concurrent probes, and times a hung check out", async () => {
+    t = await setup();
+    const blobs = t.ctx.blobs as MemoryBlobStore;
+    const ping = vi.spyOn(blobs, "ping").mockImplementation(() => new Promise<void>(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const probes = Promise.all([1, 2, 3].map(() => call(ready, "/api/health/ready")));
+    await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS);
+    const results = await probes;
+    expect(ping).toHaveBeenCalledTimes(1);
+    for (const r of results) {
+      expect(r.status).toBe(503);
+      expect(r.body).toEqual({ ok: false, database: "ok", bucket: "fail" });
+    }
   });
 
   it("is 503 when the services can't be built", async () => {
@@ -116,6 +131,49 @@ describe("POST /api/errors/client", () => {
     expect((await post({ type: "E" })).status).toBe(400);
     expect((await post({ ...report, stack: "x".repeat(17_000) })).status).toBe(413);
     expect(client.events).toHaveLength(0);
+  });
+
+  it("stops reading a chunked body at the cap", async () => {
+    const chunk = new TextEncoder().encode("x".repeat(4096));
+    let pulls = 0;
+    // Endless, no Content-Length: the handler must stop pulling once past 16 KiB.
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls++;
+        c.enqueue(chunk);
+      },
+    });
+    const req = new Request(`${BASE}/api/errors/client`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+      body: endless,
+      duplex: "half",
+    } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    const res = await clientError(req);
+    expect(res.status).toBe(413);
+    expect(pulls).toBeLessThan(10);
+    expect(client.events).toHaveLength(0);
+
+    // A chunked body under the cap still goes through.
+    const bytes = new TextEncoder().encode(JSON.stringify(report));
+    const small = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.slice(0, 10));
+        c.enqueue(bytes.slice(10));
+        c.close();
+      },
+    });
+    const ok = await clientError(
+      new Request(`${BASE}/api/errors/client`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+        body: small,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(ok.status).toBe(204);
+    expect(client.events).toHaveLength(1);
   });
 
   it("limits reports per IP in process", async () => {

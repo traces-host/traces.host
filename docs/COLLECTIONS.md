@@ -62,7 +62,9 @@ The owner can reorder items with **Move up** and **Move down** on the collection
 
 ### Contributors
 
-Collections can be built by a group. The owner adds contributors by GitHub username in the collection's settings. It takes effect immediately, with no invitation to accept.
+Collections can be built by a group. The owner invites contributors by GitHub username in the collection's settings. The invitation shows up on the invitee's [Dashboard → Collections](/dashboard/collections), where they can accept or decline it. Until they accept, nothing changes for them: they can't see a private collection, add to it or upload into it, and they aren't listed as a contributor. The owner sees pending invitations in the settings and can cancel them.
+
+People who were added as contributors before invitations existed stay contributors.
 
 | | Owner | Contributor |
 | --- | --- | --- |
@@ -72,7 +74,7 @@ Collections can be built by a group. The owner adds contributors by GitHub usern
 | Remove items | Any item | Only items they added |
 | Edit notes | Any item | Only items they added |
 | Reorder, rename, change settings, delete | ✓ | |
-| Add or remove contributors | ✓ | Can remove themselves |
+| Invite or remove contributors | ✓ | Can remove themselves |
 
 When a contributor is removed or leaves, the traces they added stay in the collection.
 
@@ -199,9 +201,9 @@ It matters in four places: it sets the starting quality of your new traces, it w
 
 ## Reporting a trace
 
-If a published trace leaks something, is spam, or is harmful, open its **More** menu and choose **Report**. Pick a reason (personal information leak, secret or credential leak, low quality, spam, malicious content, or other) and add details if they help (up to 2,000 characters).
+If a published trace leaks something, is spam, or is harmful, open its **More** menu and choose **Report**. Pick a reason (personal information leak, secret or credential leak, low quality, spam, malicious content, or other) and add details if they help (up to 2,000 characters). You don't need an account: if your data leaked in someone else's trace, you can report it without signing in, and leave an email address if you want a moderator to be able to reach you. It is never shown publicly and is deleted after the report is resolved.
 
 - **Leak reports from established users** (reputation 20 or more) and from the trace's owner **quarantine the trace immediately**: it's hidden from everyone but its owner while a moderator reviews it.
-- **Other reports** go to the moderators, who decide what to do.
+- **Other reports**, including every report filed without signing in, go to the moderators, who decide what to do. Leak reports are at the top of their queue.
 
 You can report each trace once per reason, and up to 20 traces a day. Reporting a leak in your own trace is always free; see [Changing a published trace](REVIEWING.md#changing-a-published-trace).
