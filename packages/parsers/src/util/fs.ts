@@ -24,14 +24,6 @@ export async function readDirSafe(path: string): Promise<Dirent[]> {
   }
 }
 
-export async function readTextSafe(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 const MIB = 1024 * 1024;
 
 /**
@@ -98,6 +90,22 @@ export async function readSessionTextSafe(
     return await readSessionText(path, max);
   } catch (err) {
     if (err instanceof SessionTooLargeError) throw err;
+    return null;
+  }
+}
+
+/**
+ * {@link readSessionText} for a small side file read while listing sessions (a project root, a
+ * session's metadata): `null` when it can't be read or is above `max` bytes, so one oversized
+ * file is skipped instead of failing the whole listing or exhausting memory.
+ */
+export async function readCappedTextOrNull(
+  path: string,
+  max = maxSessionBytes(),
+): Promise<string | null> {
+  try {
+    return await readSessionText(path, max);
+  } catch {
     return null;
   }
 }

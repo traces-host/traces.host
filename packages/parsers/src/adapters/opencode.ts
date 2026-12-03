@@ -18,8 +18,9 @@ import {
   isRecord,
   num,
   parseJsonSafe,
+  readCappedTextOrNull,
   readDirSafe,
-  readTextSafe,
+  readSessionTextSafe,
   statSafe,
   str,
   toMs,
@@ -519,8 +520,14 @@ async function loadSession(
 
 // ---------- Legacy JSON storage ----------
 
-async function readJson(path: string): Promise<Rec | null> {
-  const v = parseJsonSafe(await readTextSafe(path));
+/**
+ * A legacy storage JSON file, capped like every session file (TRACES_MAX_SESSION_MB, §R21):
+ * a message or part above the limit fails the parse with SessionTooLargeError; a session's
+ * metadata file above it (`skipOversized`, read while listing) is skipped.
+ */
+async function readJson(path: string, skipOversized = false): Promise<Rec | null> {
+  const text = skipOversized ? await readCappedTextOrNull(path) : await readSessionTextSafe(path);
+  const v = parseJsonSafe(text);
   return isRecord(v) ? v : null;
 }
 
@@ -531,7 +538,7 @@ async function legacySessionInfos(storage: string): Promise<Map<string, Rec>> {
     if (!proj.isDirectory()) continue;
     for (const ent of await readDirSafe(join(root, proj.name))) {
       if (!ent.isFile() || !ent.name.endsWith(".json")) continue;
-      const info = await readJson(join(root, proj.name, ent.name));
+      const info = await readJson(join(root, proj.name, ent.name), true);
       if (info && typeof info.id === "string")
         out.set(info.id, { ...info, __path: join(root, proj.name, ent.name) });
     }

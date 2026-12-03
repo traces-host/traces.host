@@ -17,10 +17,10 @@ import {
   num,
   parseJsonl,
   parseJsonSafe,
+  readCappedTextOrNull,
   readDirSafe,
   readHead,
   readSessionText,
-  readTextSafe,
   statSafe,
   str,
   toMs,
@@ -320,7 +320,9 @@ async function* discover(env: DiscoverEnv): AsyncIterable<SessionRef> {
       if (!proj.isDirectory()) continue;
       const projDir = join(tmp, proj.name);
       const chats = join(projDir, "chats");
-      const projectRoot = (await readTextSafe(join(projDir, ".project_root")))?.trim() || null;
+      // Capped (§R21): an oversized or unreadable file just leaves the project root unknown.
+      const projectRoot =
+        (await readCappedTextOrNull(join(projDir, ".project_root")))?.trim() || null;
       for (const ent of await readDirSafe(chats)) {
         if (!ent.isFile() || !SESSION_FILE_RE.test(ent.name)) continue;
         const path = join(chats, ent.name);

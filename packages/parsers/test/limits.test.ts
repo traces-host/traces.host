@@ -102,6 +102,36 @@ describe("session size limit", () => {
     }
   });
 
+  it("opencode caps its legacy JSON storage files", async () => {
+    const { tmp, root } = await stageFixture("opencode/legacy/storage", "xdg/opencode/storage");
+    const env = { XDG_DATA_HOME: join(tmp, "xdg") };
+    const listed = () => discover({ home: tmp, env, agents: ["opencode"] });
+    const ref = (await listed()).find((r) => r.sessionId === "ses_legacy")!;
+    expectValid((await parseSession(ref)).trace);
+    const limit = 2000;
+    // A part file above the limit fails the parse with the clear error.
+    await appendFile(join(root, "part", "msg_l2", "prt_l2a.json"), " ".repeat(limit));
+    limitTo(limit);
+    const err = await parseSession(ref).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SessionTooLargeError);
+    expect((err as SessionTooLargeError).path).toContain("prt_l2a.json");
+    // A session metadata file above it is skipped while listing, not read whole.
+    await appendFile(join(root, "session", "prj_legacy", "ses_legacy.json"), " ".repeat(limit));
+    expect((await listed()).some((r) => r.sessionId === "ses_legacy")).toBe(false);
+  });
+
+  it("gemini-cli reads .project_root through the cap", async () => {
+    const { tmp, root } = await stageFixture("gemini-cli", "gemini-home/.gemini");
+    const env = { GEMINI_CLI_HOME: `${tmp}/gemini-home` };
+    const listed = () => discover({ home: tmp, env, agents: ["gemini-cli"] });
+    expect((await listed()).every((r) => r.projectPath === "/workspace/gem")).toBe(true);
+    await appendFile(join(root, "tmp", "a1b2c3", ".project_root"), " ".repeat(4000));
+    limitTo(2000);
+    const refs = await listed();
+    expect(refs.length).toBeGreaterThan(0);
+    expect(refs.every((r) => r.projectPath === null)).toBe(true);
+  });
+
   it("claude-code caps subagent transcripts and persisted tool outputs too", async () => {
     const SID = "11111111-1111-4111-8111-111111111111";
     const stage = async () => {
