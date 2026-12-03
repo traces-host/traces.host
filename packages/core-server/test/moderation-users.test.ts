@@ -419,5 +419,46 @@ describe("users", () => {
     expect(
       (await t.services.collections.get(adaCol.collection.id, as(ada))).collection.itemCount,
     ).toBe(0);
+    // Every deletion was confirmed, so nothing is left owing.
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
+  });
+
+  it("an account deletion the bucket refuses is retried until the files are gone", async () => {
+    const first = await uploadTrace(t, jmarlow.id, makeTrace({ title: "one" }), { publish: true });
+    const second = await uploadTrace(t, jmarlow.id, makeTrace({ title: "two" }), {
+      key: "second",
+    });
+    const exp = await t.services.exports.createExport(as(jmarlow), { filter: {} });
+    await t.drain();
+    const owned = () =>
+      t.blobs
+        .keys()
+        .filter(
+          (k) => k.includes(first.traceId) || k.includes(second.traceId) || k.includes(exp.id),
+        );
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    t.blobs.failDeletes = () => true;
+
+    await t.services.users.deleteUser(jmarlow.id);
+    expect(await t.services.users.getById(jmarlow.id)).toBeNull();
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    const queued = await t.db.select().from(schema.pendingBlobDeletes);
+    expect(queued.every((r) => r.reason === "user_deleted" && r.attempts === 1)).toBe(true);
+    expect(queued.filter((r) => r.isPrefix).map((r) => r.key)).toEqual(
+      expect.arrayContaining([`traces/${first.traceId}/`, `traces/${second.traceId}/`]),
+    );
+    expect(queued.map((r) => r.key)).toContain(`exports/${exp.id}.zip`);
+
+    // A bucket outage: cleanup retries, backs off and still finishes its other steps.
+    t.clock.advance(3 * 60_000);
+    const failing = await t.services.cleanup.run();
+    expect(failing.blobDeletesFailed).toBe(queued.length);
+    expect(failing.failedSteps).toEqual([]);
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(5 * 60_000);
+    expect((await t.services.cleanup.run()).blobDeletesRetried).toBe(queued.length);
+    expect(owned()).toEqual([]);
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
   });
 });

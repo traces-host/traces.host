@@ -20,10 +20,15 @@ import { badRequest, conflict, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import { RANKING, RATE_LIMITS } from "../ranking/constants.js";
 import type { RankingService } from "../ranking/service.js";
+import {
+  enqueueBlobDeletes,
+  flushBlobDeletes,
+  NO_PENDING_BLOB_DELETES,
+  type PendingBlobDeletes,
+} from "./blob-outbox.js";
 import { clawbackForTrace } from "./credit.js";
 import type { RateLimitService } from "./rate-limit.js";
 import {
-  deleteBlobsQuietly,
   invalidateExportsForTraces,
   loadActiveUser,
   requireAdmin,
@@ -199,19 +204,23 @@ export function createModerationService(
       LEAK_REASONS.has(req.reason) &&
       (isOwner || reporter.reputation >= RANKING.trustedReporterRep);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     const report = await db.transaction(async (tx) => {
       const [locked] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!locked) throw notFound("Trace");
       const willQuarantine =
         quarantine && locked.status !== "quarantined" && locked.status !== "removed";
       if (willQuarantine) {
-        blobs = await quarantineInTx(
+        blobs = await enqueueBlobDeletes(
           tx,
-          locked,
-          isOwner ? "self_report" : "report",
-          `Reported: ${req.reason}${isOwner ? " (by owner)" : ""}`,
-          now,
+          await quarantineInTx(
+            tx,
+            locked,
+            isOwner ? "self_report" : "report",
+            `Reported: ${req.reason}${isOwner ? " (by owner)" : ""}`,
+            now,
+          ),
+          { reason: "export_invalidated", now },
         );
       }
       const [r] = await tx
@@ -228,7 +237,7 @@ export function createModerationService(
         .returning();
       return r!;
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return { report, quarantined: report.status === "auto_quarantined" };
   }
 
@@ -244,12 +253,15 @@ export function createModerationService(
     const admin = requireAdmin(viewer);
     await loadTrace(traceId);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     await db.transaction(async (tx) => {
       const [t] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!t) throw notFound("Trace");
       if (t.status === "removed") throw conflict("Trace was removed");
-      blobs = await quarantineInTx(tx, t, "admin", reason, now);
+      blobs = await enqueueBlobDeletes(tx, await quarantineInTx(tx, t, "admin", reason, now), {
+        reason: "export_invalidated",
+        now,
+      });
       await writeAudit(
         tx,
         {
@@ -262,7 +274,7 @@ export function createModerationService(
         now,
       );
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return loadTrace(traceId);
   }
 
@@ -328,7 +340,7 @@ export function createModerationService(
   ): Promise<TraceRow> {
     const admin = requireAdmin(viewer);
     const now = clock.now();
-    let blobs: string[] = [];
+    let blobs: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     await db.transaction(async (tx) => {
       const [t] = await tx.select().from(traces).where(eq(traces.id, traceId)).for("update");
       if (!t) throw notFound("Trace");
@@ -356,7 +368,10 @@ export function createModerationService(
         if (rep.before !== rep.after)
           await deps.ranking.refreshAuthorScores(tx, t.userId, rep.after);
       }
-      blobs = await invalidateExportsForTraces(tx, [traceId], now);
+      blobs = await enqueueBlobDeletes(tx, await invalidateExportsForTraces(tx, [traceId], now), {
+        reason: "export_invalidated",
+        now,
+      });
       await tx
         .update(reports)
         .set({
@@ -380,7 +395,7 @@ export function createModerationService(
         now,
       );
     });
-    await deleteBlobsQuietly(ctx, blobs);
+    await flushBlobDeletes(ctx, blobs);
     return loadTrace(traceId);
   }
 
