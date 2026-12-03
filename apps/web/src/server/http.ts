@@ -6,6 +6,7 @@ import {
   type BucketSpec,
   badRequest,
   parseClientHeader,
+  payloadTooLarge,
   rateLimited,
   type Services,
   toApiError,
@@ -149,15 +150,56 @@ function zodDetails(error: z.ZodError) {
   };
 }
 
+/**
+ * Most bytes `parseBody` reads by default. JSON request bodies are small (ids, titles, settings);
+ * routes whose schema allows more pass their own `maxBytes`.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+
+function bodyTooLarge(maxBytes: number) {
+  return payloadTooLarge(`Request body is larger than ${maxBytes} bytes`, { maxBytes });
+}
+
+/**
+ * Reads a request body as UTF-8 text, at most `maxBytes` of it: a larger `content-length` is
+ * refused before reading, and a body without one (chunked) is refused as soon as it passes the
+ * cap, so an anonymous endpoint never buffers more than that.
+ */
+export async function readBodyText(req: Request, maxBytes: number): Promise<string> {
+  const declared = Number(req.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) throw bodyTooLarge(maxBytes);
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw bodyTooLarge(maxBytes);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * Parses a JSON body against `schema`: 413 above `maxBytes` (default
+ * `DEFAULT_MAX_BODY_BYTES`), 400 when it isn't JSON or doesn't match.
+ */
 export async function parseBody<S extends z.ZodType>(
   req: Request,
   schema: S,
+  opts: { maxBytes?: number } = {},
 ): Promise<z.output<S>> {
   let raw: unknown;
   try {
-    const text = await req.text();
+    const text = await readBodyText(req, opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES);
     raw = text.length === 0 ? {} : JSON.parse(text);
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError) throw err;
     throw badRequest("Request body must be valid JSON");
   }
   const r = schema.safeParse(raw);
