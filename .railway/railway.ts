@@ -88,6 +88,11 @@ export const BACKUP_RETENTION = { keepDaily: "7", keepWeekly: "4", deletedDays: 
  */
 export const BACKUP_VOLUME = "backup-volume";
 export const BACKUP_VOLUME_SIZE_MB = 5000;
+/**
+ * The region Railway placed the volume in when it was created (the services' region). Declared so
+ * a plan never resets it to null, which Railway treats as a destructive change to the volume.
+ */
+export const BACKUP_VOLUME_REGION = "us-east4-eqdc4a";
 export const BACKUP_MOUNT_PATH = "/backups";
 
 /** What the backup service copies. */
@@ -120,7 +125,10 @@ export function backupService({ db, errorsDb, storage }: BackupSources, schedule
     deploy: { restartPolicyType: RESTART },
     replicas: 1,
     volumeMounts: {
-      [BACKUP_MOUNT_PATH]: volume(BACKUP_VOLUME, { sizeMB: BACKUP_VOLUME_SIZE_MB }),
+      [BACKUP_MOUNT_PATH]: volume(BACKUP_VOLUME, {
+        sizeMB: BACKUP_VOLUME_SIZE_MB,
+        region: BACKUP_VOLUME_REGION,
+      }),
     },
     env: {
       BACKUP_CRON_SCHEDULE: schedule,
