@@ -5,6 +5,8 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-03
+
 - `THIRD_PARTY_NOTICES.md` lists every workspace package bundled into the CLI (`sdk` and
   `cli-protocol` were missing).
 - A rejected login now says to run `traces login` again, or, when `TRACES_TOKEN` is set, to
