@@ -37,6 +37,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await teardown(t);
+  vi.unstubAllEnvs();
 });
 
 describe("uploads", () => {
@@ -634,5 +635,88 @@ describe("votes and reports", () => {
       body: { reason: "meh" },
     });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("bearer credentials never act as admin (docs/plans/PRODUCTION_READINESS_PLAN.md W10)", () => {
+  const BEARERS = ["api_key", "oauth_token"] as const;
+  const asAdmin = (id: string) => ({ userId: id, role: "admin" as const });
+  const unpublishIt = (id: string) =>
+    call(unpublish, "/api/v1/traces/x/unpublish", { method: "POST", params: { id } });
+  const deleteIt = (id: string) =>
+    call(deleteTrace, "/api/v1/traces/x", { method: "DELETE", params: { id } });
+  const readAll = async (id: string) => [
+    (await call(getTrace, "/api/v1/traces/x", { params: { id } })).status,
+    (await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status,
+    (await call(download, "/api/v1/traces/x/download", { params: { id } })).status,
+  ];
+
+  it.each(BEARERS)("an admin's %s cannot unpublish or delete another user's trace", async (via) => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    await userAndSignIn(t, "root", via, { admin: true });
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+    expect((await t.services.traces.get(id, null)).trace.status).toBe("published");
+  });
+
+  it("ADMIN_GITHUB_IDS does not give an API key admin powers either", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const boss = await userAndSignIn(t, "boss", "api_key");
+    vi.stubEnv("ADMIN_GITHUB_IDS", boss.githubId ?? "");
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+  });
+
+  it.each(BEARERS)("an admin's %s cannot read removed or quarantined traces", async (via) => {
+    const owner = await createUser(t, "owner");
+    const admin = await createUser(t, "root", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+
+    signInAs("clerk_root", via);
+    expect(await readAll(removed)).toEqual([404, 404, 404]);
+    expect(await readAll(quarantined)).toEqual([404, 404, 404]);
+  });
+
+  it("an admin's browser session still reads, unpublishes and deletes others' traces", async () => {
+    const owner = await createUser(t, "owner");
+    const admin = await userAndSignIn(t, "root", "session_token", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: removed } })).status).toBe(
+      200,
+    );
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: quarantined } })).status).toBe(
+      200,
+    );
+
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const r = await unpublishIt(id);
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe("draft");
+    expect((await deleteIt(id)).status).toBe(204);
+  });
+
+  it.each(BEARERS)("a user's own %s still manages their own traces", async (via) => {
+    const owner = await userAndSignIn(t, "owner", via);
+    const id = await seedTrace(t, owner.id, { publish: true });
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id } })).status).toBe(200);
+    const edited = await call(patchTrace, "/api/v1/traces/x", {
+      method: "PATCH",
+      params: { id },
+      body: { title: "Renamed" },
+    });
+    expect(edited.status).toBe(200);
+    expect((await unpublishIt(id)).status).toBe(200);
+    expect((await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status).toBe(
+      200,
+    );
+    expect((await deleteIt(id)).status).toBe(204);
   });
 });

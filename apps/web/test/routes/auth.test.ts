@@ -116,6 +116,16 @@ describe("authentication", () => {
     expect(r.body.role).toBe("admin");
   });
 
+  it.each(["oauth_token", "api_key"] as const)(
+    "still reports an admin's real role on /me with a %s",
+    async (tokenType) => {
+      await userAndSignIn(t, "root", tokenType, { admin: true });
+      const r = await call(me, "/api/v1/me");
+      expect(r.status).toBe(200);
+      expect(r.body.role).toBe("admin");
+    },
+  );
+
   it("blocks cross-site cookie mutations but not bearer-token ones", async () => {
     await userAndSignIn(t, "octocat", "session_token");
     const crossSite = await call(createCollection, "/api/v1/collections", {

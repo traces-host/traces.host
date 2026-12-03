@@ -39,6 +39,8 @@ Send credentials in the `Authorization` header as `Bearer <token>`. The API acce
 
 Requests authenticated with the website's cookie are only accepted from traces.host itself: a `POST`, `PUT`, `PATCH` or `DELETE` from another site is rejected with `403`. Bearer tokens aren't affected.
 
+API keys and OAuth tokens always act as an ordinary user, even for an admin's account: moderation and access to removed, quarantined or other people's private content need a signed-in browser session on traces.host.
+
 Endpoints marked **public** work without credentials. Endpoints marked **optional** work without them but show more when you're signed in (your own drafts, private collections you can see, your votes).
 
 Banned accounts get `403` (`details.reason: "banned"`) from endpoints that require sign-in, and are treated as signed out everywhere else.
@@ -98,7 +100,7 @@ The `details.reason` values you can get:
 | POST | `/me/terms` | required | Accept the current Terms of Service and Disclaimer. |
 | GET | `/me/traces` | required | Your own traces, drafts included. |
 
-**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role`, `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
+**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role` (your account's role, shown even when the credential can't use admin powers), `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
 
 **`POST /me/terms`** takes `{ "version": "<termsVersion>" }`, using `termsVersion` from `GET /me`. It records that you accept the Terms of Service and Disclaimer and have read the Privacy notice, and returns the updated user. If the Terms changed in the meantime, you get `409 terms_outdated`.
 
