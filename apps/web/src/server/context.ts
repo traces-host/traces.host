@@ -90,7 +90,9 @@ async function build(): Promise<Services> {
     ...dbProfileOptions("web"),
     max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10) || 10,
   });
-  const blobs = new S3BlobStore(config.s3);
+  // Shorter bucket timeouts than the worker's: these calls are inside requests
+  // (docs/plans/BETA_READINESS_PLAN.md §C13).
+  const blobs = new S3BlobStore({ ...config.s3, timeoutProfile: "web" });
   const queue = new SendOnlyQueue(config.databaseUrl, (err) =>
     logger.error({ err }, "pg-boss error"),
   );

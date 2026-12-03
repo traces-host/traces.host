@@ -1,5 +1,5 @@
 {
-  "id": "faeef4c2-a22f-4495-ba4f-8e2f49565516",
+  "id": "ae476e14-9ef8-4016-9ed3-0af33138d4d2",
   "prevId": "8cbc23c1-4af3-4d2f-b993-f41edbc58b45",
   "version": "7",
   "dialect": "postgresql",
@@ -3042,6 +3042,87 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.pending_blob_deletes": {
+      "name": "pending_blob_deletes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_prefix": {
+          "name": "is_prefix",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pending_blob_deletes_next_attempt_idx": {
+          "name": "pending_blob_deletes_next_attempt_idx",
+          "columns": [
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.rate_limits": {
       "name": "rate_limits",
       "schema": "",
@@ -3128,18 +3209,6 @@
         },
         "resolution_note": {
           "name": "resolution_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reporter_contact": {
-          "name": "reporter_contact",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reporter_ip_hash": {
-          "name": "reporter_ip_hash",
           "type": "text",
           "primaryKey": false,
           "notNull": false

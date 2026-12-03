@@ -613,7 +613,7 @@ describe("migration 0012", () => {
         }
       };
       const tags = journal.entries.map((e) => e.tag);
-      const idx = tags.indexOf("0012_collection_invitations");
+      const idx = tags.indexOf("0013_collection_invitations");
       expect(idx).toBeGreaterThan(0);
       for (const tag of tags.slice(0, idx)) await run(tag);
       await pg.exec(`
@@ -621,7 +621,7 @@ describe("migration 0012", () => {
         insert into collections (id, owner_id, title, name) values ('c_1', 'u_a', 'Team', 'team');
         insert into collection_members (collection_id, user_id, added_by) values ('c_1', 'u_b', 'u_a');
       `);
-      await run("0012_collection_invitations");
+      await run("0013_collection_invitations");
       const rows = await pg.query<{ status: string; accepted_at: Date | null }>(
         "select status, accepted_at from collection_members",
       );

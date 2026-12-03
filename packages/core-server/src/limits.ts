@@ -28,8 +28,8 @@ export interface Limits {
   /**
    * Largest canonical JSON the web process parses inside a request (download conversion on a
    * cache miss, owner edits, publishing a pending revision). Above it, conversions answer 409
-   * and edits run one at a time. Owner-set (MAX_SYNC_PARSE_BYTES); the default matches
-   * `maxDecompressedBytes`, the cap that applied before
+   * and edits run one at a time. Owner value: 64 MiB by default (2026-12-02,
+   * docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values), overridable with MAX_SYNC_PARSE_BYTES
    * (docs/plans/BETA_READINESS_PLAN.md W1).
    */
   maxSyncParseBytes: number;
@@ -56,6 +56,6 @@ export const DEFAULT_LIMITS: Limits = {
   maxSearchChunks: 2_000,
   headerPromptChars: 4_000,
   removedContentRetentionDays: 90,
-  maxSyncParseBytes: 200 * 1024 * 1024,
+  maxSyncParseBytes: 64 * 1024 * 1024,
   anonymousReportContactRetentionDays: null,
 };

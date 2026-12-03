@@ -1,8 +1,16 @@
+import { isAppError } from "@traces-host/core-server";
 import { effectiveRole } from "@/server/auth";
 import { getServices } from "@/server/context";
 import { reportError } from "@/server/error-sink";
-import { NO_STORE } from "@/server/http";
+import { NO_STORE, readBodyText } from "@/server/http";
 import { errorsOAuthClient, pkceMatches, redeemOnce, safeEqual, verifyCode } from "@/server/oauth";
+
+/**
+ * Most bytes read from a token request (docs/plans/PRODUCTION_READINESS_PLAN.md §W12). The form
+ * holds a grant type, a code, a PKCE verifier, a redirect URI and the client credentials, together
+ * far below this; the endpoint is anonymous, so a larger or endless body is refused.
+ */
+const TOKEN_MAX_BODY_BYTES = 16 * 1024;
 
 /**
  * OAuth 2.0 token endpoint for the error tracker (docs/plans/BETA_READINESS_PLAN.md I3). Called
@@ -27,8 +35,11 @@ export async function POST(req: Request): Promise<Response> {
   }
   let form: URLSearchParams;
   try {
-    form = new URLSearchParams(await req.text());
-  } catch {
+    form = new URLSearchParams(await readBodyText(req, TOKEN_MAX_BODY_BYTES));
+  } catch (err) {
+    if (isAppError(err) && err.code === "payload_too_large") {
+      return oauthError(413, "invalid_request", "request body too large");
+    }
     return oauthError(400, "invalid_request");
   }
   if (form.get("grant_type") !== "authorization_code") {

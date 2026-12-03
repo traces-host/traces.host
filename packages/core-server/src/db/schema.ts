@@ -622,6 +622,28 @@ export const uploads = pgTable(
   ],
 );
 
+/**
+ * Blob deletions still owed (docs/plans/BETA_READINESS_PLAN.md §C4). A row is written in the
+ * transaction that makes the blob unreachable and removed once the bucket confirms the delete;
+ * failed deletes are retried by cleanup with backoff (services/blob-outbox.ts).
+ */
+export const pendingBlobDeletes = pgTable(
+  "pending_blob_deletes",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    /** An object key, or a key prefix (every object under it) when `isPrefix`. */
+    key: text("key").notNull(),
+    isPrefix: boolean("is_prefix").notNull().default(false),
+    /** Why the blob became unreachable (for logs and debugging). */
+    reason: text("reason").notNull(),
+    createdAt: createdAt(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    lastError: text("last_error"),
+  },
+  (t) => [index("pending_blob_deletes_next_attempt_idx").on(t.nextAttemptAt)],
+);
+
 /** Token buckets (PLAN §15). */
 export const rateLimits = pgTable("rate_limits", {
   key: text("key").primaryKey(),
@@ -1160,6 +1182,7 @@ export type CollectionMemberRow = typeof collectionMembers.$inferSelect;
 export type ExportRow = typeof exportsTable.$inferSelect;
 export type ReportRow = typeof reports.$inferSelect;
 export type UploadRow = typeof uploads.$inferSelect;
+export type PendingBlobDeleteRow = typeof pendingBlobDeletes.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
 export type DeviceRequestRow = typeof cliDeviceRequests.$inferSelect;
 export type InferenceSettingsRow = typeof inferenceSettings.$inferSelect;

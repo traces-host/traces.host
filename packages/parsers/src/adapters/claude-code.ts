@@ -20,7 +20,9 @@ import {
   readDirSafe,
   readHead,
   readSessionText,
+  readSessionTextSafe,
   readTextSafe,
+  SessionTooLargeError,
   statSafe,
   str,
   toMs,
@@ -281,7 +283,19 @@ async function inlinePersisted(textValue: string, ctx: ConvContext): Promise<str
   const target = resolve(m[1]!);
   // Only follow references into this session's own tool-results directory.
   if (!target.startsWith(resolve(ctx.toolResultsDir) + sep)) return textValue;
-  const full = await readTextSafe(target);
+  // Capped like the session itself (docs/plans/PRODUCTION_READINESS_PLAN.md §R21); an output
+  // above the limit keeps the preview the transcript already holds.
+  let full: string | null;
+  try {
+    full = await readSessionTextSafe(target);
+  } catch (err) {
+    if (!(err instanceof SessionTooLargeError)) throw err;
+    ctx.warnings.add(
+      "tool-result-file-too-large",
+      "persisted tool output file is above the session size limit; kept its preview",
+    );
+    return textValue;
+  }
   if (full === null) {
     ctx.warnings.add("missing-tool-result-file", "persisted tool output file not found");
     return textValue;
@@ -599,7 +613,8 @@ async function parseSubagents(
   const toolResultsDir = join(sessionDir, "tool-results");
   const subs: { sub: Subagent; callIds: Set<string> }[] = [];
   for (const f of files) {
-    const raw = await readTextSafe(f.path);
+    // Capped like the session itself (§R21): too large a subagent fails the parse clearly.
+    const raw = await readSessionTextSafe(f.path);
     if (raw === null) continue;
     const recs = parseJsonl(raw, w, "subagent");
     const conv = await buildConversation(recs, { warnings: w, toolResultsDir, label: "subagent" });

@@ -39,6 +39,7 @@ import { isHidden, resolveQualityFilter } from "../ranking/formulas.js";
 import type { SearchService } from "../search/service.js";
 import { blobKeys } from "../storage/blob-store.js";
 import { gunzipGuarded } from "../util/gzip.js";
+import { discardBlobs } from "./blob-outbox.js";
 import type { CollectionService } from "./collections.js";
 import { canViewCollection } from "./collections.js";
 import type { RateLimitService } from "./rate-limit.js";
@@ -560,8 +561,9 @@ export function createExportService(
         .where(and(eq(exportsTable.id, exportId), eq(exportsTable.status, "building")))
         .returning({ id: exportsTable.id });
       if (done.length === 0) {
-        // Invalidated while building (a trace was deleted/changed): discard the zip.
-        await ctx.blobs.delete(key);
+        // Invalidated while building (a trace was deleted/changed): discard the zip. The row is
+        // no longer building, so nothing writes this key again and a queued retry is safe.
+        await discardBlobs(ctx, [key], "export_invalidated");
         return "skipped";
       }
       return "ready";
@@ -576,6 +578,8 @@ export function createExportService(
         throw err;
       }
       ctx.logger?.error({ err, exportId }, "export build failed");
+      // No more attempts will write this key: make sure a partial zip doesn't linger.
+      await discardBlobs(ctx, [key], "write_discarded");
       await db
         .update(exportsTable)
         .set({ status: "failed", error: err instanceof Error ? err.message : "Export failed" })

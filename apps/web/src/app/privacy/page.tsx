@@ -25,9 +25,16 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
 }
 
 /**
- * Off-site backups (docs/RUNBOOK.md). The owner fills both in when the `backup` service is
- * switched on (`BACKUP_CRON_SCHEDULE` in .railway/railway.ts); scripts/check-railway.ts fails while
- * the service is declared and either is null. Until then the page doesn't mention them.
+ * Our own backups on a separate Railway volume (ops/backup, docs/RUNBOOK.md). They must match the
+ * `backup` service in .railway/railway.ts: BACKUP_KEEP_WEEKLY weeks (the longest any database copy
+ * is kept) and BACKUP_DELETED_RETENTION_DAYS days. scripts/check-railway.ts fails when they don't.
+ */
+const BACKUP_DUMP_RETENTION = "4 weeks";
+const BACKUP_DELETED_FILES_RETENTION = "30 days";
+
+/**
+ * Optional off-site copy of those backups (the backup service's OFFSITE_* variables). Fill both
+ * in before setting OFFSITE_BUCKET; until then the page doesn't mention it.
  */
 const OFFSITE_BACKUP_PROVIDER = null as string | null;
 /** How long each off-site copy is kept, as it reads after "kept": e.g. "for 30 days". */
@@ -1158,7 +1165,7 @@ export default function PrivacyPage() {
             </td>
             <td>
               Hosting, including the inference gateway, the Postgres database, file storage for
-              traces and exports, and logs
+              traces and exports, our backups (see Backups), and logs
             </td>
             <td>
               All data the Service stores, request metadata in platform logs, and Traces Code
@@ -1407,6 +1414,17 @@ export default function PrivacyPage() {
             <td>Record of a deleted banned account (GitHub numeric id, ban reason and date)</td>
             <td>Until an admin lifts the ban</td>
           </tr>
+          <tr>
+            <td>
+              Backups of the database (including the error tracker’s) and of stored files, including
+              traces
+            </td>
+            <td>
+              Each database copy up to {BACKUP_DUMP_RETENTION}. A stored file deleted from the
+              Service up to {BACKUP_DELETED_FILES_RETENTION} after the next daily backup. Longer
+              only while backups are failing (see Backups)
+            </td>
+          </tr>
           {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
             <tr>
               <td>Off-site backup copies of the database and stored files</td>
@@ -1415,10 +1433,7 @@ export default function PrivacyPage() {
           ) : null}
           <tr>
             <td>Error reports in our error tracker</td>
-            <td>
-              Until our admins delete them. No fixed period is set yet; when one is, it will be
-              stated here
-            </td>
+            <td>30 days after we receive them, then deleted automatically</td>
           </tr>
           <tr>
             <td>Hosting platform logs</td>
@@ -1478,6 +1493,17 @@ export default function PrivacyPage() {
       <p>
         Our hosting provider may keep backups of the database and storage. Deleted data can remain
         in those backups until they are overwritten or expire in the normal course.
+      </p>
+      <p>
+        We also make our own backups every day, so the Service can be recovered if data is lost: a
+        copy of the database, including our error tracker’s database, and a copy of the stored
+        files, including traces. They are kept on a separate storage volume with the same hosting
+        provider, Railway. Each database copy is kept for up to {BACKUP_DUMP_RETENTION}. When a file
+        is deleted from the Service, the next daily backup moves it aside and keeps it for up to{" "}
+        {BACKUP_DELETED_FILES_RETENTION}. So data you delete, including a deleted account, can
+        remain in these backups for that long. If backups fail, older copies are kept until a backup
+        succeeds again, so that at least one copy always exists. We use these backups only to
+        recover the Service and to check that they can be restored.
       </p>
       {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
         <p>

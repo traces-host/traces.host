@@ -60,7 +60,12 @@ function connect(handlers: Record<string, Handler>, onClose?: () => void) {
 const init = { protocolVersion: PROTOCOL_VERSION, client: { name: "test", version: "1.0.0" } };
 
 async function cliServer(
-  opts: { env?: Record<string, string>; me?: Record<string, unknown> } = {},
+  opts: {
+    env?: Record<string, string>;
+    me?: Record<string, unknown>;
+    /** Changes the SDK client before the methods use it (test hooks). */
+    patch?: (traces: Traces) => void;
+  } = {},
 ) {
   const { tmp, root } = await stageFixture("claude-code", "claude");
   const srv = uploadServer(
@@ -83,6 +88,7 @@ async function cliServer(
   );
   const ctx = await testContext({ fetch: srv.fetch, env: opts.env ?? { TRACES_TOKEN: "tok" } });
   const traces = new Traces(ctx, { home: tmp, env: { CLAUDE_CONFIG_DIR: root } });
+  opts.patch?.(traces);
   const methods = createRpcMethods({ traces, cliVersion: "9.9.9" });
   const client = connect(methods.handlers, () => methods.close());
   return { ...client, srv, ctx };
@@ -275,7 +281,12 @@ describe("traces rpc: methods", () => {
     await c.result("consent.acceptDisclaimer");
     // The model isn't downloaded and prepare never downloads: NER doesn't run.
     const p = await c.result<PrepareResult>("prepare", { session: SID });
-    expect(p.ner).toMatchObject({ status: "not-downloaded", backend: null, optOut: false });
+    expect(p.ner).toMatchObject({
+      status: "not-downloaded",
+      backend: null,
+      optOut: false,
+      partial: false,
+    });
     expect(p.nerRequiredForPublish).toBe(true);
     expect(p.riskFlags).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: "ner_not_run", severity: "high" })]),
@@ -294,6 +305,52 @@ describe("traces rpc: methods", () => {
     expect(optedOut.nerRequiredForPublish).toBe(false);
     const up = await c.result<{ traceId: string }>("upload", {
       prepareId: optedOut.prepareId,
+      publish: true,
+    });
+    expect(up.traceId).toBe("t_1");
+    c.input.end();
+    await c.done;
+  });
+
+  it("refuses to publish a trace NER only partly scanned until the client passes allowPartialNer", async () => {
+    const c = await cliServer({
+      me: { termsAccepted: true, termsVersion: "v1" },
+      // As if NER loaded and the trace was over its 2 MB budget.
+      patch: (traces) => {
+        const prepare = traces.prepare.bind(traces);
+        traces.prepare = async (...args) => {
+          const p = await prepare(...args);
+          p.nerStatus = "loaded";
+          p.report.riskFlags.push({
+            code: "ner_budget_exceeded",
+            severity: "high",
+            message: "10 bytes of text exceeded the NER budget",
+          });
+          return p;
+        };
+      },
+    });
+    await c.result("initialize", init);
+    await c.result("consent.acceptDisclaimer");
+    const p = await c.result<PrepareResult>("prepare", { session: SID });
+    expect(p.ner.partial).toBe(true);
+    expect(p.nerRequiredForPublish).toBe(true);
+    expect(await c.call("upload", { prepareId: p.prepareId, publish: true })).toMatchObject({
+      error: {
+        code: RPC_ERROR.nerRequired,
+        data: { name: "NerRequiredForPublishError", nerStatus: "partial" },
+      },
+    });
+    expect(c.srv.calls.some((r) => r.method === "PUT")).toBe(false);
+
+    const accepted = await c.result<PrepareResult>("prepare", {
+      session: SID,
+      allowPartialNer: true,
+    });
+    expect(accepted.ner.partial).toBe(true);
+    expect(accepted.nerRequiredForPublish).toBe(false);
+    const up = await c.result<{ traceId: string }>("upload", {
+      prepareId: accepted.prepareId,
       publish: true,
     });
     expect(up.traceId).toBe("t_1");

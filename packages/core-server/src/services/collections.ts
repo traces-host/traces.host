@@ -28,8 +28,8 @@ import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import type { AuthorFields, CollectionDetailView, CollectionStatsView } from "../mappers.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
+import { enqueueBlobDeletes, flushBlobDeletes } from "./blob-outbox.js";
 import {
-  deleteBlobsQuietly,
   isAdmin,
   loadActiveUser,
   requireAdmin,
@@ -660,15 +660,19 @@ export function createCollectionService(ctx: ServiceContext) {
   /** Deletes the collection and its exports (their manifests and zips copy its text). */
   async function remove(id: string, viewer: Viewer): Promise<void> {
     await loadOwned(id, viewer);
-    const blobKeys = await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
       const gone = await tx
         .delete(exportsTable)
         .where(eq(exportsTable.collectionId, id))
         .returning({ blobKey: exportsTable.blobKey });
       await tx.delete(collections).where(eq(collections.id, id));
-      return gone.flatMap((e) => (e.blobKey ? [e.blobKey] : []));
+      return enqueueBlobDeletes(
+        tx,
+        gone.map((e) => e.blobKey),
+        { reason: "export_deleted", now: clock.now() },
+      );
     });
-    await deleteBlobsQuietly(ctx, blobKeys);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /** Ids among `traceIds` that `userId` may add (published, or their own drafts). */
