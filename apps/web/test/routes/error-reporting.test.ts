@@ -118,6 +118,49 @@ describe("POST /api/errors/client", () => {
     expect(client.events).toHaveLength(0);
   });
 
+  it("stops reading a chunked body at the cap", async () => {
+    const chunk = new TextEncoder().encode("x".repeat(4096));
+    let pulls = 0;
+    // Endless, no Content-Length: the handler must stop pulling once past 16 KiB.
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls++;
+        c.enqueue(chunk);
+      },
+    });
+    const req = new Request(`${BASE}/api/errors/client`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+      body: endless,
+      duplex: "half",
+    } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    const res = await clientError(req);
+    expect(res.status).toBe(413);
+    expect(pulls).toBeLessThan(10);
+    expect(client.events).toHaveLength(0);
+
+    // A chunked body under the cap still goes through.
+    const bytes = new TextEncoder().encode(JSON.stringify(report));
+    const small = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.slice(0, 10));
+        c.enqueue(bytes.slice(10));
+        c.close();
+      },
+    });
+    const ok = await clientError(
+      new Request(`${BASE}/api/errors/client`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+        body: small,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(ok.status).toBe(204);
+    expect(client.events).toHaveLength(1);
+  });
+
   it("limits reports per IP in process", async () => {
     vi.stubEnv("ERRORS_CLIENT_REPORTS_PER_MIN", "3");
     const statuses: number[] = [];

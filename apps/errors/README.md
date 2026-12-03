@@ -27,10 +27,15 @@ value-bearing fields, no query strings), batches them (20 per post, or every 2 s
 - **Worker and gateway:** `createLogger({ onError })` reports every `error` and `fatal` log
   line, plus startup failures. The worker logs retried job failures at `warn` and only the final
   attempt at `error`, so each failed job is reported once; a failing bucket canary
-  (`ops.canary`, every 10 minutes) logs `fatal`.
+  (`ops.canary`, every 10 minutes) logs `fatal`. Uncaught exceptions and unhandled rejections
+  are logged at `fatal` (scrubbed), reported, flushed for up to 5 s, and end the process with
+  exit 1 as Node's default would (`installProcessErrorHandlers`). The worker's watchdog flushes
+  before it exits too.
 - **Web:** `reportError(err, ctx)` in `apps/web/src/server/error-sink.ts` logs with pino and
   reports (through the same logger hook). `route()` reports unexpected 500s with the method,
   path and request id; `src/instrumentation.ts` reports page, RSC, action and proxy errors.
+  Next.js also prints those with its own `console.error`, so `register()` wraps
+  `console.error` and `console.warn` to log errors in their scrubbed (`safeError`) form.
 - **Browsers:** `ErrorForwarder` (root layout) and the error boundaries post uncaught errors to
   `POST /api/errors/client` on traces.host, which forwards them with a separate key as service
   `web-client`. No key reaches the page and the site's CSP doesn't change.
@@ -58,6 +63,30 @@ alert.
 
 Next.js server code is minified in production builds, so function names in web's frames can
 change between releases; such an error may then open a new issue after a deploy.
+
+## Alert limits
+
+Every new fingerprint alerts, and anyone can send distinct messages through
+`POST /api/errors/client` (service `web-client`). Enough of them would get the tracker
+rate-limited by the webhook, and real alerts would be lost. Two owner values limit alerts per
+service; issues are still created and counted either way:
+
+- `ERRORS_ALERT_MUTED_SERVICES` (`web-client,…`): these services never alert.
+- `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`: a service's first alert opens a one-hour window that
+  sends at most this many (new issues and regressions alike). Past the cap, alerts are skipped
+  and logged (`warn` for the first, `info` after). When the window ends, one alert says how many
+  were skipped and links to the service's issue list. The summary goes out on the next ingest or
+  within a minute, whichever is first.
+
+Both unset: every alert goes out. The windows are kept in memory, so a restart starts fresh.
+
+## Webhook text
+
+Titles, culprits and releases come from reporters (some from any browser), so each is sent as
+one inline-code span, with backticks and line breaks replaced: Discord and Slack render no
+Markdown in it, so a title like `[click](https://…)` can't become a masked link. Mentions are
+broken with a zero-width space, `<`, `>` and `&` are escaped for Slack, and the post sets
+`allowed_mentions: { parse: [] }`.
 
 ## Sign-in
 
@@ -87,6 +116,8 @@ See [.env.example](.env.example). Only `DATABASE_URL` is needed to start, accept
 | `DATABASE_URL` | required | The tracker's own Postgres |
 | `ERRORS_INGEST_KEYS` | none (all ingest refused) | `service:key,…`, keys 32+ bytes |
 | `ERRORS_ALERT_WEBHOOK_URL` | unset → no alerts | Discord/Slack-style incoming webhook |
+| `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | unset → no cap | Owner value; [Alert limits](#alert-limits) |
+| `ERRORS_ALERT_MUTED_SERVICES` | unset → none | Owner value; comma-separated service names |
 | `ERRORS_EVENT_RETENTION_DAYS` | unset → keep everything | Owner value; hourly sweep |
 | `ERRORS_SESSION_TTL_HOURS` | unset → sign-in off | Owner value |
 | `ERRORS_SESSION_SECRET` | required for sign-in | 32+ bytes |
