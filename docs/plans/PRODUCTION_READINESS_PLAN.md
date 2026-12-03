@@ -266,6 +266,26 @@ same files and can go in parallel.
 Migrations (W8, W4, C4, G5) are additive and merge one at a time, rebased so the journal stays in
 order (AGENTS.md §6).
 
+### Merge runbook (actual PRs)
+
+Stacks merge bottom-up; after merging a PR, retarget the next one in its stack to `main` (GitHub
+does it when the base branch is deleted). `main` is protected: each needs green `check` + `build`.
+Four PRs add migration `0011` (#67, #72, #80) or `0012` (#74): merge one, then ask the agent to
+rebase and `db:generate` the next.
+
+| Step | PRs | Notes |
+|---|---|---|
+| 1 | #58 plan, #59 flaky test | Docs and test only |
+| 2 | #61 → #65 → #83 backups | Then `node scripts/railway-apply.mjs --environment production --allow=backup-volume`; first run with `railway ssh --service backup` → `traces-backup-now`; set the tracker ingest key for `backup` |
+| 3 | #64 observability, #60 → #66 web load, #75 approved limits | #75 and #60 touch `http.ts`; rebase the second |
+| 4 | #62 → #71 admin and bearer credentials | Admins moderate from the browser only afterwards |
+| 5 | #63 worker, #68 S3 + env checks | **#68 only after `CLERK_WEBHOOK_SIGNING_SECRET` is set** (Owner actions 2) |
+| 6 | #67 blob outbox (migration) | |
+| 7 | #72 → #73 → #74 → #79 reports, contact, invitations (migrations) | Rebase/regenerate after #67 |
+| 8 | #69 → #76 → #81 → follow-ups redaction, then the **CLI 0.4.0 release PR** | Merging the release PR starts the `release` workflow, which waits for the owner's approval; npm trusted publishing must be set up first |
+| 9 | After npm `latest` = 0.4.0: **I17** minimum versions PR, then `railway-apply` | Then the Traces Code release PR |
+| 10 | #70 → #77 → #78 → #80 → #82 gateway (migration) | Before switching inference on; rebase/regenerate migration after step 7 |
+
 ## Decisions
 
 | # | Decision | Chosen (owner, 2026-12-02) |
