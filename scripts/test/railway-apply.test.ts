@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   checkGit,
   classifyChange,
+  declaredProtectedNames,
   guardPlan,
   guardReport,
   parseArgs,
   parsePlan,
+  protectedNamesOf,
   railwayEnv,
 } from "../railway-apply.mjs";
 
@@ -213,6 +215,59 @@ describe("railway-apply plan guard", () => {
     expect(() => parsePlan({ ...ok, changeSet: { changes: [3] } })).toThrow("not an object");
     expect(() => parsePlan({ ...ok, diff: 3 })).toThrow("diff is not a string");
     expect(parsePlan({ ...ok, diff: null }).diffLines).toEqual([]);
+  });
+});
+
+describe("railway-apply backup volume", () => {
+  it("counts the backup volume, declared inline on the backup service, as protected", async () => {
+    for (const environment of ["production", "staging"]) {
+      expect(await declaredProtectedNames(environment)).toEqual(
+        expect.arrayContaining(["Postgres", "errors-postgres", "traces-blobs", "backup-volume"]),
+      );
+    }
+    expect(
+      protectedNamesOf({
+        resources: [
+          {
+            type: "service",
+            name: "backup",
+            volumeAttachments: {
+              data: { volume: "volume.data", mountPath: "/backups" },
+            },
+          },
+        ],
+      }),
+    ).toEqual(["data"]);
+  });
+
+  it("refuses to destroy the backup volume unless allowed by name", async () => {
+    const protectedNames = await declaredProtectedNames("production");
+    const plan = fixture("plan-delete-backup-volume");
+    const { blocked } = guardPlan(plan, { protectedNames });
+    expect(blocked.map((c) => [c.kind, c.name, c.reason])).toEqual([
+      ["volume", "backup-volume", "deletes a volume"],
+      ["service", "backup", "deletes a service"],
+    ]);
+    expect(guardReport(guardPlan(plan, { protectedNames })).ok).toBe(false);
+    expect(guardPlan(plan, { protectedNames, allow: ["backup"] }).blocked).toHaveLength(1);
+  });
+
+  it("needs --allow=backup-volume to create the volume on the first apply, and nothing else", async () => {
+    const protectedNames = await declaredProtectedNames("production");
+    const plan = fixture("plan-add-backup-volume");
+    expect(guardPlan(plan, { protectedNames }).blocked).toMatchObject([
+      {
+        action: "create",
+        kind: "volume",
+        name: "backup-volume",
+        reason: "creates a volume; if it already existed, it was deleted",
+      },
+    ]);
+    expect(guardPlan(plan, { protectedNames, allow: ["backup-volume"] })).toMatchObject({
+      blocked: [],
+      allowed: [{ name: "backup-volume" }],
+      problems: [],
+    });
   });
 });
 

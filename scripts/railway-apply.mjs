@@ -396,18 +396,34 @@ export function parseArgs(argv) {
 }
 
 /**
+ * Names of the buckets, databases and volumes a compiled project declares, including volumes
+ * declared inline on a service (`volumeMounts: { "/backups": volume(...) }`), which railway/iac
+ * puts in the service's `volumeAttachments` rather than in `resources`.
+ * @param {{ resources?: unknown[] }} def
+ * @returns {string[]}
+ */
+export function protectedNamesOf(def) {
+  /** @type {Array<{ type: string, name: string, volumeAttachments?: Record<string, { volume: string }> }>} */
+  const all = /** @type {any} */ ((def.resources ?? []).flat());
+  const names = new Set(all.filter((r) => PROTECTED_KINDS.includes(r.type)).map((r) => r.name));
+  for (const r of all) {
+    for (const [name, attachment] of Object.entries(r.volumeAttachments ?? {})) {
+      names.add(name);
+      if (attachment.volume.startsWith("volume.")) names.add(attachment.volume.slice(7));
+    }
+  }
+  return [...names];
+}
+
+/**
  * Names of the buckets, databases and volumes the file declares for an environment.
  * @param {string} environment
  * @returns {Promise<string[]>}
  */
-async function declaredProtectedNames(environment) {
+export async function declaredProtectedNames(environment) {
   const { createRailwayContext, project } = await import("railway/iac");
   const mod = await import("../.railway/railway.ts");
-  const def = await mod.default(createRailwayContext({ environment }), project);
-  return (def.resources ?? [])
-    .flat()
-    .filter((/** @type {{ type: string }} */ r) => PROTECTED_KINDS.includes(r.type))
-    .map((/** @type {{ name: string }} */ r) => r.name);
+  return protectedNamesOf(await mod.default(createRailwayContext({ environment }), project));
 }
 
 /**
