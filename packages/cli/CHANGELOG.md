@@ -61,6 +61,9 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
 - Gemini CLI: every directory added to the workspace is redacted as one of your folders, not only
   the first. Claude Code: subagent transcripts and saved tool outputs respect
   `TRACES_MAX_SESSION_MB` (an oversized saved output keeps its preview, with a warning).
+- `traces list` (and the picker) no longer read a Claude Code or Pi session above
+  `TRACES_MAX_SESSION_MB` in full to summarize it: the row shows the size error instead. A Claude
+  Code subagent metadata file above the limit is skipped with a warning.
 
 ## 0.3.0
 

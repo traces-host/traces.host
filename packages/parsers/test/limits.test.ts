@@ -7,6 +7,7 @@ import {
   parseSession,
   SESSION_BYTES_CEILING,
   SessionTooLargeError,
+  summarizeSession,
 } from "../src/index.js";
 import { readSessionText } from "../src/util/fs.js";
 import { inflate, readMaybeZstd } from "../src/util/zstd.js";
@@ -133,6 +134,63 @@ describe("session size limit", () => {
     expect(JSON.stringify(r.trace)).not.toContain("zzzz");
     expect(JSON.stringify(r.trace)).toContain("persisted-output");
     expect(r.warnings.some((w) => w.startsWith("tool-result-file-too-large"))).toBe(true);
+  });
+
+  it("claude-code skips a subagent metadata file above the limit with a warning", async () => {
+    const SID = "11111111-1111-4111-8111-111111111111";
+    const { tmp, root } = await stageFixture("claude-code", "claude");
+    const refs = await discover({
+      home: tmp,
+      env: { CLAUDE_CONFIG_DIR: root },
+      agents: ["claude-code"],
+    });
+    const ref = refs.find((r) => r.sessionId === SID)!;
+    const meta = join(
+      root,
+      "projects",
+      "-workspace-demo",
+      SID,
+      "subagents",
+      "agent-abc123.meta.json",
+    );
+    const limit = 20_000; // the main transcript is about 14 KB, the subagent's about 2 KB
+    // Trailing whitespace keeps it valid JSON, so only the size limit can skip it.
+    await appendFile(meta, " ".repeat(limit));
+    expect((await parseSession(ref)).trace.subagents[0]).toMatchObject({
+      parent_tool_call_id: "toolu_3",
+      agent_type: "Explore",
+    });
+    limitTo(limit);
+    const r = await parseSession(ref);
+    expectValid(r.trace);
+    expect(r.trace.subagents).toHaveLength(1);
+    expect(r.trace.subagents[0]).toMatchObject({ id: "abc123", agent_type: null });
+    expect(r.warnings.some((w) => w.startsWith("subagent-meta-too-large"))).toBe(true);
+  });
+
+  it("claude-code and pi summaries (traces list) refuse sessions above the limit", async () => {
+    const claude = await stageFixture("claude-code", "claude");
+    const pi = await stageFixture("pi", "pi-agent");
+    const refs = [
+      ...(await discover({
+        home: claude.tmp,
+        env: { CLAUDE_CONFIG_DIR: claude.root },
+        agents: ["claude-code"],
+      })),
+      ...(await discover({ home: pi.tmp, env: { PI_CODING_AGENT_DIR: pi.root }, agents: ["pi"] })),
+    ];
+    for (const agent of ["claude-code", "pi"])
+      expect(
+        refs.some((r) => r.agent === agent),
+        agent,
+      ).toBe(true);
+    for (const ref of refs) expect((await summarizeSession(ref)).messageCount).toBeGreaterThan(0);
+    limitTo(64);
+    for (const ref of refs) {
+      const err = await summarizeSession(ref).catch((e: unknown) => e);
+      expect(err, ref.agent).toBeInstanceOf(SessionTooLargeError);
+      expect((err as SessionTooLargeError).path).toBe(ref.path);
+    }
   });
 
   it("codex reads a compressed rollout up to the limit and warns", async () => {

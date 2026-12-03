@@ -497,6 +497,103 @@ describe("owner actions", () => {
     expect(ok.body.status).toBe("published");
   });
 
+  it("needs acknowledgeNerNotRun to publish a draft name detection only partly scanned", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          {
+            code: "ner_budget_exceeded",
+            severity: "high" as const,
+            message: "NER scanned part of the trace",
+          },
+        ],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace);
+    const refused = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_budget_exceeded" });
+    expect(refused.body.error.message).toMatch(/only part of this trace/);
+    const detail = await call(getTrace, "/api/v1/traces/x", { params: { id } });
+    expect(detail.body.status).toBe("draft");
+    const ok = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true, acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe("published");
+  });
+
+  it("reports ner_not_run when name detection both didn't run and ran out of budget", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_budget_exceeded", severity: "high" as const, message: "partial" },
+          { code: "ner_failed", severity: "high" as const, message: "NER failed" },
+        ],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace);
+    const refused = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_not_run" });
+  });
+
+  it("still publishes at upload time: the CLI checks NER itself (--allow-partial-ner)", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_budget_exceeded", severity: "high" as const, message: "partial" },
+        ],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace, { publish: true });
+    const detail = await call(getTrace, "/api/v1/traces/x", { params: { id } });
+    expect(detail.body.status).toBe("published");
+  });
+
+  it("publishes a draft without NER flags with only the CC0 acceptance", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const base = makeTrace();
+    const trace = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        // --no-ner: the user turned NER off on purpose, which needs no acknowledgement.
+        risk_flags: [{ code: "ner_disabled", severity: "info" as const, message: "NER off" }],
+      },
+    };
+    const { traceId: id } = await uploadTrace(t, owner.id, trace);
+    const ok = await call(publish, "/api/v1/traces/x/publish", {
+      method: "POST",
+      params: { id },
+      body: { acceptCc0: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe("published");
+  });
+
   it("requires the CC0 acceptance to publish", async () => {
     const owner = await userAndSignIn(t, "owner");
     const id = await seedTrace(t, owner.id);

@@ -21,7 +21,6 @@ import {
   readHead,
   readSessionText,
   readSessionTextSafe,
-  readTextSafe,
   SessionTooLargeError,
   statSafe,
   str,
@@ -581,14 +580,35 @@ interface SubagentFile {
   meta: Record<string, unknown>;
 }
 
-async function listSubagents(sessionDir: string): Promise<SubagentFile[]> {
+/**
+ * A subagent's `agent-<id>.meta.json`, capped like the session (docs/plans/
+ * PRODUCTION_READINESS_PLAN.md §R21): above the limit it is skipped with a warning, since the
+ * transcript parses without it.
+ */
+async function readSubagentMeta(path: string, w: Warnings): Promise<Record<string, unknown>> {
+  let text: string | null;
+  try {
+    text = await readSessionTextSafe(path);
+  } catch (err) {
+    if (!(err instanceof SessionTooLargeError)) throw err;
+    w.add(
+      "subagent-meta-too-large",
+      "subagent metadata file is above the session size limit; skipped",
+    );
+    return {};
+  }
+  const meta = parseJsonSafe(text);
+  return isRecord(meta) ? meta : {};
+}
+
+async function listSubagents(sessionDir: string, w: Warnings): Promise<SubagentFile[]> {
   const dir = join(sessionDir, "subagents");
   const out: SubagentFile[] = [];
   for (const ent of await readDirSafe(dir)) {
     const m = /^agent-(.+)\.jsonl$/.exec(ent.name);
     if (!m || !ent.isFile()) continue;
-    const meta = parseJsonSafe(await readTextSafe(join(dir, `agent-${m[1]}.meta.json`)));
-    out.push({ agentId: m[1]!, path: join(dir, ent.name), meta: isRecord(meta) ? meta : {} });
+    const meta = await readSubagentMeta(join(dir, `agent-${m[1]}.meta.json`), w);
+    out.push({ agentId: m[1]!, path: join(dir, ent.name), meta });
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
@@ -608,7 +628,7 @@ async function parseSubagents(
   w: Warnings,
   cwds: string[] = [],
 ): Promise<Subagent[]> {
-  const files = await listSubagents(sessionDir);
+  const files = await listSubagents(sessionDir, w);
   if (!files.length) return [];
   const toolResultsDir = join(sessionDir, "tool-results");
   const subs: { sub: Subagent; callIds: Set<string> }[] = [];
@@ -722,7 +742,9 @@ async function* discover(env: DiscoverEnv): AsyncIterable<SessionRef> {
 }
 
 async function summarize(ref: SessionRef): Promise<SessionSummary> {
-  const raw = (await readTextSafe(ref.path)) ?? "";
+  // Capped like parse (§R21): a session above TRACES_MAX_SESSION_MB throws SessionTooLargeError,
+  // which `traces list` shows on that row instead of reading the whole file.
+  const raw = (await readSessionTextSafe(ref.path)) ?? "";
   let title: string | null = null;
   let customTitle: string | null = null;
   let first: number | null = null;

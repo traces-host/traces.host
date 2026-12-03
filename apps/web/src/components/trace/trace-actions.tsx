@@ -1,6 +1,10 @@
 "use client";
 
-import type { CollectionSummary, ReportFormResponse } from "@traces-host/api-contract";
+import type {
+  CollectionSummary,
+  NerAcknowledgementReason,
+  ReportFormResponse,
+} from "@traces-host/api-contract";
 import { REPORT_CONTACT_MAX, REPORT_REASONS } from "@traces-host/api-contract";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -632,13 +636,16 @@ export function TraceMoreMenu({
 
 /**
  * The extra confirmation for a trace redacted without name detection (risk flag `ner_not_run` or
- * `ner_failed`): publishing it sends `acknowledgeNerNotRun: true`.
+ * `ner_failed`) or with name detection on part of it only (`ner_budget_exceeded`): publishing it
+ * sends `acknowledgeNerNotRun: true`.
  */
 export function NerAcknowledgement({
+  reason,
   checked,
   onChange,
   what = "this trace",
 }: {
+  reason: NerAcknowledgementReason;
   checked: boolean;
   onChange: (checked: boolean) => void;
   what?: string;
@@ -646,10 +653,18 @@ export function NerAcknowledgement({
   return (
     <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-danger/40 p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
       <Checkbox checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
-      <span>
-        Name detection didn&apos;t run on {what} when it was redacted, so names of people and
-        organizations may remain. I have checked it for names myself.
-      </span>
+      {reason === "ner_not_run" ? (
+        <span>
+          Name detection didn&apos;t run on {what} when it was redacted, so names of people and
+          organizations may remain. I have checked it for names myself.
+        </span>
+      ) : (
+        <span>
+          Name detection only partly ran on {what}: it had more text than the detector scans (about
+          2 MB), so parts of it were checked by rules only and names of people and organizations may
+          remain there. I have checked it for names myself.
+        </span>
+      )}
     </label>
   );
 }
@@ -660,15 +675,18 @@ export function PublishButton({
   disabled,
   disabledReason,
   credit,
-  nerNotRun = false,
+  nerReason = null,
 }: {
   traceId: string;
   disabled?: boolean;
   disabledReason?: string;
   /** Traces Code credit publishing would earn, computed on the server (micro-USD). */
   credit?: { micros: number; repayMicros: number };
-  /** Redacted without name detection: publishing also needs NerAcknowledgement. */
-  nerNotRun?: boolean;
+  /**
+   * Redacted without name detection, or with partial name detection (`nerAcknowledgementReason`
+   * of the risk flags): publishing also needs NerAcknowledgement.
+   */
+  nerReason?: NerAcknowledgementReason | null;
 }) {
   const [open, setOpen] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -682,7 +700,7 @@ export function PublishButton({
     try {
       await api(`/traces/${encodeURIComponent(traceId)}/publish`, {
         method: "POST",
-        body: nerNotRun ? { acceptCc0: true, acknowledgeNerNotRun: true } : { acceptCc0: true },
+        body: nerReason ? { acceptCc0: true, acknowledgeNerNotRun: true } : { acceptCc0: true },
       });
       toast({
         title: "Published",
@@ -714,7 +732,11 @@ export function PublishButton({
             <Button variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={publish} loading={busy} disabled={!accepted || (nerNotRun && !nerAck)}>
+            <Button
+              onClick={publish}
+              loading={busy}
+              disabled={!accepted || (nerReason !== null && !nerAck)}
+            >
               Publish under CC0
             </Button>
           </>
@@ -732,7 +754,9 @@ export function PublishButton({
             </li>
           </ul>
           {credit && credit.micros > 0 ? <PublishCredit {...credit} /> : null}
-          {nerNotRun ? <NerAcknowledgement checked={nerAck} onChange={setNerAck} /> : null}
+          {nerReason ? (
+            <NerAcknowledgement reason={nerReason} checked={nerAck} onChange={setNerAck} />
+          ) : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}
