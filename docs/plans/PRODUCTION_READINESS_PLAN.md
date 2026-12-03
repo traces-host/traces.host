@@ -276,7 +276,7 @@ idempotence flake #59 fixes; rerun the job, or rebase once #59 is in.
 
 | Step | PRs | Notes |
 |---|---|---|
-| 1 | #58 plan, #59 flaky test | Docs and test only |
+| 1 | #58 plan, #59 flaky test, #89 esbuild override | Docs, test and lockfile only; #89 closes Dependabot alert #1 |
 | 2 | #61 → #65 → #83 backups | Then `node scripts/railway-apply.mjs --environment production --allow=backup-volume`; first run with `railway ssh --service backup` → `traces-backup-now`; set the tracker ingest key for `backup` |
 | 3 | #64 observability, #60 → #66 web load, #75 approved limits | #75 and #60 touch `http.ts`; rebase the second |
 | 4 | #62 → #71 admin and bearer credentials | Admins moderate from the browser only afterwards |
