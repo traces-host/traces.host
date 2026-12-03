@@ -8,6 +8,7 @@ import {
   KeyTouches,
   LruCache,
   RequestRateLimiter,
+  Reservations,
   SnapshotCache,
   TtlCache,
 } from "../src/caches.js";
@@ -158,6 +159,20 @@ describe("small caches", () => {
     expect(await c.get("u", load)).toBe(3);
     await expect(c.get("v", async () => Promise.reject(new Error("db")))).rejects.toThrow("db");
     expect(await c.get("v", load)).toBe(4);
+  });
+
+  it("sums reservations per user and releases each once (G7)", () => {
+    const r = new Reservations();
+    const a1 = r.add("a", 100.4);
+    const a2 = r.add("a", 50);
+    r.add("b", 7);
+    expect([r.reserved("a"), r.reserved("b"), r.reserved("c")]).toEqual([150, 7, 0]);
+    a1();
+    a1();
+    expect(r.reserved("a")).toBe(50);
+    a2();
+    expect(r.reserved("a")).toBe(0);
+    expect(r.reserved("b")).toBe(7);
   });
 
   it("expires cooldowns on the clock", () => {

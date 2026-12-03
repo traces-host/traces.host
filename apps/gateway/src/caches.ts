@@ -455,3 +455,32 @@ export class UsageSpool {
     return this.#rows;
   }
 }
+
+/**
+ * Spend each user has been admitted for but not yet recorded (docs/plans/BETA_READINESS_PLAN.md
+ * G7): one reservation per in-flight request, its worst case (estimated input plus `max_tokens` of
+ * output), released once the request's usage row is written (or spooled, which then counts it).
+ * Per replica: with several replicas each sees only its own requests (one replica today).
+ */
+export class Reservations {
+  #byUser = new Map<string, number>();
+
+  /** Total reserved for `userId` on this replica. */
+  reserved(userId: string): number {
+    return this.#byUser.get(userId) ?? 0;
+  }
+
+  /** Reserves `micros` for `userId`; the returned function releases it (once). */
+  add(userId: string, micros: number): () => void {
+    const amount = Math.max(0, Math.round(micros));
+    this.#byUser.set(userId, this.reserved(userId) + amount);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const left = this.reserved(userId) - amount;
+      if (left <= 0) this.#byUser.delete(userId);
+      else this.#byUser.set(userId, left);
+    };
+  }
+}

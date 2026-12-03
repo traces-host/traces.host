@@ -30,6 +30,7 @@ import {
   KeyCache,
   KeyTouches,
   RequestRateLimiter,
+  Reservations,
   SnapshotCache,
   TtlCache,
   UsageSpool,
@@ -170,6 +171,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
   /** Misconfigurations already logged for a snapshot, so each logs once per reload. */
   const loggedProblems = new WeakMap<InferenceSnapshot, Set<string>>();
   const inflight = new Map<string, number>();
+  const reservations = new Reservations();
   const rateLimiter = new RequestRateLimiter(clock, () => config.userRequestsPerMinute);
   const usageCache = new TtlCache<UsageResponse | null>(clock, config.usageCacheTtlMs);
   const background = new Set<Promise<unknown>>();
@@ -360,14 +362,24 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("blocked", "Inference is not available for this account");
     }
     const nowMs = startedAt.getTime();
-    // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while the user has any, the
-    // windows don't gate the request. Recording takes the cost from credit first.
-    for (const kind of state.creditMicros > 0 ? [] : WINDOW_KINDS) {
+    // Limits are reserved, not just checked (BETA_READINESS_PLAN.md G7): the user's other
+    // admitted requests count at their worst case until their usage is written, and spooled
+    // rows (G5) until they reach the database. No await from here to `reservations.add`, so two
+    // requests can't both pass on the same headroom.
+    const reservation = reservationMicros(body, model);
+    const pending = reservations.reserved(auth.userId) + spool.pendingMicros(auth.userId);
+    // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while it covers this
+    // request and everything pending, the windows don't gate it. Recording takes the cost from
+    // credit first.
+    const creditCovers = state.creditMicros > pending + reservation;
+    for (const kind of creditCovers ? [] : WINDOW_KINDS) {
       const limit = state.limits[kind];
       const w = state.windows[kind];
       // The cached state can outlive its window; an elapsed window has nothing spent.
       const live = w.resetsAt !== null && w.resetsAt.getTime() > nowMs;
-      const spent = live ? w.spentMicros : 0;
+      // Credit pays first, so only what it can't cover lands on the window. One request may
+      // still overshoot the limit (it is checked before, not after, this request's cost).
+      const spent = (live ? w.spentMicros : 0) + Math.max(0, pending - state.creditMicros);
       if (limit !== null && spent >= limit) {
         return errorResponse(
           "limit_reached",
@@ -379,8 +391,16 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
     }
 
+    const unreserve = reservations.add(auth.userId, reservation);
     slot.kept = true;
-    const done = finisher({ auth, model, startedAt, slot, requestId: randomUUID() });
+    const done = finisher({
+      auth,
+      model,
+      startedAt,
+      slot,
+      unreserve,
+      requestId: randomUUID(),
+    });
     try {
       return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
@@ -436,6 +456,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
     model: schema.InferenceModelRow;
     startedAt: Date;
     slot: Slot;
+    /** Releases the request's reservation (G7). */
+    unreserve: () => void;
     requestId: string;
   }) {
     let finished = false;
@@ -473,6 +495,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
         );
       }
       const release = () => {
+        // The row is in the database (or the spool, which counts it): the reservation can go.
+        r.unreserve();
         r.slot.release();
         userStates.invalidate(r.auth.userId);
         usageCache.invalidate(r.auth.userId);
@@ -533,6 +557,22 @@ export function createGateway(deps: GatewayDeps): Gateway {
       kept
         ? "usage write failed; spooled for later"
         : "usage write failed and the spool is full; row lost",
+    );
+  }
+
+  /**
+   * A request's worst-case cost (G7): its estimated input at the input price plus its (already
+   * clamped) `max_tokens` at the output price.
+   */
+  function reservationMicros(body: AnthropicRequest, model: schema.InferenceModelRow): number {
+    return costMicros(
+      {
+        inputTokens: estimateInputTokens(body),
+        outputTokens: body.max_tokens ?? model.maxOutputTokens,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      model,
     );
   }
 

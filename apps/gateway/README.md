@@ -25,8 +25,11 @@ Everything else is a bare 404 with no CORS headers.
    `requestTimeout` (120 s) bounds receiving the whole request; responses aren't limited by it.
 2. Model enabled with non-zero input and output prices, inference enabled with both default
    limits and a global cap set (otherwise it counts as switched off), user not banned or
-   blocked, then each spend window. Errors use the Anthropic envelope plus
-   `tc.code`.
+   blocked, then each spend window. Each admitted request reserves its worst case (estimated
+   input plus `max_tokens` of output) until its usage is written; a window refuses when spent
+   plus the user's other reservations and spooled rows reach the limit, and credit skips the
+   windows only while it covers all of those plus this request. Reservations are per replica.
+   Errors use the Anthropic envelope plus `tc.code`.
 3. Route: the session's pin if still usable, else the best-priority tier, weighted by a seed
    from the session key, with keys assigned round-robin. 429/529 bench a key (Retry-After or
    30 s); 401, or a 403 whose body is an authentication or permission error, marks it invalid;
