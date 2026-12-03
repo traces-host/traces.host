@@ -2,7 +2,13 @@ import { DEFAULT_LIMITS } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LEGAL_CONTACT_URL, LEGAL_OPERATOR, LegalPage } from "@/components/legal-page";
+import {
+  LEGAL_CONTACT_URL,
+  LEGAL_EMAIL,
+  LEGAL_OPERATOR,
+  LegalPage,
+  SECURITY_REPORT_URL,
+} from "@/components/legal-page";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
@@ -100,7 +106,8 @@ export default function PrivacyPage() {
         For the purposes of the EU General Data Protection Regulation (GDPR), the UK GDPR and
         similar laws, {LEGAL_OPERATOR} is the <strong>controller</strong> of the personal data
         described here. We have not appointed a data protection officer or a representative in the
-        EU or UK. You can reach us through the route described under <a href="#contact">Contact</a>.
+        EU or UK. You can reach us through the routes described under <a href="#contact">Contact</a>
+        .
       </p>
 
       <h2 className="scroll-mt-24" id="scope">
@@ -1545,7 +1552,11 @@ export default function PrivacyPage() {
         personal data breach is likely to affect you, we will notify the relevant authorities and
         affected people where the law requires it. Because we do not hold account email addresses,
         we would do so by a notice on the site and in the GitHub repository, and through any other
-        means available to us. To report a vulnerability, see <a href="#contact">Contact</a>.
+        means available to us. To report a vulnerability, use{" "}
+        <ExternalLink href={SECURITY_REPORT_URL}>
+          GitHub’s private vulnerability reporting
+        </ExternalLink>{" "}
+        (see <a href="#contact">Contact</a>), never a public issue.
       </p>
 
       <h2 className="scroll-mt-24" id="cookies">
@@ -1774,24 +1785,35 @@ export default function PrivacyPage() {
       <h2 className="scroll-mt-24" id="contact">
         19. Contact
       </h2>
-      <p>
-        We can be reached only through the{" "}
-        <ExternalLink href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</ExternalLink>.
-        Opening an issue requires a free GitHub account.
-      </p>
+      <p>Which route to use depends on what you need:</p>
       <ul>
         <li>
-          <strong>Issues are public.</strong> Do not put personal or sensitive details in them.
-        </li>
-        <li>
-          <strong>For anything private</strong>, such as an access or erasure request, a request
-          about your personal data in a trace, or a security report, open an issue that says only
-          the type of request, for example “Privacy request” or “Security report”. We will follow up
-          privately to continue.
-        </li>
-        <li>
           <strong>Leaked personal data or secrets in a trace</strong>: use the <em>Report</em>{" "}
-          button on that trace (see <a href="#personal-data-in-traces">section 8</a>).
+          button on that trace (see <a href="#personal-data-in-traces">section 8</a>). You do not
+          need an account, and you may leave an email address so that we can reach you about it.
+        </li>
+        <li>
+          <strong>A security vulnerability</strong>: report it privately through{" "}
+          <ExternalLink href={SECURITY_REPORT_URL}>
+            GitHub’s private vulnerability reporting
+          </ExternalLink>{" "}
+          (it needs a free GitHub account). Only we can see these reports. Never report a
+          vulnerability in a public issue.
+        </li>
+        <li>
+          <strong>Everything else</strong>, including access, erasure and other privacy requests:
+          the{" "}
+          <ExternalLink href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</ExternalLink>.
+          Opening an issue requires a free GitHub account. <strong>Issues are public</strong>, so do
+          not put personal or sensitive details in them. For anything private, open an issue that
+          says only the type of request, for example “Privacy request”, and we will follow up
+          privately to continue.
+          {LEGAL_EMAIL ? (
+            <>
+              {" "}
+              You can also email <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>.
+            </>
+          ) : null}
         </li>
         <li>
           <strong>Your account and access</strong>:{" "}
