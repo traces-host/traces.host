@@ -19,7 +19,7 @@ import {
   systemClock,
   writeCanarySentinel,
 } from "@traces-host/core-server";
-import { registerConsumers } from "./consumers.js";
+import { registerConsumers, totalConcurrency, workerPoolSize } from "./consumers.js";
 import { createWorkerHealth, parseHealthPort } from "./health.js";
 
 // First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
@@ -41,9 +41,15 @@ async function main(): Promise<void> {
     name: "worker",
     onError: reporter.captureLog,
   });
+  const concurrency = {
+    process: config.worker.processConcurrency,
+    export: config.worker.exportConcurrency,
+  };
+  // One connection per handler that can run at once, so none waits for the pool
+  // (docs/plans/BETA_READINESS_PLAN.md §C14; the budget is in docs/DEPLOY.md).
   const { db, close: closeDb } = createDb(config.databaseUrl, {
     ...dbProfileOptions("worker"),
-    max: config.workerConcurrency * 2 + 2,
+    max: workerPoolSize(concurrency),
   });
   const blobs = new S3BlobStore(config.s3);
   const queue = PgBossJobQueue.create(config.databaseUrl, {
@@ -87,12 +93,9 @@ async function main(): Promise<void> {
 
   await queue.boss.start();
   await queue.ensureQueues();
-  await registerConsumers(queue.boss, runner, {
-    concurrency: config.workerConcurrency,
-    logger: log,
-  });
+  await registerConsumers(queue.boss, runner, { concurrency, logger: log });
   health.markStarted();
-  log.info({ concurrency: config.workerConcurrency, healthPort }, "worker started");
+  log.info({ concurrency, handlers: totalConcurrency(concurrency), healthPort }, "worker started");
 
   let stopping = false;
   const shutdown = async (signal: string) => {

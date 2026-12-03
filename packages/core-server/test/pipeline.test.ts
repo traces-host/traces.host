@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -426,6 +427,26 @@ describe("upload pipeline", () => {
     expect(v.trace.status).toBe("failed");
     expect(v.trace.lastError).toMatch(/exceeds 65536 bytes/);
     expect(t.blobs.keys()).toEqual([]);
+  });
+
+  it("stores the revision's hash and size of the raw JSON bytes (§C5)", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(t, jmarlow.id, makeTrace({ prompt: "naïve café ☕" }));
+    const [row] = await t.db.select().from(schema.traces).where(eq(schema.traces.id, r.traceId));
+    const gz = await t.blobs.getBytes(row!.blobKey!);
+    const raw = gunzipSync(gz);
+    expect(row!.contentSha256).toBe(createHash("sha256").update(raw).digest("hex"));
+    expect(row!.sizeBytes).toBe(raw.length);
+    expect(row!.compressedBytes).toBe(gz.length);
+    expect(JSON.parse(raw.toString("utf8")).id).toBe(r.traceId);
+  });
+
+  it("fails a body that isn't JSON", async () => {
+    const jmarlow = await createUser(t, "jmarlow");
+    const r = await uploadTrace(t, jmarlow.id, null, { corruptBody: gzipSync("{not json") });
+    const v = await t.services.traces.get(r.traceId, { userId: jmarlow.id, role: "user" });
+    expect(v.trace.status).toBe("failed");
+    expect(v.trace.lastError).toBe("Body is not valid JSON");
   });
 
   it("fails invalid traces with a readable error", async () => {

@@ -199,6 +199,38 @@ for `57014` (statement cancelled) and `55P03` (lock timeout).
 trace web parses inside a request: above it, uncached download conversions answer `409` and owner
 edits run one at a time.
 
+**Worker concurrency and memory (optional).** A large trace can hold over 1 GB of worker memory
+while it is processed or exported, so these bound how many run at once on one replica:
+
+| Variable                     | Default                                   | Sets                                |
+| ---------------------------- | ----------------------------------------- | ----------------------------------- |
+| `WORKER_CONCURRENCY`         | `2` (set by the file)                     | the base for the two below          |
+| `WORKER_PROCESS_CONCURRENCY` | `WORKER_CONCURRENCY`                      | `trace.process` jobs at once        |
+| `WORKER_EXPORT_CONCURRENCY`  | half of `WORKER_CONCURRENCY`, at least 1  | `export.build` jobs at once         |
+| `MAX_DECOMPRESSED_BYTES`     | 200 MiB (`packages/core-server/src/limits.ts`) | largest decompressed upload accepted (web reads it too) |
+
+Like every variable, add them to the worker's `env` in the file so apply keeps them. If you raise
+the worker's RAM, also set `NODE_OPTIONS=--max-old-space-size=<MiB>` to about 75% of it, or Node
+keeps its default heap limit.
+
+**Connection budget.** Every service's pools share the one Postgres, and its `max_connections`
+(100 unless changed) must stay above the sum, with room for `railway connect`, backups and a
+deploy overlap (old and new replicas both connected for a moment):
+
+| Service  | Connections per replica                                         | At today's values |
+| -------- | --------------------------------------------------------------- | ----------------- |
+| web      | `DB_POOL_MAX` (default 10) + 2 for pg-boss sends                 | 12                |
+| worker   | every handler at once + 2 for queries, `WORKER_CONCURRENCY` + 4 for pg-boss, 1 for `/healthz` | 12 + 6 + 1 = 19 |
+| gateway  | 10                                                              | 10                |
+| migrate  | 1, during web's pre-deploy step                                 | 1                 |
+
+The worker's handlers are `WORKER_PROCESS_CONCURRENCY` + `WORKER_EXPORT_CONCURRENCY` + 2 for
+`github.refresh` + 1 for each other queue (`totalConcurrency` in
+[`apps/worker/src/consumers.ts`](../apps/worker/src/consumers.ts)); its query pool is that plus 2,
+so a job never waits for a connection. With one replica each that is 42, doubled during a
+deploy overlap. Adding web replicas or raising a concurrency adds to it; check the sum before
+you do. `errors` uses its own database.
+
 ## First-time setup
 
 Needs the Railway CLI (5.42.1 or newer for the file; `scripts/railway-apply.mjs` also needs
