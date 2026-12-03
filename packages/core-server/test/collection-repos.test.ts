@@ -135,6 +135,7 @@ describe("contributors", () => {
     const m = await svc.addMember(id, as(owner), "@Helper");
     expect(m.user.id).toBe(helper.id);
     expect(m.role).toBe("contributor");
+    expect(m.status).toBe("invited");
     await svc.addMember(id, as(owner), "helper"); // idempotent
     await expect(svc.addMember(id, as(owner), "owner")).rejects.toMatchObject({
       code: "bad_request",
@@ -143,6 +144,9 @@ describe("contributors", () => {
       code: "not_found",
     });
 
+    // An invitation grants nothing until it is accepted.
+    await expect(svc.get(id, as(helper))).rejects.toMatchObject({ code: "not_found" });
+    await svc.acceptInvitation(id, as(helper));
     const seen = toCollectionDetail(await svc.get(id, as(helper)));
     expect(seen.role).toBe("contributor");
     expect(seen.contributors.map((u) => u.username)).toEqual(["helper"]);
@@ -197,6 +201,11 @@ describe("contributors", () => {
     const priv = await svc.create(as(owner), { title: "Priv", visibility: "private" });
     await svc.addMember(pub.collection.id, as(owner), "helper");
     await svc.addMember(priv.collection.id, as(owner), "helper");
+    // Invitations don't show on profiles until accepted.
+    expect(await svc.listContributing(helper.id, as(helper))).toEqual([]);
+    expect((await svc.listByOwner(owner.id, as(helper))).length).toBe(1);
+    await svc.acceptInvitation(pub.collection.id, as(helper));
+    await svc.acceptInvitation(priv.collection.id, as(helper));
     expect((await svc.listContributing(helper.id, null)).map((c) => c.collection.title)).toEqual([
       "Pub",
     ]);
@@ -206,6 +215,88 @@ describe("contributors", () => {
     // a contributor sees the owner's private collection on the owner's profile too
     expect((await svc.listByOwner(owner.id, as(helper))).length).toBe(2);
     expect((await svc.listByOwner(owner.id, as(stranger))).length).toBe(1);
+  });
+});
+
+describe("contributor invitations", () => {
+  it("lists, accepts and declines invitations; only the owner sees pending ones", async () => {
+    const svc = t.services.collections;
+    const pub = await svc.create(as(owner), { title: "Open set" });
+    const priv = await svc.create(as(owner), { title: "Secret set", visibility: "private" });
+    await svc.addMember(pub.collection.id, as(owner), "helper");
+    await svc.addMember(priv.collection.id, as(owner), "helper");
+
+    const invites = await svc.listInvitations(as(helper));
+    expect(invites.map((i) => i.collection.title).sort()).toEqual(["Open set", "Secret set"]);
+    expect(invites.every((i) => i.invitedBy?.id === owner.id)).toBe(true);
+    expect(await svc.listInvitations(as(stranger))).toEqual([]);
+    await expect(svc.listInvitations(null)).rejects.toMatchObject({ code: "unauthorized" });
+
+    // Not a contributor anywhere yet: not public, not in the member list others see.
+    const pubId = pub.collection.id;
+    expect(toCollectionDetail(await svc.get(pubId, null)).contributors).toEqual([]);
+    expect(await svc.listMembers(pubId, as(stranger))).toEqual([]);
+    expect(await svc.listMembers(pubId, as(helper))).toEqual([]);
+    const ownerList = await svc.listMembers(pubId, as(owner));
+    expect(ownerList.map((m) => [m.user.username, m.status])).toEqual([["helper", "invited"]]);
+    expect((await svc.listMembers(pubId, as(admin))).length).toBe(1);
+    await expect(svc.addItem(pubId, as(helper), "trace_x")).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(await svc.listWritable(as(helper))).toEqual([]);
+
+    // Accept: a contributor, listed publicly, with acceptedAt set. Accepting again is a no-op.
+    const accepted = await svc.acceptInvitation(pubId, as(helper));
+    expect(accepted.role).toBe("contributor");
+    await svc.acceptInvitation(pubId, as(helper));
+    expect(toCollectionDetail(await svc.get(pubId, null)).contributors.map((u) => u.id)).toEqual([
+      helper.id,
+    ]);
+    const [row] = await t.db
+      .select()
+      .from(schema.collectionMembers)
+      .where(eq(schema.collectionMembers.collectionId, pubId));
+    expect(row).toMatchObject({ status: "active", acceptedAt: t.clock.now() });
+    // Re-inviting a contributor doesn't demote them.
+    expect((await svc.addMember(pubId, as(owner), "helper")).status).toBe("active");
+    // Declining never removes an accepted membership.
+    await svc.declineInvitation(pubId, as(helper));
+    expect((await svc.get(pubId, as(helper))).role).toBe("contributor");
+
+    // Decline: the invitation is gone and can't be accepted any more.
+    const privId = priv.collection.id;
+    await svc.declineInvitation(privId, as(helper));
+    expect(await svc.listInvitations(as(helper))).toEqual([]);
+    await expect(svc.acceptInvitation(privId, as(helper))).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(svc.acceptInvitation(privId, as(stranger))).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  it("lets the owner cancel an invitation and the invitee decline a private one", async () => {
+    const svc = t.services.collections;
+    const priv = await svc.create(as(owner), { title: "Hidden", visibility: "private" });
+    const id = priv.collection.id;
+    await svc.addMember(id, as(owner), "helper");
+    await svc.removeMember(id, as(owner), helper.id);
+    expect(await svc.listInvitations(as(helper))).toEqual([]);
+    // The invitee can't see the private collection, but can still remove their own invitation.
+    await svc.addMember(id, as(owner), "helper");
+    await svc.removeMember(id, as(helper), helper.id);
+    expect(await svc.listInvitations(as(helper))).toEqual([]);
+  });
+
+  it("hides invitations from banned owners", async () => {
+    const svc = t.services.collections;
+    const c = await svc.create(as(owner), { title: "Spammy" });
+    await svc.addMember(c.collection.id, as(owner), "helper");
+    await t.services.moderation.ban(owner.id, as(admin), "spam");
+    expect(await svc.listInvitations(as(helper))).toEqual([]);
+    await expect(svc.acceptInvitation(c.collection.id, as(helper))).rejects.toMatchObject({
+      code: "not_found",
+    });
   });
 });
 
@@ -295,8 +386,14 @@ describe("uploading into a collection", () => {
       uploadTrace(t, stranger.id, makeTrace({ title: "nope" }), { collectionId: id }),
     ).rejects.toMatchObject({ code: "not_found" });
 
-    // contributor removed between upload and processing → not added, upload still succeeds
+    // an invited user can't target it before accepting
     await svc.addMember(id, as(owner), "helper");
+    await expect(
+      uploadTrace(t, helper.id, makeTrace({ title: "too early" }), { collectionId: id }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await svc.acceptInvitation(id, as(helper));
+
+    // contributor removed between upload and processing → not added, upload still succeeds
     const created = await t.services.uploads.createUpload(helper.id, {
       agent: "claude-code",
       sourceKeyHash: "a".repeat(64),
@@ -332,6 +429,7 @@ describe("uploading into a collection", () => {
     async function uploadTraceStartedBeforeRemoval() {
       // Membership is re-checked when processing finishes.
       await svc.addMember(id, as(owner), "helper");
+      await svc.acceptInvitation(id, as(helper));
       const trace = makeTrace({ title: "late helper upload" });
       const { gzipTrace } = await import("../src/testing.js");
       const { blobKeys } = await import("../src/storage/blob-store.js");
@@ -495,6 +593,42 @@ describe("migration 0005", () => {
       ]);
       const items = await pg.query<{ added_by: string }>("select added_by from collection_items");
       expect(items.rows).toEqual([{ added_by: "u_a" }]);
+    } finally {
+      await pg.close();
+    }
+  });
+});
+
+describe("migration 0012", () => {
+  it("keeps contributors added before invitations active", async () => {
+    const pg = await PGlite.create({ extensions: { pg_trgm, unaccent } });
+    try {
+      const journal = JSON.parse(
+        readFileSync(join(MIGRATIONS_FOLDER, "meta/_journal.json"), "utf8"),
+      ) as { entries: { tag: string }[] };
+      const run = async (tag: string) => {
+        const sqlText = readFileSync(join(MIGRATIONS_FOLDER, `${tag}.sql`), "utf8");
+        for (const stmt of sqlText.split("--> statement-breakpoint")) {
+          if (stmt.trim()) await pg.exec(stmt);
+        }
+      };
+      const tags = journal.entries.map((e) => e.tag);
+      const idx = tags.indexOf("0013_collection_invitations");
+      expect(idx).toBeGreaterThan(0);
+      for (const tag of tags.slice(0, idx)) await run(tag);
+      await pg.exec(`
+        insert into users (id, clerk_user_id, username) values ('u_a', 'ck_a', 'a'), ('u_b', 'ck_b', 'b');
+        insert into collections (id, owner_id, title, name) values ('c_1', 'u_a', 'Team', 'team');
+        insert into collection_members (collection_id, user_id, added_by) values ('c_1', 'u_b', 'u_a');
+      `);
+      await run("0013_collection_invitations");
+      const rows = await pg.query<{ status: string; accepted_at: Date | null }>(
+        "select status, accepted_at from collection_members",
+      );
+      expect(rows.rows).toEqual([{ status: "active", accepted_at: null }]);
+      await expect(pg.exec("update collection_members set status = 'pending'")).rejects.toThrow(
+        /collection_members_status_ck/,
+      );
     } finally {
       await pg.close();
     }

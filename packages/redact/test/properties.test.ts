@@ -73,6 +73,13 @@ const strings = (t: ReturnType<typeof buildTrace>) => {
   return out;
 };
 const PH_FULL = new RegExp(`^${PLACEHOLDER_RE.source}$`);
+// Fake SHAs are re-faked on every pass by design; everything else is stable. Normalise inside each
+// string value, not the serialised JSON: there a newline is the two characters `\n`, so a SHA that
+// starts a line has no word boundary before it and would escape the regex.
+const normShas = (x: unknown) =>
+  JSON.stringify(x, (_key, value: unknown) =>
+    typeof value === "string" ? value.replace(/\b[0-9a-f]{7,40}\b/g, "<sha>") : value,
+  );
 
 describe("properties", () => {
   it("verification passes on redacted output and every emitted placeholder is well-formed", async () => {
@@ -131,11 +138,29 @@ describe("properties", () => {
       fc.asyncProperty(traceArb, async (t) => {
         const once = await redactTrace(t, { hints, mode: "client" });
         const twice = await redactTrace(once.trace, { hints, mode: "server" });
-        // Fake SHAs are re-faked on every pass by design; everything else is stable.
-        const norm = (x: unknown) => JSON.stringify(x).replace(/\b[0-9a-f]{7,40}\b/g, "<sha>");
-        expect(norm(twice.trace.messages)).toBe(norm(once.trace.messages));
+        expect(normShas(twice.trace.messages)).toBe(normShas(once.trace.messages));
       }),
       { numRuns: 40 },
     );
+  });
+
+  it("is idempotent when a faked SHA starts a line (fast-check seed 255250989)", async () => {
+    const text =
+      "^32789a7 (Bartholomew Ferreira-Vasquez 2026-11-20 10:00:00 +0000 12) const delay = 1000;\n" +
+      "931e6bac (Bartholomew Ferreira-Vasquez 2026-11-21 09:12:40 -0500 13) retry(fn); git config user.email jamie.doakes@doakesworks.io";
+    const t = buildTrace({
+      agent: "codex",
+      agentVersion: "1",
+      parserVersion: "p",
+      messages: [
+        { role: "assistant", model: "m", usage: null, content: [{ type: "text", text }] },
+        { role: "user", content: [{ type: "text", text: "the" }] },
+      ],
+      title: "t",
+    });
+    const once = await redactTrace(t, { hints, mode: "client" });
+    const twice = await redactTrace(once.trace, { hints, mode: "server" });
+    expect(normShas(twice.trace.messages)).toBe(normShas(once.trace.messages));
+    expect(normShas(once.trace.messages)).toContain("\\n<sha> (Bartholomew");
   });
 });

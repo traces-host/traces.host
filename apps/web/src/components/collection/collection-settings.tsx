@@ -7,6 +7,7 @@ import {
   type CollectionMember,
   type CollectionSummary,
   collectionPath,
+  type PublicUser,
 } from "@traces-host/api-contract";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
@@ -72,8 +73,15 @@ function Panel({
   );
 }
 
-/** Owner settings: details, README, rename, contributors and deletion. */
-export function CollectionSettings({ collection }: { collection: CollectionDetail }) {
+/** Owner settings: details, README, rename, contributors and invitations, and deletion. */
+export function CollectionSettings({
+  collection,
+  invited: initialInvited = [],
+}: {
+  collection: CollectionDetail;
+  /** Users invited to contribute who haven't accepted yet. */
+  invited?: PublicUser[];
+}) {
   const { toast } = useToast();
   const router = useRouter();
   const idPath = `/collections/${encodeURIComponent(collection.id)}`;
@@ -88,6 +96,7 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
   const [name, setName] = useState(collection.name);
   const [member, setMember] = useState("");
   const [contributors, setContributors] = useState(collection.contributors);
+  const [invited, setInvited] = useState(initialInvited);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   async function patch(key: string, body: Record<string, unknown>, success: string) {
@@ -146,12 +155,23 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
         method: "POST",
         body: { username },
       });
-      setContributors((prev) => (prev.some((u) => u.id === m.user.id) ? prev : [...prev, m.user]));
+      const add = (prev: PublicUser[]) =>
+        prev.some((u) => u.id === m.user.id) ? prev : [...prev, m.user];
+      if (m.status === "invited") setInvited(add);
+      else setContributors(add);
       setMember("");
-      toast({ title: `@${m.user.username} can now add traces`, tone: "success" });
+      toast(
+        m.status === "invited"
+          ? {
+              title: `Invited @${m.user.username}`,
+              description: "They become a contributor once they accept on their dashboard.",
+              tone: "success",
+            }
+          : { title: `@${m.user.username} is already a contributor`, tone: "success" },
+      );
       router.refresh();
     } catch (err) {
-      toast({ title: "Contributor not added", description: errorMessage(err), tone: "error" });
+      toast({ title: "Invitation not sent", description: errorMessage(err), tone: "error" });
     } finally {
       setBusy(null);
     }
@@ -162,6 +182,7 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
     try {
       await api(`${idPath}/members/${encodeURIComponent(userId)}`, { method: "DELETE" });
       setContributors((prev) => prev.filter((u) => u.id !== userId));
+      setInvited((prev) => prev.filter((u) => u.id !== userId));
       router.refresh();
     } catch (err) {
       toast({ title: "Not removed", description: errorMessage(err), tone: "error" });
@@ -301,7 +322,7 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
       <Panel
         id="contributors"
         title="Contributors"
-        description="Contributors can upload into this collection and add traces. They can remove only what they added; settings stay yours."
+        description="Contributors can upload into this collection and add traces. They can remove only what they added; settings stay yours. People you invite become contributors once they accept."
       >
         {contributors.length ? (
           <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
@@ -322,9 +343,32 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
         ) : (
           <p className="text-sm text-fg-subtle">No contributors yet.</p>
         )}
+        {invited.length ? (
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[13px] font-medium text-fg-muted">Invited, not accepted yet</h3>
+            <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
+              {invited.map((u) => (
+                <li
+                  key={u.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                >
+                  <AuthorLink user={u} />
+                  <Button
+                    size="sm"
+                    variant="danger-ghost"
+                    loading={busy === `rm:${u.id}`}
+                    onClick={() => removeMember(u.id)}
+                  >
+                    Cancel invitation
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <form onSubmit={addMember} className="flex gap-2">
           <Input
-            aria-label="Username to add"
+            aria-label="Username to invite"
             placeholder="username"
             maxLength={100}
             value={member}
@@ -336,7 +380,7 @@ export function CollectionSettings({ collection }: { collection: CollectionDetai
             loading={busy === "member"}
             disabled={!member.trim()}
           >
-            Add contributor
+            Invite
           </Button>
         </form>
       </Panel>

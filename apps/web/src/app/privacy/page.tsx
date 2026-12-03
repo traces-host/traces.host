@@ -1,7 +1,14 @@
+import { DEFAULT_LIMITS } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LEGAL_CONTACT_URL, LEGAL_OPERATOR, LegalPage } from "@/components/legal-page";
+import {
+  LEGAL_CONTACT_URL,
+  LEGAL_EMAIL,
+  LEGAL_OPERATOR,
+  LegalPage,
+  SECURITY_REPORT_URL,
+} from "@/components/legal-page";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
@@ -18,13 +25,31 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
 }
 
 /**
- * Off-site backups (docs/RUNBOOK.md). The owner fills both in when the `backup` service is
- * switched on (`BACKUP_CRON_SCHEDULE` in .railway/railway.ts); scripts/check-railway.ts fails while
- * the service is declared and either is null. Until then the page doesn't mention them.
+ * Our own backups on a separate Railway volume (ops/backup, docs/RUNBOOK.md). They must match the
+ * `backup` service in .railway/railway.ts: BACKUP_KEEP_WEEKLY weeks (the longest any database copy
+ * is kept) and BACKUP_DELETED_RETENTION_DAYS days. scripts/check-railway.ts fails when they don't.
+ */
+const BACKUP_DUMP_RETENTION = "4 weeks";
+const BACKUP_DELETED_FILES_RETENTION = "30 days";
+
+/**
+ * Optional off-site copy of those backups (the backup service's OFFSITE_* variables). Fill both
+ * in before setting OFFSITE_BUCKET; until then the page doesn't mention it.
  */
 const OFFSITE_BACKUP_PROVIDER = null as string | null;
 /** How long each off-site copy is kept, as it reads after "kept": e.g. "for 30 days". */
 const OFFSITE_BACKUP_RETENTION = null as string | null;
+/**
+ * Days an open anonymous report keeps the reporter's contact address (owner-set in
+ * `limits.anonymousReportContactRetentionDays`; null = until the report is resolved).
+ */
+const REPORT_CONTACT_RETENTION_DAYS = DEFAULT_LIMITS.anonymousReportContactRetentionDays;
+/** Cleanup runs hourly: "Deleted within an hour after the report is resolved[ or …]". */
+const REPORT_CONTACT_KEPT = `Deleted within an hour after the report is resolved${
+  REPORT_CONTACT_RETENTION_DAYS === null
+    ? ""
+    : ` or ${REPORT_CONTACT_RETENTION_DAYS} days after you sent it, whichever comes first`
+}`;
 
 const SECTIONS = [
   ["who-we-are", "Who we are"],
@@ -81,7 +106,8 @@ export default function PrivacyPage() {
         For the purposes of the EU General Data Protection Regulation (GDPR), the UK GDPR and
         similar laws, {LEGAL_OPERATOR} is the <strong>controller</strong> of the personal data
         described here. We have not appointed a data protection officer or a representative in the
-        EU or UK. You can reach us through the route described under <a href="#contact">Contact</a>.
+        EU or UK. You can reach us through the routes described under <a href="#contact">Contact</a>
+        .
       </p>
 
       <h2 className="scroll-mt-24" id="scope">
@@ -122,7 +148,9 @@ export default function PrivacyPage() {
         <li>
           You sign in with GitHub through our authentication provider, Clerk. We keep your GitHub
           id, username, display name, avatar URL and GitHub account creation date.{" "}
-          <strong>We do not store your email address</strong>; Clerk does.
+          <strong>We do not store your account’s email address</strong>; Clerk does. If you report a
+          trace without signing in, you may leave an email address so that we can reach you; we
+          delete it within an hour after the report is resolved.
         </li>
         <li>
           The CLI reads your coding-agent sessions and redacts them <strong>on your machine</strong>
@@ -239,9 +267,9 @@ export default function PrivacyPage() {
         </tbody>
       </table>
       <p>
-        <strong>We do not store your email address.</strong> Clerk holds it as part of your sign-in
-        account. traces.host does not send you emails. We never receive your GitHub password, and
-        signing in does not give us access to your private repositories.
+        <strong>We do not store your account’s email address.</strong> Clerk holds it as part of
+        your sign-in account. traces.host does not send you emails. We never receive your GitHub
+        password, and signing in does not give us access to your private repositories.
       </p>
 
       <h3 className="scroll-mt-24" id="content">
@@ -328,7 +356,8 @@ export default function PrivacyPage() {
           <tr>
             <td>
               Collections you create: name, title, description, README, tags, public or private
-              setting, members and contributors, items with who added them and any notes
+              setting, contributors and the invitations you sent (who, when, and when they were
+              accepted), items with who added them and any notes
             </td>
             <td>To let you curate and share sets of traces</td>
             <td>Contract</td>
@@ -361,6 +390,24 @@ export default function PrivacyPage() {
             <td>Legitimate interests</td>
             <td>Indefinitely; anonymised if you delete your account</td>
           </tr>
+          <tr>
+            <td>
+              Reports filed without signing in: the trace, the reason, any details you write (up to
+              2,000 characters), status and resolution. No account is linked to them
+            </td>
+            <td>Moderation, removing leaked secrets and personal data, abuse prevention</td>
+            <td>Legitimate interests</td>
+            <td>Indefinitely</td>
+          </tr>
+          <tr>
+            <td>
+              The email address you leave with a report filed without signing in, if you leave one
+              (optional, up to 254 characters). Only admins see it; it is never published
+            </td>
+            <td>To ask you about the report or tell you what we did</td>
+            <td>Legitimate interests</td>
+            <td>{REPORT_CONTACT_KEPT}</td>
+          </tr>
         </tbody>
       </table>
 
@@ -382,6 +429,15 @@ export default function PrivacyPage() {
             <td>Rate limiting and abuse prevention on uploads, votes, reports, exports and more</td>
             <td>Legitimate interests</td>
             <td>Deleted after 7 days without activity on that record</td>
+          </tr>
+          <tr>
+            <td>
+              A keyed one-way hash of your IP address (not the address itself), stored with a report
+              you file without signing in
+            </td>
+            <td>To recognise repeated reports from the same connection and prevent abuse</td>
+            <td>Legitimate interests</td>
+            <td>Deleted within an hour after the report is resolved</td>
           </tr>
           <tr>
             <td>
@@ -902,11 +958,14 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Reporting a leak.</strong> Use the <em>Report</em> button on the trace and choose
-          “Personal information leak” or “Secret / credential leak”. A leak report from the trace’s
-          owner, or from a user with a reputation of at least 20, hides (quarantines) the trace
-          immediately while it is reviewed. Other reports go to a review queue. Reporting a leak in
-          your own trace is never treated as spam, though a trace that a moderator removes no longer
-          earns reputation from its votes.
+          “Personal information leak” or “Secret / credential leak”. You do not need an account:
+          anyone can report a published trace, and may leave an email address so that we can reach
+          them about it. A leak report from the trace’s owner, or from a signed-in user with a
+          reputation of at least 20, hides (quarantines) the trace immediately while it is reviewed.
+          Other reports, including every report filed without signing in, go to a review queue,
+          where leak reports are reviewed first. Reporting a leak in your own trace is never treated
+          as spam, though a trace that a moderator removes no longer earns reputation from its
+          votes.
         </li>
         <li>
           If you cannot use the Report button, or your request is about something other than a
@@ -1106,7 +1165,7 @@ export default function PrivacyPage() {
             </td>
             <td>
               Hosting, including the inference gateway, the Postgres database, file storage for
-              traces and exports, and logs
+              traces and exports, our backups (see Backups), and logs
             </td>
             <td>
               All data the Service stores, request metadata in platform logs, and Traces Code
@@ -1334,6 +1393,16 @@ export default function PrivacyPage() {
             </td>
           </tr>
           <tr>
+            <td>
+              Email address left with a report filed without signing in, and the hash of the
+              reporter’s IP address
+            </td>
+            <td>
+              {REPORT_CONTACT_KEPT}. The IP hash is deleted within an hour after the report is
+              resolved; the report itself is kept like other reports
+            </td>
+          </tr>
+          <tr>
             <td>Reports, the admin audit log and other users’ reputation entries</td>
             <td>
               Indefinitely, for moderation, abuse prevention and legal records. When you delete your
@@ -1345,6 +1414,17 @@ export default function PrivacyPage() {
             <td>Record of a deleted banned account (GitHub numeric id, ban reason and date)</td>
             <td>Until an admin lifts the ban</td>
           </tr>
+          <tr>
+            <td>
+              Backups of the database (including the error tracker’s) and of stored files, including
+              traces
+            </td>
+            <td>
+              Each database copy up to {BACKUP_DUMP_RETENTION}. A stored file deleted from the
+              Service up to {BACKUP_DELETED_FILES_RETENTION} after the next daily backup. Longer
+              only while backups are failing (see Backups)
+            </td>
+          </tr>
           {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
             <tr>
               <td>Off-site backup copies of the database and stored files</td>
@@ -1353,10 +1433,7 @@ export default function PrivacyPage() {
           ) : null}
           <tr>
             <td>Error reports in our error tracker</td>
-            <td>
-              Until our admins delete them. No fixed period is set yet; when one is, it will be
-              stated here
-            </td>
+            <td>30 days after we receive them, then deleted automatically</td>
           </tr>
           <tr>
             <td>Hosting platform logs</td>
@@ -1417,6 +1494,17 @@ export default function PrivacyPage() {
         Our hosting provider may keep backups of the database and storage. Deleted data can remain
         in those backups until they are overwritten or expire in the normal course.
       </p>
+      <p>
+        We also make our own backups every day, so the Service can be recovered if data is lost: a
+        copy of the database, including our error tracker’s database, and a copy of the stored
+        files, including traces. They are kept on a separate storage volume with the same hosting
+        provider, Railway. Each database copy is kept for up to {BACKUP_DUMP_RETENTION}. When a file
+        is deleted from the Service, the next daily backup moves it aside and keeps it for up to{" "}
+        {BACKUP_DELETED_FILES_RETENTION}. So data you delete, including a deleted account, can
+        remain in these backups for that long. If backups fail, older copies are kept until a backup
+        succeeds again, so that at least one copy always exists. We use these backups only to
+        recover the Service and to check that they can be restored.
+      </p>
       {OFFSITE_BACKUP_PROVIDER && OFFSITE_BACKUP_RETENTION ? (
         <p>
           We also copy the database and stored files regularly to a separate storage provider,{" "}
@@ -1463,9 +1551,13 @@ export default function PrivacyPage() {
       <p>
         No system is completely secure, and we cannot guarantee the security of your data. If a
         personal data breach is likely to affect you, we will notify the relevant authorities and
-        affected people where the law requires it. Because we do not hold email addresses, we would
-        do so by a notice on the site and in the GitHub repository, and through any other means
-        available to us. To report a vulnerability, see <a href="#contact">Contact</a>.
+        affected people where the law requires it. Because we do not hold account email addresses,
+        we would do so by a notice on the site and in the GitHub repository, and through any other
+        means available to us. To report a vulnerability, use{" "}
+        <ExternalLink href={SECURITY_REPORT_URL}>
+          GitHub’s private vulnerability reporting
+        </ExternalLink>{" "}
+        (see <a href="#contact">Contact</a>), never a public issue.
       </p>
 
       <h2 className="scroll-mt-24" id="cookies">
@@ -1600,7 +1692,8 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>Identifiers</strong>: GitHub id, username, display name, Clerk user id, IP
-          address.
+          address, and the email address someone reporting a trace without an account chooses to
+          leave.
         </li>
         <li>
           <strong>Internet or other electronic network activity</strong>: votes, likes, reports,
@@ -1693,24 +1786,35 @@ export default function PrivacyPage() {
       <h2 className="scroll-mt-24" id="contact">
         19. Contact
       </h2>
-      <p>
-        We can be reached only through the{" "}
-        <ExternalLink href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</ExternalLink>.
-        Opening an issue requires a free GitHub account.
-      </p>
+      <p>Which route to use depends on what you need:</p>
       <ul>
         <li>
-          <strong>Issues are public.</strong> Do not put personal or sensitive details in them.
-        </li>
-        <li>
-          <strong>For anything private</strong>, such as an access or erasure request, a request
-          about your personal data in a trace, or a security report, open an issue that says only
-          the type of request, for example “Privacy request” or “Security report”. We will follow up
-          privately to continue.
-        </li>
-        <li>
           <strong>Leaked personal data or secrets in a trace</strong>: use the <em>Report</em>{" "}
-          button on that trace (see <a href="#personal-data-in-traces">section 8</a>).
+          button on that trace (see <a href="#personal-data-in-traces">section 8</a>). You do not
+          need an account, and you may leave an email address so that we can reach you about it.
+        </li>
+        <li>
+          <strong>A security vulnerability</strong>: report it privately through{" "}
+          <ExternalLink href={SECURITY_REPORT_URL}>
+            GitHub’s private vulnerability reporting
+          </ExternalLink>{" "}
+          (it needs a free GitHub account). Only we can see these reports. Never report a
+          vulnerability in a public issue.
+        </li>
+        <li>
+          <strong>Everything else</strong>, including access, erasure and other privacy requests:
+          the{" "}
+          <ExternalLink href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</ExternalLink>.
+          Opening an issue requires a free GitHub account. <strong>Issues are public</strong>, so do
+          not put personal or sensitive details in them. For anything private, open an issue that
+          says only the type of request, for example “Privacy request”, and we will follow up
+          privately to continue.
+          {LEGAL_EMAIL ? (
+            <>
+              {" "}
+              You can also email <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>.
+            </>
+          ) : null}
         </li>
         <li>
           <strong>Your account and access</strong>:{" "}

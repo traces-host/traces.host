@@ -69,7 +69,7 @@ Click **Publish…** on the draft page. The dialog reminds you what publishing m
 - you have the right to share it;
 - you reviewed it and accept the [Disclaimer](/disclaimer).
 
-If the CLI's name detector didn't run on the trace (risk flag `ner_not_run` or `ner_failed`), the dialog also asks you to confirm that you checked it for names of people and organizations yourself. The same applies to publishing an update to a published trace.
+If the CLI's name detector didn't run on the trace (risk flag `ner_not_run` or `ner_failed`), or ran on only part of it because the trace had more text than it scans (about 2 MB, risk flag `ner_budget_exceeded`), the dialog also asks you to confirm that you checked it for names of people and organizations yourself. The same applies to publishing an update to a published trace.
 
 You also need the current [Terms of Service](/terms) accepted. Accept them once at [Settings → Account](/settings/account), or from the CLI. You're asked again only when they change.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commentSpans } from "../src/detect/ner.js";
+import { commentSpans, proseSpans } from "../src/detect/ner.js";
 import { type NerBackend, type NerEntity, type NerLabel, redactTrace } from "../src/index.js";
 import { assistant, hints, texts, tool, trace, user } from "./helpers.js";
 
@@ -86,6 +86,56 @@ describe("NER stage", () => {
     expect(sent.some((s) => s.includes("const x"))).toBe(false);
     expect(texts(r.trace)[1]).toContain("// Written by [REDACTED_PERSON_1] for the billing team");
     expect(r.report.ner.skippedBytes).toBeGreaterThan(0);
+    // Text NER never read: high severity, so publishing it needs the user's say-so (§R20).
+    const flag = r.report.riskFlags.find((f) => f.code === "ner_budget_exceeded");
+    expect(flag?.severity).toBe("high");
+    expect(r.blocked).toBe(false);
+  });
+
+  it("spends the budget left over on prose in tool output, without flagging what doesn't fit", async () => {
+    const ner = mockNer({ "Grace Hopper": ["person", 0.99], "Ada Lovelace": ["person", 0.99] });
+    const out = [
+      "Issue #12 opened by Grace Hopper on 2026-11-02",
+      "const grace = { id: 1, handle: 'gh' }; // x",
+      `blob ${"QUJD".repeat(20)}`,
+      "The deploy failed because Ada Lovelace rotated the staging credentials.",
+    ].join("\n");
+    const t = trace([
+      user("summarize the issue"),
+      ...tool("mcp__github__get_issue", "mcp", { issue_number: 12 }, out),
+    ]);
+    const r = await redactTrace(t, { hints: H, mode: "client", ner });
+    const sent = ner.calls.flat();
+    expect(sent).toContain("Issue #12 opened by Grace Hopper on 2026-11-02");
+    expect(sent.some((s) => s.includes("const grace") || s.includes("QUJD"))).toBe(false);
+    expect(texts(r.trace)[1]).toBe(
+      [
+        "Issue #12 opened by [REDACTED_PERSON_1] on 2026-11-02",
+        "const grace = { id: 1, handle: 'gh' }; // x",
+        `blob ${"QUJD".repeat(20)}`,
+        "The deploy failed because [REDACTED_PERSON_2] rotated the staging credentials.",
+      ].join("\n"),
+    );
+    // Over budget: tool prose is dropped silently, natural text still counts as skipped.
+    const small = mockNer({});
+    const r2 = await redactTrace(t, { hints: H, mode: "client", ner: small, maxNerBytes: 30 });
+    expect(small.calls.flat()).toEqual(["Test trace", "summarize the issue"]);
+    expect(r2.report.ner.skippedBytes).toBe(0);
+    expect(r2.report.riskFlags.some((f) => f.code === "ner_budget_exceeded")).toBe(false);
+  });
+
+  it("finds prose chunks in tool output", () => {
+    const text = [
+      "PASS  src/http.test.ts (12 tests) 431ms",
+      "The retry loop gives up after three attempts and reports the last error.",
+      "It was reviewed by the platform team last week.",
+      "function retry(fn) { return fn(); }",
+      "# a comment about the retry loop here",
+      `sha256 ${"ab12".repeat(16)} and some words after it`,
+    ].join("\n");
+    expect(proseSpans(text).map((s) => text.slice(s.start, s.end))).toEqual([
+      "The retry loop gives up after three attempts and reports the last error.\nIt was reviewed by the platform team last week.",
+    ]);
   });
 
   it("maps entities that match identity hints to the hint placeholder", async () => {

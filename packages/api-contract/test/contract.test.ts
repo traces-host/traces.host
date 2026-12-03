@@ -7,6 +7,9 @@ import {
   collectionNameFromTitle,
   collectionPath,
   compareVersions,
+  needsNerAcknowledgement,
+  nerAcknowledgementReason,
+  PublishRequest,
   parseCollectionRef,
   SearchQuery,
 } from "../src/index.js";
@@ -97,5 +100,35 @@ describe("collection refs and names", () => {
         collectionId: "c_1",
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("nerAcknowledgementReason", () => {
+  const flags = (...codes: string[]) => codes.map((code) => ({ code }));
+  it("asks for the acknowledgement when name detection didn't run or ran on part of the trace", () => {
+    expect(nerAcknowledgementReason(flags("ner_not_run"))).toBe("ner_not_run");
+    expect(nerAcknowledgementReason(flags("ner_failed"))).toBe("ner_not_run");
+    expect(nerAcknowledgementReason(flags("ner_budget_exceeded"))).toBe("ner_budget_exceeded");
+    // Not running at all is the stronger reason.
+    expect(nerAcknowledgementReason(flags("ner_budget_exceeded", "ner_failed"))).toBe(
+      "ner_not_run",
+    );
+  });
+
+  it("needs nothing when NER ran or was turned off on purpose", () => {
+    expect(nerAcknowledgementReason([])).toBeNull();
+    expect(nerAcknowledgementReason(flags("ner_disabled", "entropy"))).toBeNull();
+    expect(needsNerAcknowledgement(flags("ner_disabled"))).toBe(false);
+    expect(needsNerAcknowledgement(flags("ner_budget_exceeded"))).toBe(true);
+  });
+
+  it("keeps the acknowledgement optional in PublishRequest", () => {
+    expect(PublishRequest.safeParse({ acceptCc0: true }).success).toBe(true);
+    expect(PublishRequest.safeParse({ acceptCc0: true, acknowledgeNerNotRun: true }).success).toBe(
+      true,
+    );
+    expect(PublishRequest.safeParse({ acceptCc0: true, acknowledgeNerNotRun: false }).success).toBe(
+      false,
+    );
   });
 });

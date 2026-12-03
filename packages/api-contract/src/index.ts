@@ -270,23 +270,50 @@ export type UpdateTraceRequest = z.infer<typeof UpdateTraceRequest>;
 /** Risk flags meaning name detection (NER) didn't run, or failed, and the user didn't opt out. */
 export const NER_NOT_RUN_FLAGS = ["ner_not_run", "ner_failed"] as const;
 
+/**
+ * Risk flags meaning NER ran but didn't cover the whole trace: it had more text than NER scans
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R20).
+ */
+export const NER_PARTIAL_FLAGS = ["ner_budget_exceeded"] as const;
+
+/**
+ * Why publishing needs `acknowledgeNerNotRun`, also the `details.reason` of the 400 refusing it:
+ * `ner_not_run` when NER didn't run (or failed), `ner_budget_exceeded` when it ran on part of the
+ * trace only.
+ */
+export type NerAcknowledgementReason = "ner_not_run" | "ner_budget_exceeded";
+
+/** Why publishing a trace with these risk flags needs `acknowledgeNerNotRun`, or null if it doesn't. */
+export function nerAcknowledgementReason(
+  flags: readonly { code: string }[],
+): NerAcknowledgementReason | null {
+  const has = (codes: readonly string[]) => flags.some((f) => codes.includes(f.code));
+  if (has(NER_NOT_RUN_FLAGS)) return "ner_not_run";
+  if (has(NER_PARTIAL_FLAGS)) return "ner_budget_exceeded";
+  return null;
+}
+
 /** True when publishing these flags needs `acknowledgeNerNotRun` (see PublishRequest). */
 export function needsNerAcknowledgement(flags: readonly { code: string }[]): boolean {
-  return flags.some((f) => (NER_NOT_RUN_FLAGS as readonly string[]).includes(f.code));
+  return nerAcknowledgementReason(flags) !== null;
 }
 
 export const PublishRequest = z.object({
   acceptCc0: z.literal(true),
   /**
-   * Required when the trace carries `ner_not_run` or `ner_failed`: the owner checked it for names
-   * themselves, since the name detector didn't run on their machine.
+   * Required when the trace carries `ner_not_run`, `ner_failed` or `ner_budget_exceeded`: the
+   * owner checked it for names themselves, since the name detector didn't run on their machine or
+   * covered only part of the trace.
    */
   acknowledgeNerNotRun: z.literal(true).optional(),
 });
 
 /** Body of POST /traces/:id/pending/publish (may be empty). */
 export const PublishPendingRequest = z.object({
-  /** As in PublishRequest, when the pending update of a published trace was redacted without NER. */
+  /**
+   * As in PublishRequest, when the pending update of a published trace was redacted without NER or
+   * with partial NER.
+   */
   acknowledgeNerNotRun: z.literal(true).optional(),
 });
 
@@ -307,11 +334,33 @@ export const REPORT_REASONS = [
   "malicious",
   "other",
 ] as const;
+/** Longest contact address an anonymous reporter may leave (RFC 5321 path limit). */
+export const REPORT_CONTACT_MAX = 254;
 export const ReportRequest = z.object({
   reason: z.enum(REPORT_REASONS),
   details: z.string().max(2000).optional(),
+  /**
+   * Anonymous reports only: an email address where a moderator may reach the reporter. Ignored
+   * for signed-in reporters. Deleted once the report is resolved (docs/plans/BETA_READINESS_PLAN.md
+   * W8).
+   */
+  contact: z.string().trim().max(REPORT_CONTACT_MAX).pipe(z.email()).optional(),
+  /** Anonymous reports only: `formToken` from `GET /traces/:id/report`. */
+  formToken: z.string().max(200).optional(),
+  /** Left empty by people; a form field hidden from them (anonymous reports with it are refused). */
+  website: z.string().max(2000).optional(),
 });
 export type ReportRequest = z.infer<typeof ReportRequest>;
+
+/** `GET /traces/:id/report`: what an anonymous report must send back. */
+export const ReportFormResponse = z.object({
+  formToken: z.string(),
+  /** The token is refused before this many milliseconds have passed since it was issued. */
+  minDelayMs: z.number().int(),
+  /** The token expires this many milliseconds after it was issued. */
+  maxAgeMs: z.number().int(),
+});
+export type ReportFormResponse = z.infer<typeof ReportFormResponse>;
 
 // ---------- Collections ----------
 export const Visibility = z.enum(["public", "private"]);
@@ -486,14 +535,32 @@ export const BulkAddItemsResponse = z.object({
 });
 export type BulkAddItemsResponse = z.infer<typeof BulkAddItemsResponse>;
 
+/** `invited` until the user accepts; only `active` members are contributors. */
+export const CollectionMemberStatus = z.enum(["invited", "active"]);
+export type CollectionMemberStatus = z.infer<typeof CollectionMemberStatus>;
 export const CollectionMember = z.object({
   user: PublicUser,
   role: CollectionRole,
+  /** Older servers omit it (every member was active). Only the owner sees `invited` members. */
+  status: CollectionMemberStatus.default("active"),
+  /** When the member was added or invited. */
   addedAt: z.string(),
 });
 export type CollectionMember = z.infer<typeof CollectionMember>;
 export const CollectionMembersResponse = z.object({ items: z.array(CollectionMember) });
+/** Invites a contributor; they become one when they accept (`POST /me/invitations/:id`). */
 export const AddMemberRequest = z.object({ username: z.string().min(1).max(100) });
+
+/** A pending invitation to contribute to a collection (`GET /me/invitations`). */
+export const CollectionInvitation = z.object({
+  collection: CollectionSummary,
+  /** Who sent it, or null if that account was deleted. */
+  invitedBy: PublicUser.nullable(),
+  invitedAt: z.string(),
+});
+export type CollectionInvitation = z.infer<typeof CollectionInvitation>;
+export const CollectionInvitationsResponse = z.object({ items: z.array(CollectionInvitation) });
+export type CollectionInvitationsResponse = z.infer<typeof CollectionInvitationsResponse>;
 
 export const LikeResponse = z.object({ likeCount: z.number().int(), likedByMe: z.boolean() });
 export type LikeResponse = z.infer<typeof LikeResponse>;
@@ -634,6 +701,10 @@ export const ROUTES = {
   collectionSearch: "/collections/search",
   collectionResolve: "/collections/resolve",
   myTraces: "/me/traces",
+  /** Your pending collection invitations. */
+  myInvitations: "/me/invitations",
+  /** `POST` accepts the invitation to collection `id`, `DELETE` declines it. */
+  myInvitation: (collectionId: string) => `/me/invitations/${collectionId}`,
   exports: "/exports",
   export: (id: string) => `/exports/${id}`,
 } as const;
