@@ -18,7 +18,8 @@ CLI creates or updates an environment to match that file.
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
 worker's `NER_ENABLED`/`NER_CACHE_DIR` variables: their next `plan` lists them as removals, which is
-expected (the volume only held the old server-side model cache).
+expected (the volume only held the old server-side model cache). The apply guard refuses those
+removals until you name them: `--allow=worker-models,NER_ENABLED,NER_CACHE_DIR`.
 
 Use two environments, **staging** and **production**. The same file describes both.
 
@@ -29,9 +30,23 @@ reverted on the next apply).
 **Apply only through [`scripts/railway-apply.mjs`](../scripts/railway-apply.mjs)**, never with a
 bare `railway config apply`. The script refuses unless the working tree is clean and `HEAD` is
 `origin/main` (so an uncommitted edit in some worktree can't be applied), pins the plan with
-`railway config plan --out`, refuses any plan that creates or destroys a bucket, database or
-volume unless each is named with `--allow=<name>`, and then applies exactly the pinned plan
-(`railway config apply --plan`):
+`railway config plan --out`, checks it, and then applies exactly the pinned plan
+(`railway config apply --plan`). The check fails closed: a change passes only when the script
+can tell it is harmless (setting a variable, an in-place update, or creating a service or group
+whose name isn't a declared bucket, database or volume). Everything else is refused unless each
+change is named with `--allow=<name>` (a resource's or a variable's name):
+
+- creating, deleting or replacing a bucket, database or volume, and deleting or replacing any
+  resource or variable;
+- any change the plan marks destructive;
+- any change whose wording the script doesn't recognise. If it can't even read a name from it,
+  no `--allow` clears it.
+
+It also refuses a plan file whose shape it doesn't know, one with `ok: false` or error
+diagnostics, one flagged destructive where it can't find the destructive change, and one whose
+`Plan: N to add, … to destroy` header counts more resources than it can see. Those mean the CLI's
+plan format changed: update the script and its fixtures (`scripts/test/fixtures`) rather than
+applying by hand.
 
 ```sh
 node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
@@ -302,7 +317,8 @@ and browser), the worker and the gateway, groups them into issues and alerts a w
 admins can open it: they sign in through traces.host, which acts as its OAuth server. It has its
 own Postgres. Until it is configured, the other services keep working and report nothing.
 
-1. **Deploy it.** `railway config apply` creates `errors` and `errors-postgres`. Generate its
+1. **Deploy it.** `node scripts/railway-apply.mjs --environment <env> --allow=errors-postgres`
+   creates `errors` and `errors-postgres` (the guard refuses a new database unless it is named). Generate its
    domain (first-time setup, step 3), or attach a custom one: add `domains: ["errors.traces.host"]`
    on `errors` for production (as for `web` under [Production](#production)), apply, add the DNS
    records Railway returns, and wait for the certificate. `ERRORS_PUBLIC_URL` and web's
