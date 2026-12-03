@@ -99,12 +99,17 @@ The `details.reason` values you can get:
 | GET | `/me` | required | The signed-in user. |
 | POST | `/me/terms` | required | Accept the current Terms of Service and Disclaimer. |
 | GET | `/me/traces` | required | Your own traces, drafts included. |
+| GET | `/me/invitations` | required | Your pending invitations to contribute to collections. |
+| POST | `/me/invitations/:collectionId` | required | Accept an invitation. |
+| DELETE | `/me/invitations/:collectionId` | required | Decline an invitation. |
 
 **`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role` (your account's role, shown even when the credential can't use admin powers), `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
 
 **`POST /me/terms`** takes `{ "version": "<termsVersion>" }`, using `termsVersion` from `GET /me`. It records that you accept the Terms of Service and Disclaimer and have read the Privacy notice, and returns the updated user. If the Terms changed in the meantime, you get `409 terms_outdated`.
 
 **`GET /me/traces`** takes `status` (a list of statuses, for example `draft,published`; by default everything except removed traces), `cursor`, and `limit` (1 to 100, default 50). It returns `{ items: TraceCard[], nextCursor }`, newest first.
+
+**`GET /me/invitations`** returns `{ items }`, newest first, each with the `collection` (a `CollectionSummary`, private ones included), `invitedBy` (a user, or `null` if that account was deleted) and `invitedAt`. **`POST /me/invitations/:collectionId`** accepts one: you become a contributor, and it returns the `CollectionSummary` with your `role`. Accepting again changes nothing; without a pending invitation it returns `404`. **`DELETE /me/invitations/:collectionId`** declines one and returns `204`, also when there was none; it never removes you from a collection you already contribute to.
 
 ### Traces
 
@@ -224,9 +229,9 @@ You can report a published trace without signing in. First call **`GET /traces/:
 | PUT | `/collections/:id/items` | owner | Reorder items. |
 | DELETE | `/collections/:id/items/:traceId` | owner, contributor | Remove an item. |
 | PUT, DELETE | `/collections/:id/like` | required | Like or unlike. |
-| GET | `/collections/:id/members` | optional | List contributors. |
-| POST | `/collections/:id/members` | owner | Add a contributor. |
-| DELETE | `/collections/:id/members/:userId` | owner, or the member | Remove a contributor, or leave. |
+| GET | `/collections/:id/members` | optional | List contributors (and, for the owner, pending invitations). |
+| POST | `/collections/:id/members` | owner | Invite a contributor. |
+| DELETE | `/collections/:id/members/:userId` | owner, or the member | Remove a contributor or cancel an invitation, or leave. |
 
 **`GET /collections`** with `?owner=<username>` lists that user's collections you can see: public ones, plus private ones you own or contribute to. Without `owner` (sign-in required), it lists collections you own, then those you contribute to, each with your `role`. Returns `{ items: CollectionSummary[] }`.
 
@@ -259,7 +264,9 @@ It returns `201` with the `CollectionSummary`. You can create 30 collections an 
 
 **`PUT /collections/:id/like`** and **`DELETE /collections/:id/like`** return `{ likeCount, likedByMe }`. You can't like your own collection. 200 likes a day.
 
-**`POST /collections/:id/members`** takes `{ username }` and returns `201`. It takes effect immediately. **`DELETE /collections/:id/members/:userId`** takes the member's user id (not username) and returns `204`.
+**`GET /collections/:id/members`** returns `{ items }`, each with `user`, `role`, `status` and `addedAt`. Everyone sees the contributors (`status: "active"`); the owner also sees people invited who haven't accepted yet (`status: "invited"`).
+
+**`POST /collections/:id/members`** takes `{ username }` and returns `201` with the member. It sends an invitation (`status: "invited"`): the user becomes a contributor only when they accept it with [`POST /me/invitations/:collectionId`](#account). Inviting a current contributor or a pending invitee again changes nothing. **`DELETE /collections/:id/members/:userId`** takes the member's user id (not username) and returns `204`. The owner uses it to remove a contributor or cancel an invitation; a user can use it on themselves to leave, or to decline an invitation.
 
 ### Exports
 

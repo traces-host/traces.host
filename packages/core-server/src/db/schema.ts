@@ -289,6 +289,7 @@ export const traceVotes = pgTable(
 
 // ---------------------------------------------------------------- collections
 export type CollectionMemberRole = "contributor";
+export type CollectionMemberStatus = "invited" | "active";
 
 /**
  * Repo-style collections: addressed as `/c/<owner username>/<name>`. `name` is unique per owner
@@ -364,13 +365,22 @@ export const collectionMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").$type<CollectionMemberRole>().notNull().default("contributor"),
+    /**
+     * `invited` until the user accepts (docs/plans/BETA_READINESS_PLAN.md W4); only `active`
+     * members are contributors. The default keeps rows added before invitations active.
+     */
+    status: text("status").$type<CollectionMemberStatus>().notNull().default("active"),
     addedBy: text("added_by").references(() => users.id, { onDelete: "set null" }),
+    /** When the invitation was sent (or, for rows from before invitations, the member added). */
     createdAt: createdAt(),
+    /** When the user accepted the invitation; null while invited and for pre-invitation rows. */
+    acceptedAt: ts("accepted_at"),
   },
   (t) => [
     primaryKey({ columns: [t.collectionId, t.userId] }),
     index("collection_members_user_idx").on(t.userId),
     check("collection_members_role_ck", sql`${t.role} in ('contributor')`),
+    check("collection_members_status_ck", sql`${t.status} in ('invited', 'active')`),
   ],
 );
 

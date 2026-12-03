@@ -62,7 +62,9 @@ The owner can reorder items with **Move up** and **Move down** on the collection
 
 ### Contributors
 
-Collections can be built by a group. The owner adds contributors by GitHub username in the collection's settings. It takes effect immediately, with no invitation to accept.
+Collections can be built by a group. The owner invites contributors by GitHub username in the collection's settings. The invitation shows up on the invitee's [Dashboard → Collections](/dashboard/collections), where they can accept or decline it. Until they accept, nothing changes for them: they can't see a private collection, add to it or upload into it, and they aren't listed as a contributor. The owner sees pending invitations in the settings and can cancel them.
+
+People who were added as contributors before invitations existed stay contributors.
 
 | | Owner | Contributor |
 | --- | --- | --- |
@@ -72,7 +74,7 @@ Collections can be built by a group. The owner adds contributors by GitHub usern
 | Remove items | Any item | Only items they added |
 | Edit notes | Any item | Only items they added |
 | Reorder, rename, change settings, delete | ✓ | |
-| Add or remove contributors | ✓ | Can remove themselves |
+| Invite or remove contributors | ✓ | Can remove themselves |
 
 When a contributor is removed or leaves, the traces they added stay in the collection.
 

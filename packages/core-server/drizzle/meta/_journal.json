@@ -92,6 +92,13 @@
       "when": 1796309137768,
       "tag": "0012_anonymous_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796309176092,
+      "tag": "0013_collection_invitations",
+      "breakpoints": true
     }
   ]
 }
