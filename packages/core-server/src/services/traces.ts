@@ -120,10 +120,33 @@ const MANUAL_PLACEHOLDER = "[REDACTED_MANUAL]";
  */
 const largeSyncParses = createSemaphore(1);
 
+/**
+ * Download conversions run one at a time per process, and concurrent misses for the same cached
+ * variant (trace id, revision and format/options, i.e. the converted blob key) share one
+ * conversion, so a burst of anonymous downloads can't parse the same trace many times at once.
+ */
+const conversions = createSemaphore(1);
+const conversionsInFlight = new Map<string, Promise<void>>();
+
+/** Joins the conversion already running for `key`, or starts it (behind `conversions`). */
+function convertOnce(key: string, convert: () => Promise<void>): Promise<void> {
+  const running = conversionsInFlight.get(key);
+  if (running) return running;
+  const flight = conversions.run(convert);
+  conversionsInFlight.set(key, flight);
+  const done = () => {
+    if (conversionsInFlight.get(key) === flight) conversionsInFlight.delete(key);
+  };
+  flight.then(done, done);
+  return flight;
+}
+
 /** A trace revision's stored content, opened only when the caller needs the bytes. */
 export interface ContentHandle {
   revision: number;
   contentSha256: string | null;
+  /** Size of the decompressed JSON (0 when unknown), to decide whether parsing it is cheap. */
+  sizeBytes: number;
   open(): Promise<StoredBlob>;
 }
 
@@ -237,6 +260,7 @@ export function createTraceService(
       trace,
       revision: trace.revision,
       contentSha256: trace.contentSha256,
+      sizeBytes: trace.sizeBytes,
       open: () => openStoredBlob(ctx, trace),
     };
   }
@@ -247,6 +271,7 @@ export function createTraceService(
     return {
       revision: row.revision,
       contentSha256: row.contentSha256,
+      sizeBytes: row.sizeBytes,
       open: () => openStoredBlob(ctx, row),
     };
   }
@@ -265,7 +290,8 @@ export function createTraceService(
    *
    * A conversion that isn't cached yet parses the trace in this process: above
    * `limits.maxSyncParseBytes` it answers 409 (reason `too_large`), and `beforeConvert` runs first
-   * otherwise (the web route rate-limits there).
+   * otherwise (the web route rate-limits there). Conversions run one at a time per process, and
+   * concurrent misses for the same variant share one conversion (see `convertOnce`).
    */
   async function download(
     id: string,
@@ -299,14 +325,22 @@ export function createTraceService(
             { reason: "too_large", maxSyncParseBytes: config.limits.maxSyncParseBytes },
           );
         }
-        await opts.beforeConvert?.();
-        const out = materializeTrace(await readCanonical(t), {
-          seed: t.id,
-          format,
-          includeReasoning,
-          replacements,
+        // A request that joins a conversion already running doesn't pay the caller's hook (it
+        // costs no extra parse); the hook runs before a request starts one.
+        if (!conversionsInFlight.has(key)) await opts.beforeConvert?.();
+        const target = key;
+        await convertOnce(target, async () => {
+          // An earlier conversion (here or on another replica) may have finished while this one
+          // waited for the gate.
+          if (await ctx.blobs.head(target)) return;
+          const out = materializeTrace(await readCanonical(t), {
+            seed: t.id,
+            format,
+            includeReasoning,
+            replacements,
+          });
+          await ctx.blobs.put(target, gzipJson(out).gz, { contentType: "application/gzip" });
         });
-        await ctx.blobs.put(key, gzipJson(out).gz, { contentType: "application/gzip" });
       }
     }
     const ttl = config.limits.downloadUrlTtlSec;
