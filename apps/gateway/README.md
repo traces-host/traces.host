@@ -17,11 +17,15 @@ Everything else is a bare 404 with no CORS headers.
 
 ## Request path (`/tc/1/infer`)
 
-1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it; prerelease tags ignored, as on web), body (32 MB
-   cap), HMAC signature over method, path, session and body.
+1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it; prerelease
+   tags ignored, as on web), session header. Then, before the body is read: the per-user request
+   rate (`GATEWAY_USER_REQUESTS_PER_MINUTE`, unlimited when unset; 429 with `Retry-After`) and a
+   concurrency slot (released on any failure before dispatch). Then the body (32 MB cap, 60 s
+   deadline, 408 past it) and the HMAC signature over method, path, session and body. Node's
+   `requestTimeout` (120 s) bounds receiving the whole request; responses aren't limited by it.
 2. Model enabled with non-zero input and output prices, inference enabled with both default
    limits and a global cap set (otherwise it counts as switched off), user not banned or
-   blocked, concurrency cap, then each spend window. Errors use the Anthropic envelope plus
+   blocked, then each spend window. Errors use the Anthropic envelope plus
    `tc.code`.
 3. Route: the session's pin if still usable, else the best-priority tier, weighted by a seed
    from the session key, with keys assigned round-robin. 429/529 bench a key (Retry-After or
@@ -42,7 +46,8 @@ In memory, per process: the runtime snapshot (15 s, single-flight, stale copy ke
 fails), user limit state (30 s, dropped after each of that user's requests), in-flight counts,
 decrypted keys (keyed by id and sealed value), cooldowns, a 50k-entry affinity LRU (database
 written only when a pin changes, `updated_at` touched at most every 10 minutes), and batched
-`last_used_at` stamps (every 60 s and on shutdown).
+`last_used_at` stamps (every 60 s and on shutdown), per-user request buckets, and each user's
+`/tc/1/usage` answer (15 s, dropped when that user records usage).
 
 **Privacy:** request and response bodies, prompts and decrypted keys are never logged or stored.
 Logs carry user id, token id, model, provider, key id, status, durations and token counts. No
@@ -70,7 +75,8 @@ pnpm --filter @traces-host/gateway test    # vitest, in memory (PGlite + fake up
 
 See [`.env.example`](.env.example). `DATABASE_URL`, `AGENT_TOKEN_SECRET` (≥ 32 bytes, same as
 web) and `SECRETS_ENCRYPTION_KEY` (same as web and the worker) are required; `MIN_AGENT_VERSION`
-(default `0.0.0`), `PORT` (default `8080`) and `LOG_LEVEL` are optional. No bucket variables.
+(default `0.0.0`), `GATEWAY_USER_REQUESTS_PER_MINUTE` (default unlimited), `PORT` (default
+`8080`) and `LOG_LEVEL` are optional. No bucket variables.
 
 ## Railway
 

@@ -7,7 +7,7 @@
  * Logs carry ids, model, provider, key id, status, durations and token counts only.
  */
 import { randomUUID } from "node:crypto";
-import { GATEWAY_PATHS } from "@traces-host/agent-protocol";
+import { GATEWAY_PATHS, type UsageResponse } from "@traces-host/agent-protocol";
 import {
   buildCatalog,
   type Clock,
@@ -21,14 +21,16 @@ import {
   type TokenCounts,
   WINDOW_KINDS,
 } from "@traces-host/core-server";
-import { type AuthOk, authenticate } from "./auth.js";
+import { type AuthHeaders, type AuthOk, authHeaders, verifyBody } from "./auth.js";
 import {
   AffinityStore,
   Cooldowns,
   GlobalSpend,
   KeyCache,
   KeyTouches,
+  RequestRateLimiter,
   SnapshotCache,
+  TtlCache,
   UserStateCache,
 } from "./caches.js";
 import type { GatewayConfig } from "./config.js";
@@ -164,6 +166,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
   /** Misconfigurations already logged for a snapshot, so each logs once per reload. */
   const loggedProblems = new WeakMap<InferenceSnapshot, Set<string>>();
   const inflight = new Map<string, number>();
+  const rateLimiter = new RequestRateLimiter(clock, () => config.userRequestsPerMinute);
+  const usageCache = new TtlCache<UsageResponse | null>(clock, config.usageCacheTtlMs);
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -189,22 +193,93 @@ export function createGateway(deps: GatewayDeps): Gateway {
     if (!route) return notFound();
     if (route === "health") return json(200, { ok: true });
     try {
-      const auth = await authenticate(request, url, config, clock.now());
+      const headers = await authHeaders(request, config, clock.now());
+      if (!headers.ok) return headers.response;
+      if (route === "infer")
+        return await admit(request, url, headers, ctx.signal ?? request.signal);
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
       if (!auth.ok) return auth.response;
       if (route === "catalog") return json(200, buildCatalog(await snapshots.get()));
-      if (route === "usage") {
-        const usage = await runtime.usageFor(auth.userId);
-        if (!usage) return errorResponse("blocked", "Inference is not available for this account");
-        return json(200, usage);
-      }
-      return await infer(request, auth, ctx.signal ?? request.signal);
+      // About six queries per call, so answers are cached briefly; recording usage drops them.
+      const usage = await usageCache.get(auth.userId, () => runtime.usageFor(auth.userId));
+      if (!usage) return errorResponse("blocked", "Inference is not available for this account");
+      return json(200, usage);
     } catch (err) {
       logger.error({ err, route }, "gateway request failed");
       return errorResponse("upstream_error", "Internal gateway error", {}, 500);
     }
   }
 
-  async function infer(request: Request, auth: AuthOk, signal: AbortSignal): Promise<Response> {
+  /** A user's place under the concurrency cap (G4). `release` is idempotent. */
+  interface Slot {
+    release(): void;
+    /** Set once a recorded request owns the slot; it is released after its usage write. */
+    kept: boolean;
+  }
+
+  function takeSlot(userId: string, max: number): Slot | null {
+    const n = inflight.get(userId) ?? 0;
+    if (n >= max) return null;
+    inflight.set(userId, n + 1);
+    let held = true;
+    return {
+      kept: false,
+      release() {
+        if (!held) return;
+        held = false;
+        const left = (inflight.get(userId) ?? 1) - 1;
+        if (left <= 0) inflight.delete(userId);
+        else inflight.set(userId, left);
+      },
+    };
+  }
+
+  /**
+   * Admission before the body is read (PRODUCTION_READINESS_PLAN.md G4): the per-user request
+   * rate, then a concurrency slot, so a user can't make the gateway read many large bodies at
+   * once. The body then has `bodyTimeoutMs` to arrive. The slot is released on any failure
+   * before dispatch.
+   */
+  async function admit(
+    request: Request,
+    url: URL,
+    headers: AuthHeaders,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const waitMs = rateLimiter.take(headers.userId);
+    if (waitMs > 0) {
+      const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+      const res = errorResponse(
+        "too_many_concurrent",
+        `Too many requests. Try again in ${seconds} s.`,
+      );
+      res.headers.set("retry-after", String(seconds));
+      return res;
+    }
+    const snap = await snapshots.get();
+    const slot = takeSlot(headers.userId, snap.settings.maxConcurrentRequests);
+    if (!slot) {
+      return errorResponse(
+        "too_many_concurrent",
+        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
+      );
+    }
+    try {
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
+      if (!auth.ok) return auth.response;
+      return await infer(request, auth, signal, snap, slot);
+    } finally {
+      if (!slot.kept) slot.release();
+    }
+  }
+
+  async function infer(
+    request: Request,
+    auth: AuthOk,
+    signal: AbortSignal,
+    snap: InferenceSnapshot,
+    slot: Slot,
+  ): Promise<Response> {
     const startedAt = clock.now();
     let raw: AnthropicRequest;
     try {
@@ -221,7 +296,6 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("bad_request", "Expected an Anthropic Messages body");
     }
 
-    const snap = await snapshots.get();
     const model = snap.models.get(raw.model);
     // A zero-priced model would make every cap blind (PRODUCTION_READINESS_PLAN.md G16).
     if (model?.enabled && !isPriced(model)) {
@@ -269,12 +343,6 @@ export function createGateway(deps: GatewayDeps): Gateway {
     if (!state || state.banned || state.blocked) {
       return errorResponse("blocked", "Inference is not available for this account");
     }
-    if ((inflight.get(auth.userId) ?? 0) >= snap.settings.maxConcurrentRequests) {
-      return errorResponse(
-        "too_many_concurrent",
-        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
-      );
-    }
     const nowMs = startedAt.getTime();
     // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while the user has any, the
     // windows don't gate the request. Recording takes the cost from credit first.
@@ -295,8 +363,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
     }
 
-    inflight.set(auth.userId, (inflight.get(auth.userId) ?? 0) + 1);
-    const done = finisher({ auth, model, startedAt });
+    slot.kept = true;
+    const done = finisher({ auth, model, startedAt, slot });
     try {
       return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
@@ -347,7 +415,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
   }
 
   /** Records one admitted request exactly once, then releases its concurrency slot. */
-  function finisher(r: { auth: AuthOk; model: schema.InferenceModelRow; startedAt: Date }) {
+  function finisher(r: {
+    auth: AuthOk;
+    model: schema.InferenceModelRow;
+    startedAt: Date;
+    slot: Slot;
+  }) {
     let finished = false;
     return (o: Outcome) => {
       if (finished) return;
@@ -383,10 +456,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
         );
       }
       const release = () => {
-        const n = (inflight.get(r.auth.userId) ?? 1) - 1;
-        if (n <= 0) inflight.delete(r.auth.userId);
-        else inflight.set(r.auth.userId, n);
+        r.slot.release();
         userStates.invalidate(r.auth.userId);
+        usageCache.invalidate(r.auth.userId);
       };
       track(
         runtime
