@@ -4,7 +4,7 @@ import type {
   TraceStatus,
   UpdateTraceRequest,
 } from "@traces-host/api-contract";
-import { needsNerAcknowledgement } from "@traces-host/api-contract";
+import { nerAcknowledgementReason } from "@traces-host/api-contract";
 import { type ExportFormat, refreshDerived, type Trace } from "@traces-host/format";
 import { applyCostEstimates } from "@traces-host/pricing";
 import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
@@ -142,17 +142,24 @@ function convertedVariant(
 export type TraceService = ReturnType<typeof createTraceService>;
 
 /**
- * Publishing a trace redacted without name detection (`ner_not_run`, `ner_failed`) needs the
- * owner's explicit acknowledgement that they checked it for names themselves.
+ * Publishing a trace redacted without name detection (`ner_not_run`, `ner_failed`) or with name
+ * detection on part of it only (`ner_budget_exceeded`, docs/plans/PRODUCTION_READINESS_PLAN.md
+ * §R20) needs the owner's explicit acknowledgement that they checked it for names themselves.
  */
 function requireNerAcknowledgement(
   flags: readonly { code: string }[],
   acknowledged: boolean | undefined,
 ): void {
-  if (acknowledged === true || !needsNerAcknowledgement(flags)) return;
+  if (acknowledged === true) return;
+  const reason = nerAcknowledgementReason(flags);
+  if (reason === null) return;
+  const what =
+    reason === "ner_not_run"
+      ? "Name detection didn't run on this trace when it was redacted"
+      : "Name detection covered only part of this trace when it was redacted (it had more text than the detector scans)";
   throw badRequest(
-    "Name detection didn't run on this trace when it was redacted, so names of people and organizations may remain. Check it, then confirm (acknowledgeNerNotRun: true) to publish.",
-    { reason: "ner_not_run" },
+    `${what}, so names of people and organizations may remain. Check it, then confirm (acknowledgeNerNotRun: true) to publish.`,
+    { reason },
   );
 }
 

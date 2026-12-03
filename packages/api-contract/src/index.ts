@@ -270,23 +270,50 @@ export type UpdateTraceRequest = z.infer<typeof UpdateTraceRequest>;
 /** Risk flags meaning name detection (NER) didn't run, or failed, and the user didn't opt out. */
 export const NER_NOT_RUN_FLAGS = ["ner_not_run", "ner_failed"] as const;
 
+/**
+ * Risk flags meaning NER ran but didn't cover the whole trace: it had more text than NER scans
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R20).
+ */
+export const NER_PARTIAL_FLAGS = ["ner_budget_exceeded"] as const;
+
+/**
+ * Why publishing needs `acknowledgeNerNotRun`, also the `details.reason` of the 400 refusing it:
+ * `ner_not_run` when NER didn't run (or failed), `ner_budget_exceeded` when it ran on part of the
+ * trace only.
+ */
+export type NerAcknowledgementReason = "ner_not_run" | "ner_budget_exceeded";
+
+/** Why publishing a trace with these risk flags needs `acknowledgeNerNotRun`, or null if it doesn't. */
+export function nerAcknowledgementReason(
+  flags: readonly { code: string }[],
+): NerAcknowledgementReason | null {
+  const has = (codes: readonly string[]) => flags.some((f) => codes.includes(f.code));
+  if (has(NER_NOT_RUN_FLAGS)) return "ner_not_run";
+  if (has(NER_PARTIAL_FLAGS)) return "ner_budget_exceeded";
+  return null;
+}
+
 /** True when publishing these flags needs `acknowledgeNerNotRun` (see PublishRequest). */
 export function needsNerAcknowledgement(flags: readonly { code: string }[]): boolean {
-  return flags.some((f) => (NER_NOT_RUN_FLAGS as readonly string[]).includes(f.code));
+  return nerAcknowledgementReason(flags) !== null;
 }
 
 export const PublishRequest = z.object({
   acceptCc0: z.literal(true),
   /**
-   * Required when the trace carries `ner_not_run` or `ner_failed`: the owner checked it for names
-   * themselves, since the name detector didn't run on their machine.
+   * Required when the trace carries `ner_not_run`, `ner_failed` or `ner_budget_exceeded`: the
+   * owner checked it for names themselves, since the name detector didn't run on their machine or
+   * covered only part of the trace.
    */
   acknowledgeNerNotRun: z.literal(true).optional(),
 });
 
 /** Body of POST /traces/:id/pending/publish (may be empty). */
 export const PublishPendingRequest = z.object({
-  /** As in PublishRequest, when the pending update of a published trace was redacted without NER. */
+  /**
+   * As in PublishRequest, when the pending update of a published trace was redacted without NER or
+   * with partial NER.
+   */
   acknowledgeNerNotRun: z.literal(true).optional(),
 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import type { NerAcknowledgementReason } from "@traces-host/api-contract";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -91,13 +92,13 @@ function PublishPendingDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [accepted, setAccepted] = useState(false);
-  // Set when the server says the update was redacted without name detection.
-  const [nerNotRun, setNerNotRun] = useState(false);
+  // Set when the server says the update was redacted without (or with partial) name detection.
+  const [nerReason, setNerReason] = useState<NerAcknowledgementReason | null>(null);
   const [nerAck, setNerAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
-  const needsConsent = (published && !accepted) || (nerNotRun && !nerAck);
+  const needsConsent = (published && !accepted) || (nerReason !== null && !nerAck);
 
   async function publish() {
     setBusy(true);
@@ -115,11 +116,12 @@ function PublishPendingDialog({
       router.push(ownerHref(traceId, published));
       router.refresh();
     } catch (err) {
-      if (
-        err instanceof ApiClientError &&
-        (err.details as { reason?: unknown } | undefined)?.reason === "ner_not_run"
-      ) {
-        setNerNotRun(true);
+      const reason =
+        err instanceof ApiClientError
+          ? (err.details as { reason?: unknown } | undefined)?.reason
+          : undefined;
+      if (reason === "ner_not_run" || reason === "ner_budget_exceeded") {
+        setNerReason(reason);
         return;
       }
       toast({
@@ -158,8 +160,13 @@ function PublishPendingDialog({
           {credit && credit.micros > 0 ? (
             <PublishCredit {...credit} verb="Publishing this update" />
           ) : null}
-          {nerNotRun ? (
-            <NerAcknowledgement checked={nerAck} onChange={setNerAck} what="this update" />
+          {nerReason ? (
+            <NerAcknowledgement
+              reason={nerReason}
+              checked={nerAck}
+              onChange={setNerAck}
+              what="this update"
+            />
           ) : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox

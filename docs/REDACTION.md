@@ -174,7 +174,7 @@ Alongside the redacted trace, the CLI uploads risk flags: notes about what deser
 | `verification_failed` | high | Something that looks like a secret, one of your identity details, or a home-directory path survived redaction. The upload is blocked. |
 | `ner_not_run` | high | NER didn't run (its model isn't downloaded, you declined the download, or it can't run on your computer), so names of people and organizations may remain. The trace can only be uploaded as a draft, and publishing it on the website asks you to confirm you checked it for names. |
 | `ner_failed` | high | The NER model failed while redacting. Treated like `ner_not_run`. |
-| `ner_budget_exceeded` | high | The trace had more text than NER scans (about 2 MB), so some prompts, replies or comments were checked by rules only. Publishing it from the CLI needs `--allow-partial-ner` (in Traces Code, `/traces publish` asks); drafts upload as usual. Prose in tool output that doesn't fit isn't counted. |
+| `ner_budget_exceeded` | high | The trace had more text than NER scans (about 2 MB), so some prompts, replies or comments were checked by rules only. Publishing it from the CLI needs `--allow-partial-ner` (in Traces Code, `/traces publish` asks); drafts upload as usual, and publishing one on the website asks you to confirm you checked it for names. Prose in tool output that doesn't fit isn't counted. |
 | `secrets_found` | warn | 1 to 9 secrets were redacted. |
 | `high_entropy_near_keyword` | warn | A random-looking value next to a word like "token" was redacted. |
 | `ner_persons` | warn | NER found names of people. |
