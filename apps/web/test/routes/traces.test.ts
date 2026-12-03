@@ -37,6 +37,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await teardown(t);
+  vi.unstubAllEnvs();
 });
 
 describe("uploads", () => {
@@ -228,10 +229,42 @@ describe("anonymous read limits", () => {
   });
   const fromIp = (ip: string) => ({ headers: { "x-forwarded-for": ip } });
 
-  it("are off until the owner sets them", async () => {
-    expect([limits.search, limits.collectionSearch, limits.content]).toEqual([null, null, null]);
-    for (let i = 0; i < 5; i++)
-      expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+  it("use the owner's values (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values)", () => {
+    expect(IP_RATE_LIMITS.search).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.collectionSearch).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.content).toEqual({
+      capacity: 120,
+      refillPerSec: 2,
+      bytesPerToken: 1_048_576,
+    });
+    expect(IP_RATE_LIMITS.convert).toEqual({ capacity: 20, refillPerSec: 20 / 3600 });
+  });
+
+  it("allow a burst of 30 searches per IP, then refill one every 2 seconds", async () => {
+    // Only Date is faked: the in-process buckets read Date.now(), and time stands still.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [handler, path] of [
+        [search, "/api/v1/traces"],
+        [searchCollections, "/api/v1/collections/search"],
+      ] as const) {
+        const start = Date.parse("2026-12-02T12:00:00Z");
+        vi.setSystemTime(start);
+        for (let i = 0; i < 30; i++)
+          expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        const limited = await call(handler, path, fromIp("203.0.113.1"));
+        expect(limited.status).toBe(429);
+        expect(limited.headers.get("retry-after")).toBe("2");
+        expect((await call(handler, path, fromIp("203.0.113.2"))).status).toBe(200);
+        vi.setSystemTime(start + 1_900);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+        vi.setSystemTime(start + 2_000);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("limit searches per IP with 429 and retry-after", async () => {
@@ -378,7 +411,7 @@ describe("trace visibility and downloads", () => {
     expect(stored.status).toBe(302);
   });
 
-  it("rate-limits uncached conversions per IP once the convert limit is set", async () => {
+  it("rate-limits uncached conversions per IP", async () => {
     const limits = IP_RATE_LIMITS as { convert: BucketSpec | null };
     const before = limits.convert;
     limits.convert = { capacity: 1, refillPerSec: 1 / 3600 };
@@ -634,5 +667,88 @@ describe("votes and reports", () => {
       body: { reason: "meh" },
     });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("bearer credentials never act as admin (docs/plans/PRODUCTION_READINESS_PLAN.md W10)", () => {
+  const BEARERS = ["api_key", "oauth_token"] as const;
+  const asAdmin = (id: string) => ({ userId: id, role: "admin" as const });
+  const unpublishIt = (id: string) =>
+    call(unpublish, "/api/v1/traces/x/unpublish", { method: "POST", params: { id } });
+  const deleteIt = (id: string) =>
+    call(deleteTrace, "/api/v1/traces/x", { method: "DELETE", params: { id } });
+  const readAll = async (id: string) => [
+    (await call(getTrace, "/api/v1/traces/x", { params: { id } })).status,
+    (await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status,
+    (await call(download, "/api/v1/traces/x/download", { params: { id } })).status,
+  ];
+
+  it.each(BEARERS)("an admin's %s cannot unpublish or delete another user's trace", async (via) => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    await userAndSignIn(t, "root", via, { admin: true });
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+    expect((await t.services.traces.get(id, null)).trace.status).toBe("published");
+  });
+
+  it("ADMIN_GITHUB_IDS does not give an API key admin powers either", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const boss = await userAndSignIn(t, "boss", "api_key");
+    vi.stubEnv("ADMIN_GITHUB_IDS", boss.githubId ?? "");
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+  });
+
+  it.each(BEARERS)("an admin's %s cannot read removed or quarantined traces", async (via) => {
+    const owner = await createUser(t, "owner");
+    const admin = await createUser(t, "root", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+
+    signInAs("clerk_root", via);
+    expect(await readAll(removed)).toEqual([404, 404, 404]);
+    expect(await readAll(quarantined)).toEqual([404, 404, 404]);
+  });
+
+  it("an admin's browser session still reads, unpublishes and deletes others' traces", async () => {
+    const owner = await createUser(t, "owner");
+    const admin = await userAndSignIn(t, "root", "session_token", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: removed } })).status).toBe(
+      200,
+    );
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: quarantined } })).status).toBe(
+      200,
+    );
+
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const r = await unpublishIt(id);
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe("draft");
+    expect((await deleteIt(id)).status).toBe(204);
+  });
+
+  it.each(BEARERS)("a user's own %s still manages their own traces", async (via) => {
+    const owner = await userAndSignIn(t, "owner", via);
+    const id = await seedTrace(t, owner.id, { publish: true });
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id } })).status).toBe(200);
+    const edited = await call(patchTrace, "/api/v1/traces/x", {
+      method: "PATCH",
+      params: { id },
+      body: { title: "Renamed" },
+    });
+    expect(edited.status).toBe(200);
+    expect((await unpublishIt(id)).status).toBe(200);
+    expect((await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status).toBe(
+      200,
+    );
+    expect((await deleteIt(id)).status).toBe(204);
   });
 });

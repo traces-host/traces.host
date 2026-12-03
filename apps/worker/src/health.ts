@@ -18,8 +18,11 @@ export interface HealthOptions {
   ping: () => Promise<unknown>;
   logger: Logger;
   now?: () => number;
-  /** Called by the watchdog; `process.exit` in production. */
-  exit?: (code: number) => void;
+  /**
+   * Called by the watchdog after its `fatal` line. Defaults to `process.exit`; index.ts passes
+   * `exitAfterFlush(reporter)` so that line's error report is posted before the process ends.
+   */
+  exit?: (code: number) => void | Promise<void>;
   /** The newest consumer fetch must be younger than this (60 s). */
   maxFetchAgeMs?: number;
   /** The `select 1` must answer within this (2 s). */
@@ -152,7 +155,7 @@ export function createWorkerHealth(opts: HealthOptions): WorkerHealth {
         { reasons: current.reasons, unhealthyMs },
         "worker unhealthy for too long: exiting so Railway restarts it",
       );
-      exit(1);
+      void exit(1);
     } else if (phase === "running") {
       warned = true;
       opts.logger.warn({ reasons: current.reasons, unhealthyMs }, "worker unhealthy");

@@ -100,10 +100,27 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
   const { db, clock, config } = ctx;
   const log = ctx.logger;
 
-  async function loadAndValidate(
+  /**
+   * Reads an upload and parses its JSON. The decompressed buffer and the string decoded from it
+   * live only inside this call, so they can be collected before the trace is validated and
+   * copied (docs/plans/BETA_READINESS_PLAN.md §C5).
+   */
+  async function readUploadJson(
     blobKey: string,
     expected: { sizeBytes: number; sha256: string },
-  ): Promise<Trace> {
+  ): Promise<unknown> {
+    const text = await readUploadText(blobKey, expected);
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new ProcessingError("Body is not valid JSON");
+    }
+  }
+
+  async function readUploadText(
+    blobKey: string,
+    expected: { sizeBytes: number; sha256: string },
+  ): Promise<string> {
     const stream = await ctx.blobs.getStream(blobKey);
     const { data, compressedBytes, compressedSha256 } = await gunzipGuarded(
       stream,
@@ -113,12 +130,18 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       throw new ProcessingError("Uploaded size does not match the declared size");
     if (compressedSha256 !== expected.sha256)
       throw new ProcessingError("Uploaded body does not match the declared sha256");
-    let json: unknown;
-    try {
-      json = JSON.parse(data.toString("utf8"));
-    } catch {
-      throw new ProcessingError("Body is not valid JSON");
-    }
+    return data.toString("utf8");
+  }
+
+  async function loadAndValidate(
+    blobKey: string,
+    expected: { sizeBytes: number; sha256: string },
+  ): Promise<Trace> {
+    // The raw parsed value is only an argument: once validated, only the schema's copy remains.
+    return validateUpload(await readUploadJson(blobKey, expected));
+  }
+
+  function validateUpload(json: unknown): Trace {
     const parsed = parseTrace(json);
     if (!parsed.ok)
       throw new ProcessingError(`Invalid traces.host/v1 trace: ${parsed.issues.join("; ")}`);

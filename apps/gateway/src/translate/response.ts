@@ -1,7 +1,8 @@
 /**
- * Response-side translation (docs/plans/AGENT_PLAN.md §4.4): Chat Completions results (streamed chunks
- * or one JSON body) become Anthropic Messages events/bodies. Pure and deterministic given the
- * message id, so the golden tests pin the exact output.
+ * Response-side translation (docs/plans/AGENT_PLAN.md §4.4): streamed Chat Completions chunks
+ * become Anthropic Messages events; a non-streaming reply is assembled from those events
+ * (`assemble.ts`). Pure and deterministic given the message id, so the golden tests pin the
+ * exact output.
  */
 import type { TokenCounts } from "@traces-host/core-server";
 import type { AnthropicEvent } from "../sse.js";
@@ -10,7 +11,6 @@ import type {
   AnthropicStopReason,
   AnthropicUsage,
   ChatChunk,
-  ChatCompletion,
   ChatToolCallDelta,
   ChatUsage,
 } from "./types.js";
@@ -87,6 +87,7 @@ type OpenBlock =
 export class ChatStreamTranslator {
   readonly #messageId: string;
   readonly #model: string;
+  readonly #scrub: (message: string) => string;
   #started = false;
   #finished = false;
   #nextIndex = 0;
@@ -98,9 +99,14 @@ export class ChatStreamTranslator {
   #tokens: TokenCounts = { ...ZERO_TOKENS };
   #error: string | null = null;
 
-  constructor(opts: { messageId: string; model: string }) {
+  /**
+   * `scrub` cleans an upstream error message before it reaches the agent (the route's
+   * `sanitizeUpstreamMessage`; PRODUCTION_READINESS_PLAN.md G18).
+   */
+  constructor(opts: { messageId: string; model: string; scrub?: (message: string) => string }) {
     this.#messageId = opts.messageId;
     this.#model = opts.model;
+    this.#scrub = opts.scrub ?? ((m) => m);
   }
 
   /** Usage reported so far (zero until the upstream's usage chunk). */
@@ -122,7 +128,7 @@ export class ChatStreamTranslator {
     const out: AnthropicEvent[] = [];
     this.#start(out);
     if (chunk.error) {
-      this.#error = chunk.error.message || "Upstream error";
+      this.#error = this.#scrub(chunk.error.message || "Upstream error");
       return out;
     }
     if (chunk.usage) this.#tokens = chatUsageToTokens(chunk.usage);
@@ -265,61 +271,4 @@ function blockStart(index: number, block: Record<string, unknown>): AnthropicEve
 
 function delta(index: number, d: Record<string, unknown>): AnthropicEvent {
   return { event: "content_block_delta", data: { type: "content_block_delta", index, delta: d } };
-}
-
-/** A non-streaming Chat completion → an Anthropic `message` body. */
-export function chatCompletionToAnthropic(
-  c: ChatCompletion,
-  opts: { messageId: string; model: string },
-): { body: Record<string, unknown>; tokens: TokenCounts } {
-  const choice = c.choices?.[0];
-  const msg = choice?.message;
-  const content: Record<string, unknown>[] = [];
-  const rc = nonEmpty(msg?.reasoning_content);
-  const reasoning = rc ?? nonEmpty(msg?.reasoning);
-  if (reasoning !== null) {
-    content.push({
-      type: "thinking",
-      thinking: reasoning,
-      signature: rc !== null ? SIGNATURE_REASONING_CONTENT : SIGNATURE_REASONING,
-    });
-  }
-  const text = nonEmpty(msg?.content);
-  if (text !== null) content.push({ type: "text", text });
-  const calls = msg?.tool_calls ?? [];
-  calls.forEach((tc, i) => {
-    content.push({
-      type: "tool_use",
-      id: tc.id || `toolu_tc_${opts.messageId}_${i}`,
-      name: tc.function?.name ?? "",
-      input: parseArguments(tc.function?.arguments),
-    });
-  });
-  let stop = mapFinishReason(choice?.finish_reason);
-  if (stop === "end_turn" && calls.length > 0) stop = "tool_use";
-  const tokens = chatUsageToTokens(c.usage);
-  return {
-    tokens,
-    body: {
-      id: opts.messageId,
-      type: "message",
-      role: "assistant",
-      model: opts.model,
-      content,
-      stop_reason: stop,
-      stop_sequence: null,
-      usage: tokensToAnthropicUsage(tokens),
-    },
-  };
-}
-
-/** Tool arguments must be a JSON object on the Anthropic side; anything else becomes `{}`. */
-function parseArguments(raw: string | undefined): unknown {
-  if (!raw) return {};
-  try {
-    const v = JSON.parse(raw);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
-  } catch {
-    return {};
-  }
 }

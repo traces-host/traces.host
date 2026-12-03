@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceContext } from "../context.js";
 import {
@@ -63,6 +63,19 @@ export type ClerkSyncResult =
 const GITHUB_PROVIDERS = new Set(["oauth_github", "github"]);
 const USERNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
+/**
+ * Fallback name for an account without a GitHub username. The underscore keeps it out of reach of
+ * GitHub, whose usernames allow only letters, digits and single hyphens
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md W11).
+ */
+const generatedUsername = (id: string) => `user_${id.slice(2).toLowerCase()}`;
+
+/**
+ * A row still holding the hyphenated name generated before W11 (`user-<its id>`). A GitHub account
+ * can carry that exact name, so it must never move such a row aside.
+ */
+const holdsLegacyGeneratedName = sql`${users.username} = 'user-' || lower(substr(${users.id}, 3))`;
+
 function githubAccount(data: z.infer<typeof ClerkUserData>) {
   const acct = (data.external_accounts ?? []).find(
     (a) => a.provider && GITHUB_PROVIDERS.has(a.provider),
@@ -126,11 +139,21 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
 
     const user = await db.transaction(async (tx) => {
       const id = existing?.id ?? newId("user");
-      const finalUsername = username ?? `user-${id.slice(2).toLowerCase()}`;
+      let finalUsername = username ?? generatedUsername(id);
       // GitHub usernames are unique at any moment, so another row holding this GitHub name is
       // stale (a renamed account). Only a name GitHub vouches for moves another row aside, and
-      // never one of the same GitHub account.
+      // never one of the same GitHub account, nor one still holding its pre-W11 generated name:
+      // the GitHub user takes the usual `-<suffix>` instead.
       if (fromGithub) {
+        const legacyHolder = await tx.query.users.findFirst({
+          columns: { id: true },
+          where: and(
+            sql`lower(${users.username}) = lower(${finalUsername})`,
+            ne(users.id, id),
+            holdsLegacyGeneratedName,
+          ),
+        });
+        if (legacyHolder) finalUsername = `${fromGithub}-${id.slice(2, 8)}`;
         await tx
           .update(users)
           .set({
@@ -141,6 +164,7 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
             and(
               sql`lower(${users.username}) = lower(${finalUsername})`,
               ne(users.id, id),
+              not(holdsLegacyGeneratedName),
               gh?.githubId
                 ? or(isNull(users.githubId), ne(users.githubId, gh.githubId))
                 : undefined,

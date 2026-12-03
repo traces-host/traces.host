@@ -24,6 +24,58 @@ import type {
 } from "./blob-store.js";
 import { attachmentDisposition, BlobNotFoundError, BucketNotFoundError } from "./blob-store.js";
 
+/**
+ * Bounds on every bucket call (docs/plans/BETA_READINESS_PLAN.md §C13). Without them a stalled
+ * connection hangs the request or job that made it forever.
+ */
+export interface S3Timeouts {
+  /** Milliseconds to establish the TCP/TLS connection. */
+  connectionTimeoutMs: number;
+  /**
+   * Milliseconds from sending the request (including its body) to the response headers. A
+   * download's body streams after that and is bounded by `socketTimeoutMs` instead.
+   */
+  requestTimeoutMs: number;
+  /** Milliseconds a socket may sit idle, mid-response included. */
+  socketTimeoutMs: number;
+  /** Attempts per call, the first included (the SDK retries throttling and transient errors). */
+  maxAttempts: number;
+}
+
+/**
+ * Defaults per service: web answers people, so a slow bucket call fails sooner there; the worker
+ * moves large blobs. Each value is overridable by env (S3_*_MS, S3_MAX_ATTEMPTS in config.ts).
+ */
+export const S3_TIMEOUT_PROFILES = {
+  web: {
+    connectionTimeoutMs: 5_000,
+    requestTimeoutMs: 15_000,
+    socketTimeoutMs: 30_000,
+    maxAttempts: 3,
+  },
+  worker: {
+    connectionTimeoutMs: 5_000,
+    requestTimeoutMs: 60_000,
+    socketTimeoutMs: 30_000,
+    maxAttempts: 3,
+  },
+} as const satisfies Record<string, S3Timeouts>;
+
+export type S3TimeoutProfile = keyof typeof S3_TIMEOUT_PROFILES;
+
+/** A profile's timeouts with any set override applied. */
+export function resolveS3Timeouts(
+  profile: S3TimeoutProfile,
+  overrides: Partial<S3Timeouts> = {},
+): S3Timeouts {
+  const out: S3Timeouts = { ...S3_TIMEOUT_PROFILES[profile] };
+  for (const key of Object.keys(out) as (keyof S3Timeouts)[]) {
+    const v = overrides[key];
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
 export interface S3BlobStoreOptions {
   bucket: string;
   accessKeyId: string;
@@ -35,6 +87,10 @@ export interface S3BlobStoreOptions {
   presignChecksum?: boolean;
   /** Multipart part size for putStream (default 16 MiB; S3 minimum is 5 MiB). */
   partSize?: number;
+  /** Which service's default timeouts apply (default `worker`, the longer ones). */
+  timeoutProfile?: S3TimeoutProfile;
+  /** Overrides for single timeouts of the profile (from env). Ignored with `client`. */
+  timeouts?: Partial<S3Timeouts>;
   /** Inject a preconfigured client (tests use aws-sdk-client-mock). */
   client?: S3Client;
   now?: () => Date;
@@ -66,8 +122,13 @@ export class S3BlobStore implements BlobStore {
   readonly #partSize: number;
   readonly #now: () => Date;
 
+  /** The timeouts the client was built with (not applied to an injected client). */
+  readonly timeouts: S3Timeouts;
+
   constructor(opts: S3BlobStoreOptions) {
     this.bucket = opts.bucket;
+    this.timeouts = resolveS3Timeouts(opts.timeoutProfile ?? "worker", opts.timeouts);
+    const t = this.timeouts;
     this.#presignChecksum = opts.presignChecksum ?? true;
     this.#partSize = opts.partSize ?? 16 * 1024 * 1024;
     this.#now = opts.now ?? (() => new Date());
@@ -82,6 +143,14 @@ export class S3BlobStore implements BlobStore {
         // which breaks them; S3-compatible stores also vary in checksum support.
         requestChecksumCalculation: "WHEN_REQUIRED",
         responseChecksumValidation: "WHEN_REQUIRED",
+        maxAttempts: t.maxAttempts,
+        requestHandler: {
+          connectionTimeout: t.connectionTimeoutMs,
+          requestTimeout: t.requestTimeoutMs,
+          // Without it, an exceeded requestTimeout only logs a warning.
+          throwOnRequestTimeout: true,
+          socketTimeout: t.socketTimeoutMs,
+        },
       });
   }
 
