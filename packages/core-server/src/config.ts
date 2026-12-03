@@ -49,8 +49,14 @@ const EnvSchema = z.object({
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
   /** Overrides limits.maxSyncParseBytes (bytes of canonical JSON). */
   MAX_SYNC_PARSE_BYTES: z.coerce.number().int().positive().optional(),
+  /** Overrides limits.maxDecompressedBytes (decompressed upload cap, bytes). */
+  MAX_DECOMPRESSED_BYTES: z.coerce.number().int().positive().optional(),
   // Worker
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
+  /** trace.process jobs at once. Default: WORKER_CONCURRENCY. */
+  WORKER_PROCESS_CONCURRENCY: z.coerce.number().int().min(1).max(32).optional(),
+  /** export.build jobs at once. Default: half of WORKER_CONCURRENCY, at least 1. */
+  WORKER_EXPORT_CONCURRENCY: z.coerce.number().int().min(1).max(32).optional(),
 });
 
 export interface AppConfig {
@@ -65,7 +71,13 @@ export interface AppConfig {
     forcePathStyle: boolean;
     presignChecksum: boolean;
   };
+  /** WORKER_CONCURRENCY: the base the per-queue defaults below derive from. */
   workerConcurrency: number;
+  /**
+   * Jobs each worker replica runs at once for the memory-heavy queues
+   * (docs/plans/BETA_READINESS_PLAN.md §C5). Every other queue runs a fixed number.
+   */
+  worker: { processConcurrency: number; exportConcurrency: number };
   service: ServiceConfig;
 }
 
@@ -90,12 +102,23 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       presignChecksum: e.S3_PRESIGN_CHECKSUM,
     },
     workerConcurrency: e.WORKER_CONCURRENCY,
+    worker: {
+      processConcurrency: e.WORKER_PROCESS_CONCURRENCY ?? e.WORKER_CONCURRENCY,
+      exportConcurrency:
+        e.WORKER_EXPORT_CONCURRENCY ?? Math.max(1, Math.floor(e.WORKER_CONCURRENCY / 2)),
+    },
     service: serviceConfig({
       appUrl: e.APP_URL.replace(/\/$/, ""),
       githubToken: e.GITHUB_TOKEN ?? null,
       secretBox: e.SECRETS_ENCRYPTION_KEY ? createSecretBox(e.SECRETS_ENCRYPTION_KEY) : null,
-      limits:
-        e.MAX_SYNC_PARSE_BYTES === undefined ? {} : { maxSyncParseBytes: e.MAX_SYNC_PARSE_BYTES },
+      limits: {
+        ...(e.MAX_SYNC_PARSE_BYTES === undefined
+          ? {}
+          : { maxSyncParseBytes: e.MAX_SYNC_PARSE_BYTES }),
+        ...(e.MAX_DECOMPRESSED_BYTES === undefined
+          ? {}
+          : { maxDecompressedBytes: e.MAX_DECOMPRESSED_BYTES }),
+      },
     }),
   };
 }
