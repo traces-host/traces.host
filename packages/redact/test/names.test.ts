@@ -85,28 +85,72 @@ describe("MCP server names", () => {
 });
 
 describe("private MCP server terms", () => {
-  it("lists the spellings to redact across the trace", () => {
-    expect(privateServerTerms("megabank-internal")).toEqual([
-      "megabank-internal",
-      "megabank_internal",
-    ]);
-    expect(privateServerTerms("claude_ai_Megabank_Ledger")).toEqual([
-      "claude_ai_Megabank_Ledger",
-      "claude-ai-Megabank-Ledger",
-      "Megabank_Ledger",
-      "Megabank-Ledger",
-      "Megabank Ledger",
-    ]);
-    expect(privateServerTerms("plugin_quillfeather_tools")).toEqual([
-      "plugin_quillfeather_tools",
-      "plugin-quillfeather-tools",
+  const lower = (s: string) => new Set(privateServerTerms(s).map((v) => v.toLowerCase()));
+
+  it("lists every spelling to redact across the trace", () => {
+    expect(lower("megabank-internal")).toEqual(
+      new Set(["megabank-internal", "megabank_internal", "megabank internal", "megabankinternal"]),
+    );
+    expect(lower("MegabankInternal")).toEqual(
+      new Set(["megabank-internal", "megabank_internal", "megabank internal", "megabankinternal"]),
+    );
+    const connector = lower("claude_ai_Megabank_Ledger");
+    for (const v of ["megabank_ledger", "megabank-ledger", "megabank ledger", "megabankledger"])
+      expect(connector.has(v), v).toBe(true);
+    const plugin = lower("plugin_quillfeather_tools");
+    for (const v of [
       "quillfeather_tools",
-      "quillfeather-tools",
+      "quillfeather tools",
+      "quillfeathertools",
       "quillfeather",
-    ]);
-    // Generic, common or technical names identify no one.
-    expect(privateServerTerms("notes")).toEqual([]);
-    expect(privateServerTerms("postgres-local")).toEqual([]);
+    ])
+      expect(plugin.has(v), v).toBe(true);
+  });
+
+  it("never registers a common word or tool name trace-wide", () => {
+    for (const s of [
+      "notes",
+      "postgres-local",
+      "context",
+      "ref",
+      "browser",
+      "magic",
+      "ledger",
+      "browser-tools",
+      "xcodebuild",
+      "semgrep",
+      "unity",
+      "blender",
+      "docs-search",
+      "claude_ai_Ledger",
+      "plugin_magic_tools",
+    ])
+      expect(privateServerTerms(s), s).toEqual([]);
+  });
+
+  it("knows well-known public servers and their -mcp spellings", () => {
+    for (const s of [
+      "ref",
+      "context",
+      "browser",
+      "magic",
+      "shadcn",
+      "serena",
+      "xcodebuild",
+      "XcodeBuildMCP",
+      "mermaid",
+      "semgrep",
+      "snyk",
+      "unity",
+      "blender",
+      "posthog",
+      "playwright-mcp",
+      "mcp-server-git",
+      "desktop-commander",
+      "deepwiki",
+    ])
+      expect(isPublicMcpServer(s), s).toBe(true);
+    expect(isPublicMcpServer("megabank-mcp")).toBe(false);
   });
 });
 

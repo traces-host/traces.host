@@ -613,6 +613,85 @@ export const PII_GENERATORS: Record<string, Gen> = {
       },
     };
   },
+  // Names in other cases, other forms and other places (review before 0.4.0, §R16).
+  json_name_caps: (r) => {
+    const a = personName(r).toUpperCase();
+    return {
+      values: [a],
+      text: `{"id": ${r.int(1, 999)}, "cardholder_name": "${a}", "last4": "4242"}`,
+      command: "curl -s localhost:3000/api/payments/7",
+    };
+  },
+  csv_name_caps: (r) => {
+    const a = personName(r).toUpperCase();
+    return {
+      values: [a],
+      text: `ID,NAME,EMAIL\n${r.int(1, 99)},${a},${slug(a).toLowerCase()}@proton.me`,
+      command: "head -2 exports/CUSTOMERS.CSV",
+    };
+  },
+  psql_name_lower: (r) => {
+    const a = personName(r).toLowerCase();
+    return {
+      values: [a],
+      text: ` id |      full_name\n----+-----------------------\n  1 | ${a}\n(1 row)`,
+      command: "psql -c 'select id, full_name from customers limit 1'",
+    };
+  },
+  name_pair_prose: (r) => {
+    const [first, last] = personName(r).split(" ") as [string, string];
+    return {
+      values: [`${first} ${last}`, `${last} confirmed`, `${last}, ${first}`],
+      text: `{"id":${r.int(1, 99)},"first_name":"${first}","last_name":"${last}"}\n\nNote: ${first} ${last}'s account was flagged. ${last} confirmed by phone. Filed as ${last}, ${first}.`,
+      command: "curl -s localhost:3000/api/customers/7",
+    };
+  },
+  name_pair_elsewhere: (r) => {
+    const [first, last] = personName(r).split(" ") as [string, string];
+    return {
+      values: [`${first} ${last}`.toUpperCase(), `${first}\n${last}`],
+      text: `id,firstname,lastname\n1,${first},${last}\n\nSHIP TO: ${`${first} ${last}`.toUpperCase()}\nAttn:\n${first}\n${last}`,
+      command: "cat shipping.csv label.txt",
+    };
+  },
+  yaml_author: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: `---\ntitle: Retry budget\nauthor: ${a}\ndate: 2026-11-0${r.int(1, 9)}\n---\n`,
+      command: "head -5 docs/adr/0007-retries.md",
+    };
+  },
+  toml_authors: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: `[package]\nname = "falcon"\nversion = "0.1.0"\nauthors = ["${a} <${slug(a)}@proton.me>", "${b}"]`,
+      command: "cat Cargo.toml",
+    };
+  },
+  python_kwargs_name: (r) => {
+    const a = personName(r);
+    return {
+      values: [a],
+      text: "seed",
+      args: {
+        file_path: "tests/factories.py",
+        content: `user = UserFactory(name="${a}", email="${slug(a)}@proton.me")`,
+      },
+    };
+  },
+  sql_insert_names: (r) => {
+    const [a, b] = [personName(r), personName(r)];
+    return {
+      values: [a, b],
+      text: "seed",
+      args: {
+        file_path: "db/seed.sql",
+        content: `INSERT INTO customers (id, full_name, plan) VALUES\n  (1, '${a}', 'pro'),\n  (2, '${b}', 'starter');`,
+      },
+    };
+  },
   address: (r) => {
     const v = `${r.int(10, 9999)} ${r.pick(["Maple", "Oak", "Cedar", "Willow", "Lakeview", "Sunset"])} ${r.pick(["Street", "Avenue", "Road", "Drive", "Lane"])}`;
     return { values: [v], text: `Ship it to ${v}, Springfield, IL 62704` };
@@ -762,6 +841,46 @@ export const HINT_GENERATORS: Record<string, Gen> = {
   wsl_home_spaces: () => ({
     values: ["Zebulon Quarrington", "Quarrington"],
     text: 'ls "/mnt/c/Users/Zebulon Quarrington/OneDrive"',
+  }),
+  // Windows homes with a space and no separator after them, Cygwin and WSL UNC homes, and
+  // private MCP server names spelt with spaces or run together (review before 0.4.0).
+  windows_prompt_home: () => ({
+    values: ["Zebulon Quarrington", "Quarrington>"],
+    text: "PS C:\\Users\\Zebulon Quarrington> dir\n\n    Directory: C:\\Users\\Zebulon Quarrington",
+    command: "dir",
+  }),
+  windows_cmd_prompt: () => ({
+    values: ["Quarrington"],
+    text: "C:\\Users\\Zebulon Quarrington>echo %CD%",
+  }),
+  git_bash_pwd: () => ({
+    values: ["Zebulon Quarrington", "Quarrington"],
+    text: "/c/Users/Zebulon Quarrington\n",
+    command: "pwd",
+  }),
+  windows_home_prose: () => ({
+    values: ["Quarrington"],
+    text: "My home is C:\\Users\\Zebulon Quarrington, and the repo lives under it.",
+    where: "assistant",
+  }),
+  windows_home_running_prose: () => ({
+    values: ["Quarrington"],
+    text: "It was in C:\\Users\\Zebulon Quarrington and then I ran the build.",
+    where: "user",
+  }),
+  cygwin_home: () => ({
+    values: ["zquarrington"],
+    text: "$ cd /cygdrive/c/Users/zquarrington/src && make",
+  }),
+  wsl_unc_home: () => ({
+    values: ["zquarrington"],
+    text: "Opened \\\\wsl$\\Ubuntu\\home\\zquarrington\\proj and \\\\wsl.localhost\\Ubuntu\\home\\zquarrington",
+  }),
+  private_mcp_server_spellings: () => ({
+    values: ["quillfeather vault", "quillfeathervault", "quillfeather_vault"],
+    text: "Quillfeather Vault answered; QuillfeatherVault is up.",
+    toolName: "mcp__quillfeather-vault__get_secret",
+    args: { note: "ask QUILLFEATHER_VAULT", target: "Quillfeather Vault" },
   }),
   // Private MCP server names outside the tool name (§R17).
   private_mcp_server_in_args: () => ({

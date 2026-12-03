@@ -16,8 +16,12 @@ describe("titles", () => {
     expect(truncateTitle("please send it to a.b@fastmail.com today", 30)).toBe(
       "please send it to…",
     );
-    // A token longer than half the limit is cut where it stands.
-    expect(truncateTitle("x".repeat(40), 10)).toBe(`${"x".repeat(9)}…`);
+    // A token that doesn't fit is dropped, however long: never kept in part.
+    expect(truncateTitle("x".repeat(40), 10)).toBe("…");
+    expect(truncateTitle(`fix ${"y".repeat(40)}`, 10)).toBe("fix…");
+    expect(truncateTitle(`rotate it ${["gh", "p_"].join("")}${"A".repeat(36)} now`, 30)).toBe(
+      "rotate it…",
+    );
   });
 
   it("rebuilds a derived title from the redacted prompt (secret across the cut)", async () => {
@@ -60,6 +64,20 @@ describe("titles", () => {
     const r = await redactTrace(t, { hints: H, mode: "client" });
     expect(r.trace.title).not.toContain("quillon");
     expect(r.trace.title).not.toContain("proton.me");
+  });
+
+  it("drops an agent-set title's long last token instead of keeping part of it", async () => {
+    const tok = ghToken();
+    const title = `Use ${tok}${tok}${tok}${tok} for the deploy`;
+    const t = buildTrace({
+      agent: "claude-code",
+      agentVersion: "2.3.1",
+      parserVersion: "parsers@test",
+      messages: [user("hi")],
+      title: `${"word ".repeat(10)}${tok.repeat(8)}`,
+    });
+    expect(t.title).toBe(`${"word ".repeat(10).trimEnd()}…`);
+    expect(truncateTitle(title, 100)).toBe("Use…");
   });
 
   it("drops the partial last token of a title an older parser cut mid-token", async () => {

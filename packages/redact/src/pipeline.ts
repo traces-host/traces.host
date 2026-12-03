@@ -41,8 +41,14 @@ import {
 } from "./detect/names.js";
 import { commentSpans, entityToDetection, proseSpans } from "./detect/ner.js";
 import { wslWindowsHomes } from "./detect/paths.js";
-import { detectNameArgument, detectStructuredNames } from "./detect/structured-names.js";
-import { TraceTerms } from "./detect/trace-terms.js";
+import {
+  detectNameArgument,
+  detectStructuredNames,
+  type NameSink,
+  nameTraceTerms,
+  pairTraceTerms,
+} from "./detect/structured-names.js";
+import { type TraceTerm, TraceTerms } from "./detect/trace-terms.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
 import { resolveDetections } from "./resolve.js";
 import { type ScanContext, Scanner } from "./scan.js";
@@ -220,30 +226,44 @@ class Redactor {
   }
 
   /**
-   * Names of people in JSON fields, table columns and name-like arguments
-   * (docs/plans/PRODUCTION_READINESS_PLAN.md §R16). Multi-word names are also redacted
-   * everywhere else in the trace.
+   * Names of people in JSON fields, YAML and TOML values, keyword arguments, SQL inserts, table
+   * columns and name-like arguments (docs/plans/PRODUCTION_READINESS_PLAN.md §R16). Names that
+   * pass `nameTraceTerms` (and first and last names read from the same object or row) are also
+   * redacted everywhere else in the trace, in any case and across any whitespace.
    */
   private structuredNames(item: Item): void {
     if (item.ctx.numeric) return;
+    const term = (key: string): TraceTerm => ({
+      label: "PERSON",
+      category: "person",
+      rule: "structured-name",
+      key,
+      confidence: "medium",
+      priority: PRIORITY.person,
+    });
+    const sink: NameSink = {
+      name: (d, value, key) => {
+        // The uploader's own name (and any other identity hint) is already a hint everywhere.
+        if (d.category !== "person" || d.persona) return;
+        const terms = nameTraceTerms(value, key);
+        if (terms.length === 0) return;
+        const t = { ...term(d.key ?? value.toLowerCase()), label: d.label };
+        for (const v of terms) this.traceTerms.addName(v, t);
+        // A JSON-escaped literal (`Jos\u00e9 \u00c1lvarez`) also appears escaped elsewhere.
+        const raw = item.value.slice(d.start, d.end);
+        if (raw !== value) this.traceTerms.add(raw, t);
+      },
+      pair: (first, last) => {
+        if (this.hints.termFor(`${first} ${last}`)?.persona) return;
+        const t = term(`${first} ${last}`.toLowerCase().replace(/\s+/g, " "));
+        for (const v of pairTraceTerms(first, last)) this.traceTerms.addName(v, t);
+      },
+    };
     const found: Detection[] = [];
-    detectStructuredNames(item.value, this.hints, found);
+    detectStructuredNames(item.value, this.hints, found, sink);
     if (item.ctx.field === "tool_args" && item.ctx.argPath)
-      detectNameArgument(item.value, item.ctx.argPath, this.hints, found);
-    for (const d of found) {
-      item.dets.push(d);
-      const name = item.value.slice(d.start, d.end);
-      // The uploader's own name is already a hint everywhere.
-      if (d.category === "person" && !d.persona && /\s/.test(name) && !name.includes("\\"))
-        this.traceTerms.add(name, {
-          label: d.label,
-          category: d.category,
-          rule: "structured-name",
-          key: d.key ?? name.toLowerCase(),
-          confidence: "medium",
-          priority: d.priority,
-        });
-    }
+      detectNameArgument(item.value, item.ctx.argPath, this.hints, found, sink);
+    item.dets.push(...found);
   }
 
   /** Adds trace-wide term matches to an item (after pass 1, once every term is known). */

@@ -406,6 +406,84 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       "Name\tStatus\nweb\tRunning\napi\tStopped\n",
     ]),
   }),
+  // Review before 0.4.0: phrases under name keys, plain-word MCP servers, YAML, TOML, keyword
+  // arguments and SQL without people, Windows system folders before a prompt.
+  placeholder_phrases: (r) => {
+    const phrase = r.pick([
+      "Hello World",
+      "San Francisco",
+      "Getting Started",
+      "Rich Text",
+      "Material Icons",
+      "Roboto Mono",
+      "Stack Overflow",
+      "Hacker News",
+      "Breaking Change",
+      "Needs Repro",
+    ]);
+    return {
+      name: "placeholder phrases under name keys",
+      text: "ok",
+      toolName: "mcp__github__get_file_contents",
+      args: { old_string: `h1 = "${phrase}"`, new_string: 'h1 = "Hi"' },
+      result: JSON.stringify([{ name: phrase, labels: [{ name: phrase }] }, { title: phrase }]),
+    };
+  },
+  plain_word_mcp_servers: (r) => ({
+    name: "MCP servers named with plain words",
+    text: "ok",
+    toolName: r.pick([
+      "mcp__context__resolve",
+      "mcp__ref__ref_search_documentation",
+      "mcp__browser__navigate",
+      "mcp__magic__21st_magic_component_builder",
+      "mcp__shadcn__get_add_command_for_items",
+      "mcp__serena__find_symbol",
+      "mcp__xcodebuild__build_sim",
+      "mcp__mermaid__render",
+      "mcp__semgrep__semgrep_scan",
+      "mcp__snyk__snyk_code_scan",
+      "mcp__unity__run_tests",
+      "mcp__blender__get_scene_info",
+      "mcp__posthog__query-run",
+      "mcp__desktop-commander__read_file",
+    ]),
+    args: { q: "keep the context window small; the browser ref and magic numbers" },
+    result: "The context window, browser, ref, magic, serena and unity scene are fine.",
+  }),
+  yaml_toml_no_people: (r) => ({
+    name: "YAML and TOML without people",
+    text: "ok",
+    args: { command: "cat config" },
+    result: r.pick([
+      "name: CI\non: [push]\njobs:\n  test:\n    name: Build And Test\n    steps:\n      - name: Checkout Code\n      - name: Setup Node\n      - name: Run Tests\n      - name: Lighthouse CI",
+      "name: Deploy Preview\non:\n  pull_request:\njobs:\n  deploy:\n    environment:\n      name: Preview Env\n    steps:\n      - name: Upload Coverage\n        uses: codecov/codecov-action@v4",
+      '[package]\nname = "falcon-api"\nversion = "0.1.0"\nauthors = ["dependabot[bot]"]\n\n[[bin]]\nname = "server"',
+      '[tool.poetry]\nname = "falcon"\nauthors = ["Falcon Team <team@falcon.dev>"]\n',
+      "services:\n  web:\n    container_name: web\n    image: node:22\n  db:\n    image: postgres:16",
+    ]),
+  }),
+  kwargs_and_sql_no_people: (r) => ({
+    name: "keyword arguments and SQL without people",
+    text: "ok",
+    args: { command: "cat seed" },
+    result: r.pick([
+      'parser.add_argument("--name", default="Hello World")\napp = FastAPI(title="Falcon API")\nrun(name="Smoke Tests", retries=3)',
+      "INSERT INTO plans (id, name, price) VALUES (1, 'Pro Plan', 20), (2, 'Starter Plan', 0);",
+      "INSERT INTO events (id, kind, payload) VALUES (1, 'signup', '{\"ok\":true}');",
+      "INSERT INTO users (id, username, role) VALUES (1, 'admin', 'Admin User'), (2, 'ci-bot', 'System');",
+      'Task(name="Build Docker Image", owner="Platform Team")',
+    ]),
+  }),
+  windows_prompts: (r) => ({
+    name: "Windows prompts in system folders",
+    text: r.pick([
+      "PS C:\\Users\\Public> dir",
+      "C:\\Users\\Default>echo %CD%",
+      "C:\\Program Files\\Git>git --version",
+      "PS C:\\Windows\\System32> whoami",
+    ]),
+  }),
   storage_local: () => ({
     name: "js .local",
     text: "chrome.storage.local.get(['key']); this.local = true; settings.local.enabled",

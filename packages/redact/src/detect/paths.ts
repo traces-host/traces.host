@@ -14,23 +14,62 @@ import { BOT_EMAILS } from "./pii.js";
 const SEP = String.raw`(?:\/|\\\/|%2F)`;
 const WIN_SEP = String.raw`(?:\\\\|\\|\/)`;
 const SLASH = String.raw`(?:\/|\\\/)`;
+/** `\\wsl$\<distro>\home\` and `\\wsl.localhost\<distro>\home\` (also JSON-escaped, or with `/`). */
+const WSL_UNC = String.raw`(?:\\{2,4}|\/\/)wsl(?:\$|\.localhost)${WIN_SEP}[\w.-]{1,64}${WIN_SEP}home${WIN_SEP}`;
 /**
- * Home directories: `/Users/<x>`, `/home/<x>`, `/export/home/<x>`; Windows `C:\Users\<x>` (and
- * `Documents and Settings`), its WSL form `/mnt/c/Users/<x>` and its Git Bash form `/c/Users/<x>`
- * (docs/plans/PRODUCTION_READINESS_PLAN.md §R18). Group `win` marks the Windows forms, whose
- * folder names can contain spaces (see `windowsUserTail`).
+ * Home directories: `/Users/<x>`, `/home/<x>`, `/export/home/<x>`, a WSL distro's
+ * `\\wsl$\<distro>\home\<x>` seen from Windows; Windows `C:\Users\<x>` (and
+ * `Documents and Settings`), its WSL form `/mnt/c/Users/<x>`, its Git Bash form `/c/Users/<x>`
+ * and its Cygwin form `/cygdrive/c/Users/<x>` (docs/plans/PRODUCTION_READINESS_PLAN.md §R18).
+ * Group `win` marks the Windows forms, whose folder names can contain spaces (see
+ * `windowsUserTail`).
  */
 const HOME_RE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}_])(?:${SEP}(?:Users|home|export${SEP}home)${SEP}|(?<win>[A-Za-z]:${WIN_SEP}(?:Users|Documents and Settings)${WIN_SEP}|(?:${SLASH}mnt)?${SLASH}[A-Za-z]${SLASH}Users${SLASH}))(?<user>[\p{L}\p{N}][\p{L}\p{N}._-]{0,63})(?![\p{L}\p{N}._-]*[\p{L}\p{N}_-])`,
+  String.raw`(?<![\p{L}\p{N}_])(?:${WSL_UNC}|${SEP}(?:Users|home|export${SEP}home)${SEP}|(?<win>[A-Za-z]:${WIN_SEP}(?:Users|Documents and Settings)${WIN_SEP}|(?:${SLASH}mnt|${SLASH}cygdrive)?${SLASH}[A-Za-z]${SLASH}Users${SLASH}))(?<user>[\p{L}\p{N}][\p{L}\p{N}._-]{0,63})(?![\p{L}\p{N}._-]*[\p{L}\p{N}_-])`,
   "giu",
 );
 
 /**
- * The rest of a Windows user folder name with spaces (`C:\Users\Jane Doe\…`): up to three more
- * words, kept only when a path separator or a closing quote follows, so a sentence after a
- * bare `C:\Users\jane` isn't swallowed.
+ * More words of a Windows user folder name with spaces (`C:\Users\Jane Doe\…`), up to three,
+ * when a path separator, a closing quote or a prompt's `>` follows (`PS C:\Users\Jane Doe> dir`).
  */
-const WIN_USER_TAIL_RE = /^(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){1,3}(?=[\\/"'`])/u;
+const WIN_USER_TAIL_RE = /^(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){1,3}(?=[\\/"'`>])/u;
+/** One more word, then the end of the line or a `,`, `;` or `:` (`… is C:\Users\jane doe.`). */
+const WIN_USER_WORD_END_RE = /^ ([\p{L}\p{N}][\p{L}\p{N}'’-]*)(?=[ \t]*(?:[,;:.]|\r?\n|\\[nr]|$))/u;
+/** Capitalised words after a capitalised folder name in prose (`C:\Users\Jane Doe and then`). */
+const WIN_USER_TITLE_RE =
+  /^(?: \p{Lu}[\p{Ll}\p{M}'’-]+(?:-\p{Lu}[\p{Ll}\p{M}'’-]+)?){1,2}(?![\p{L}\p{N}_])/u;
+/** Capitalised words that start the sentence after a path rather than continue a name. */
+const NOT_NAME_TAIL = new Set(
+  "i a an the and or but so then and when if to in on at of for with from into is was are be has had have it its this that there these those we you he she they my your our his her their not no yes also now please here again too first instead only".split(
+    " ",
+  ),
+);
+
+/**
+ * The rest of a Windows user folder name with spaces after its first word, or "". Terminated
+ * forms (a separator, quote or `>` after up to three words) are taken as they are; at the end
+ * of a line or before `,;:.` one more word is taken unless it starts a sentence; in running prose
+ * only capitalised words after a capitalised first word are (a folder name is at most its own
+ * segment, so `C:\Users\jane and then I ran` keeps `and then I ran`).
+ */
+function windowsUserTail(text: string, end: number, first: string): string {
+  if (text[end] !== " ") return "";
+  const rest = text.slice(end, end + 200);
+  const tail = WIN_USER_TAIL_RE.exec(rest);
+  if (tail) return tail[0];
+  const word = WIN_USER_WORD_END_RE.exec(rest);
+  if (word && !NOT_NAME_TAIL.has(word[1]!.toLowerCase())) return word[0];
+  if (!/^\p{Lu}/u.test(first)) return "";
+  const title = WIN_USER_TITLE_RE.exec(rest);
+  if (!title) return "";
+  let out = "";
+  for (const w of title[0].split(" ").slice(1)) {
+    if (NOT_NAME_TAIL.has(w.toLowerCase())) break;
+    out += ` ${w}`;
+  }
+  return out;
+}
 
 export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "shared",
@@ -62,12 +101,10 @@ export function detectHomePaths(text: string, hints: CompiledHints, out: Detecti
     const raw = m.groups!.user!;
     let user = raw.replace(/\.+$/, "");
     let end = m.index + m[0].length - (raw.length - user.length);
-    if (m.groups!.win && user === raw && text[end] === " ") {
-      const tail = WIN_USER_TAIL_RE.exec(text.slice(end, end + 200));
-      if (tail) {
-        user += tail[0];
-        end += tail[0].length;
-      }
+    if (m.groups!.win && user === raw && !NON_USER_HOMES.has(user.toLowerCase())) {
+      const tail = windowsUserTail(text, end, user);
+      user += tail;
+      end += tail.length;
     }
     const lower = user.toLowerCase();
     if (NON_USER_HOMES.has(lower)) continue;
