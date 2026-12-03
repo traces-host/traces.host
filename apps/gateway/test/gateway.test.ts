@@ -1,6 +1,6 @@
 import type { UsageResponse } from "@traces-host/agent-protocol";
 import { schema } from "@traces-host/core-server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   anthropicMessageStart,
   anthropicSse,
@@ -944,9 +944,9 @@ describe("admission order (G4)", () => {
     okAnthropic();
     const first = slowBody();
     const firstRes = h.infer(inferBody(), { bodyStream: first.stream });
-    // The first request holds the user's only slot while its body trickles in.
-    await new Promise((r) => setTimeout(r, 10));
-    expect(h.gw.activeRequests()).toBe(1);
+    // The first request holds the user's only slot while its body trickles in. Wait for it to
+    // take the slot (loading the snapshot can take a while on a slow runner).
+    await vi.waitFor(() => expect(h.gw.activeRequests()).toBe(1), { timeout: 5_000 });
 
     const second = slowBody();
     const refused = await h.infer(inferBody(), { bodyStream: second.stream });
