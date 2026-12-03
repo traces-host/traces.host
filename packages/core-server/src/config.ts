@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_LIMITS, type Limits } from "./limits.js";
+import type { S3Timeouts } from "./storage/s3.js";
 import { createSecretBox, type SecretBox } from "./util/secret-box.js";
 
 /** Settings services need at runtime (subset of AppConfig, easy to build in tests). */
@@ -44,6 +45,14 @@ const EnvSchema = z.object({
   S3_FORCE_PATH_STYLE: bool.default(false),
   /** Sign x-amz-checksum-sha256 into upload URLs so the bucket verifies the body. Disable if the bucket rejects it. */
   S3_PRESIGN_CHECKSUM: bool.default(true),
+  /**
+   * Override the service's S3 timeout profile (storage/s3.ts S3_TIMEOUT_PROFILES; web and worker
+   * differ). Unset keeps the profile's value.
+   */
+  S3_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
+  S3_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
+  S3_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
+  S3_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).optional(),
   GITHUB_TOKEN: z.string().optional(),
   /** 32 bytes, base64 (openssl rand -base64 32). Required for inference admin and manual-redaction replay. */
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
@@ -64,17 +73,44 @@ export interface AppConfig {
     endpoint?: string;
     forcePathStyle: boolean;
     presignChecksum: boolean;
+    /** Env overrides of the service's timeout profile; unset keys keep the profile's. */
+    timeouts: Partial<S3Timeouts>;
   };
   workerConcurrency: number;
   service: ServiceConfig;
 }
 
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
+
+/**
+ * On Railway (`RAILWAY_ENVIRONMENT` or `RAILWAY_ENVIRONMENT_NAME` is set), `APP_URL` must be set and public: its silent
+ * `localhost` default would put localhost links into dataset cards and metadata
+ * (docs/plans/BETA_READINESS_PLAN.md §I11). Returns the problem, or null. apps/web has the same
+ * check for its own settings.
+ */
+export function deployedAppUrlProblem(env: Record<string, string | undefined>): string | null {
+  if (!env.RAILWAY_ENVIRONMENT?.trim() && !env.RAILWAY_ENVIRONMENT_NAME?.trim()) return null;
+  const raw = env.APP_URL?.trim();
+  if (!raw) return "must be set on Railway (the public origin, e.g. https://traces.host)";
+  let host: string;
+  try {
+    host = new URL(raw).hostname.toLowerCase();
+  } catch {
+    return null; // the schema reports the malformed URL
+  }
+  if (LOCAL_HOSTS.has(host) || host.endsWith(".localhost"))
+    return `must be the public origin on Railway, not ${host}`;
+  return null;
+}
+
 /** Parses and validates process env. Throws a readable error listing every bad variable. */
 export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
   const r = EnvSchema.safeParse(env);
-  if (!r.success) {
-    const lines = r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`);
-    throw new Error(`Invalid environment configuration:\n${lines.join("\n")}`);
+  const issues = r.success ? [] : r.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`);
+  const appUrlProblem = deployedAppUrlProblem(env);
+  if (appUrlProblem) issues.push(`  APP_URL: ${appUrlProblem}`);
+  if (!r.success || issues.length > 0) {
+    throw new Error(`Invalid environment configuration:\n${issues.join("\n")}`);
   }
   const e = r.data;
   return {
@@ -88,6 +124,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       endpoint: e.ENDPOINT,
       forcePathStyle: e.S3_FORCE_PATH_STYLE,
       presignChecksum: e.S3_PRESIGN_CHECKSUM,
+      timeouts: definedOnly<S3Timeouts>({
+        connectionTimeoutMs: e.S3_CONNECTION_TIMEOUT_MS,
+        requestTimeoutMs: e.S3_REQUEST_TIMEOUT_MS,
+        socketTimeoutMs: e.S3_SOCKET_TIMEOUT_MS,
+        maxAttempts: e.S3_MAX_ATTEMPTS,
+      }),
     },
     workerConcurrency: e.WORKER_CONCURRENCY,
     service: serviceConfig({
@@ -98,4 +140,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         e.MAX_SYNC_PARSE_BYTES === undefined ? {} : { maxSyncParseBytes: e.MAX_SYNC_PARSE_BYTES },
     }),
   };
+}
+
+/** Drops unset keys, so they don't override the profile's values. */
+function definedOnly<T extends object>(o: { [K in keyof T]: T[K] | undefined }): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 }

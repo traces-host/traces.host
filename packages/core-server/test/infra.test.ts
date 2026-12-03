@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import {
@@ -25,6 +27,7 @@ import {
   toApiError,
 } from "../src/index.js";
 import { blobKeys } from "../src/storage/blob-store.js";
+import { resolveS3Timeouts, S3_TIMEOUT_PROFILES } from "../src/storage/s3.js";
 import {
   createTestContext,
   createUser,
@@ -148,6 +151,81 @@ describe("cleanup", () => {
 });
 
 describe("storage", () => {
+  it("S3 timeouts: web is shorter than the worker, env overrides single values (§C13)", () => {
+    expect(S3_TIMEOUT_PROFILES.web).toEqual({
+      connectionTimeoutMs: 5_000,
+      requestTimeoutMs: 15_000,
+      socketTimeoutMs: 30_000,
+      maxAttempts: 3,
+    });
+    expect(S3_TIMEOUT_PROFILES.worker).toEqual({
+      ...S3_TIMEOUT_PROFILES.web,
+      requestTimeoutMs: 60_000,
+    });
+    expect(resolveS3Timeouts("web", { requestTimeoutMs: 20_000, maxAttempts: undefined })).toEqual({
+      ...S3_TIMEOUT_PROFILES.web,
+      requestTimeoutMs: 20_000,
+    });
+    const opts = { bucket: "b", accessKeyId: "a", secretAccessKey: "s", region: "auto" };
+    expect(new S3BlobStore(opts).timeouts).toEqual(S3_TIMEOUT_PROFILES.worker);
+    expect(new S3BlobStore({ ...opts, timeoutProfile: "web" }).timeouts).toEqual(
+      S3_TIMEOUT_PROFILES.web,
+    );
+
+    const env = {
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+    };
+    expect(loadConfig(env).s3.timeouts).toEqual({});
+    expect(
+      loadConfig({
+        ...env,
+        S3_CONNECTION_TIMEOUT_MS: "1000",
+        S3_REQUEST_TIMEOUT_MS: "2000",
+        S3_SOCKET_TIMEOUT_MS: "3000",
+        S3_MAX_ATTEMPTS: "5",
+      }).s3.timeouts,
+    ).toEqual({
+      connectionTimeoutMs: 1000,
+      requestTimeoutMs: 2000,
+      socketTimeoutMs: 3000,
+      maxAttempts: 5,
+    });
+    expect(() => loadConfig({ ...env, S3_REQUEST_TIMEOUT_MS: "0" })).toThrow(
+      /S3_REQUEST_TIMEOUT_MS/,
+    );
+  });
+
+  it("S3 store gives up on a bucket that never answers, after maxAttempts (§C13)", async () => {
+    // A local server that accepts every request and never responds.
+    let requests = 0;
+    const server = createServer(() => {
+      requests++;
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const store = new S3BlobStore({
+        bucket: "b",
+        accessKeyId: "a",
+        secretAccessKey: "s",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        forcePathStyle: true,
+        timeouts: { requestTimeoutMs: 150, maxAttempts: 2 },
+      });
+      const started = Date.now();
+      await expect(store.getBytes("k")).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(requests).toBe(2);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it("S3 presigned PUT signs content-length and checksum; GET sets the filename", async () => {
     const store = new S3BlobStore({
       bucket: "b",
@@ -323,6 +401,36 @@ describe("misc", () => {
     });
     expect(c.service.appUrl).toBe("https://traces.host");
     expect(c.service.limits.maxUploadBytes).toBe(50 * 1024 * 1024);
+  });
+
+  it("config requires a public APP_URL on Railway (§I11)", () => {
+    const env = {
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+    };
+    // Off Railway (local, CI, tests) the localhost default still applies.
+    expect(loadConfig(env).service.appUrl).toBe("http://localhost:3000");
+    expect(loadConfig({ ...env, APP_URL: "http://localhost:3000" }).service.appUrl).toBe(
+      "http://localhost:3000",
+    );
+    const railway = { ...env, RAILWAY_ENVIRONMENT: "production" };
+    expect(() => loadConfig(railway)).toThrow(/APP_URL: must be set on Railway/);
+    expect(() => loadConfig({ ...railway, APP_URL: "http://localhost:3000" })).toThrow(
+      /APP_URL: must be the public origin on Railway, not localhost/,
+    );
+    expect(() => loadConfig({ ...railway, APP_URL: "http://127.0.0.1:8080" })).toThrow(/APP_URL/);
+    expect(() =>
+      loadConfig({ ...env, RAILWAY_ENVIRONMENT_NAME: "staging", APP_URL: "http://[::1]:3000" }),
+    ).toThrow(/APP_URL/);
+    expect(loadConfig({ ...railway, APP_URL: "https://traces.host/" }).service.appUrl).toBe(
+      "https://traces.host",
+    );
+    // Reported together with schema errors.
+    expect(() => loadConfig({ RAILWAY_ENVIRONMENT: "staging" })).toThrow(
+      /DATABASE_URL[\s\S]*APP_URL: must be set/,
+    );
   });
 
   it("chunks text near the target size", () => {
