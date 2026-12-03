@@ -7,14 +7,32 @@ import type { IssueRow } from "./db/schema.js";
 
 export const ALERT_TIMEOUT_MS = 5_000;
 
-/** Neutralises mentions and Slack control sequences in issue text. */
+const MAX_FIELD_CHARS = 300;
+
+/**
+ * Neutralises mentions and Slack control sequences: `&`, `<` and `>` become entities (Slack
+ * would read `<!channel>` or `<url|text>`), and `@` gets a zero-width space after it (Discord).
+ * Enough for text we set (service names); reporter text goes through `code()`.
+ */
 function plain(s: string): string {
   return s
+    .slice(0, MAX_FIELD_CHARS)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/@/g, "@​")
-    .slice(0, 300);
+    .replace(/@/g, "@​");
+}
+
+/**
+ * Text a reporter controls (titles, culprits, releases; anyone can send some through
+ * `POST /api/errors/client`), as inline code so neither Discord nor Slack renders Markdown in
+ * it: a masked link like `[click](https://evil)` would otherwise show in the ops channel as a
+ * link with innocent text. A backtick would close the span, so it becomes `'`; a newline would
+ * end it, so whitespace runs become one space. `plain()` still applies inside.
+ */
+export function code(s: string): string {
+  const text = plain(s.replace(/`/g, "'").replace(/\s+/g, " ").trim());
+  return text ? `\`${text}\`` : "(empty)";
 }
 
 export function alertText(
@@ -25,10 +43,10 @@ export function alertText(
 ): string {
   const head = kind === "new" ? "New error" : "Regression (was resolved)";
   const lines = [
-    `${head} in ${plain(issue.service)}${release ? ` (release ${plain(release)})` : ""}`,
-    plain(issue.title),
+    `${head} in ${plain(issue.service)}${release ? ` (release ${code(release)})` : ""}`,
+    code(issue.title),
   ];
-  if (issue.culprit) lines.push(plain(issue.culprit));
+  if (issue.culprit) lines.push(code(issue.culprit));
   if (publicUrl) lines.push(`${publicUrl}/issues/${issue.id}`);
   return lines.join("\n");
 }

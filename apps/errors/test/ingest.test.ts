@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { code } from "../src/alerts.js";
 import { alertsSent, events, issues } from "../src/db/schema.js";
 import { fingerprint, normalizeFile, normalizeMessage } from "../src/fingerprint.js";
 import { errorEvent, type Harness, harness, KEYS, WEBHOOK } from "./helpers.js";
@@ -173,7 +174,7 @@ describe("grouping", () => {
     expect(h.calls.map((c) => c.url)).toEqual([WEBHOOK]);
     const body = JSON.parse(h.calls[0]!.body);
     expect(body.content).toBe(body.text);
-    expect(body.text).toContain("New error in web (release abc123)");
+    expect(body.text).toContain("New error in web (release `abc123`)");
     expect(body.text).toContain("TypeError: boom");
     expect(body.text).toContain("https://errors.test/issues/");
     expect(body.allowed_mentions).toEqual({ parse: [] });
@@ -187,7 +188,7 @@ describe("grouping", () => {
     await h.app.idle();
     expect(h.calls).toHaveLength(2);
     expect(JSON.parse(h.calls[1]!.body).text).toContain(
-      "Regression (was resolved) in web (release v2)",
+      "Regression (was resolved) in web (release `v2`)",
     );
     const [reopened] = await allIssues(h);
     expect(reopened).toMatchObject({ status: "unresolved", resolvedAt: null, eventCount: 4 });
@@ -218,6 +219,41 @@ describe("grouping", () => {
     await h.ingest([errorEvent()]);
     await h.app.idle();
     expect(h.calls).toHaveLength(0);
+  });
+
+  it("renders reporter text as inline code, so Markdown links can't render", async () => {
+    h = await harness();
+    await h.ingest([
+      errorEvent({
+        message: "[Reset your password](https://evil.test/login) `x`\n**now**",
+        fn: "[docs](<https://evil.test>)",
+        release: "v1`)[x](https://evil.test",
+      }),
+    ]);
+    await h.app.idle();
+    const body = JSON.parse(h.calls[0]!.body) as { content: string; text: string };
+    expect(body.content).toBe(body.text);
+    const lines = body.text.split("\n");
+    // Header, title, culprit, link: nothing a reporter sent added a line.
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toBe("New error in web (release `v1')[x](https://evil.test`)");
+    expect(lines[1]).toBe("`TypeError: [Reset your password](https://evil.test/login) 'x'`");
+    expect(lines[2]).toMatch(/^`\[docs\]\(&lt;https:\/\/evil\.test&gt;\) \(.*\)`$/);
+    // Every reporter-controlled field is one backtick-delimited span with none inside.
+    for (const line of lines.slice(1, 3)) {
+      expect(line.startsWith("`") && line.endsWith("`")).toBe(true);
+      expect(line.slice(1, -1)).not.toContain("`");
+    }
+  });
+});
+
+describe("alert text", () => {
+  it("wraps reporter text in one inline-code span", () => {
+    expect(code("[a](https://evil.test)\n\t**b**")).toBe("`[a](https://evil.test) **b**`");
+    expect(code("``x``")).toBe("`''x''`");
+    expect(code("@here <!channel> & co")).toBe("`@\u200bhere &lt;!channel&gt; &amp; co`");
+    expect(code(" \n ")).toBe("(empty)");
+    expect(code("y".repeat(500))).toBe(`\`${"y".repeat(300)}\``);
   });
 });
 
