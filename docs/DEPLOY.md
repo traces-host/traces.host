@@ -124,8 +124,8 @@ backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
 | `LOG_LEVEL`                                                          | web, worker, gateway | `info`                                     |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`     | web                  | `/sign-in`, `/sign-up`                     |
 | `CLERK_DEVICE_GRANT`                                                 | web                  | `false`                                    |
-| `MIN_CLI_VERSION`                                                    | web                  | `0.2.1`                                    |
-| `MIN_REDACTOR_VERSION`                                               | web                  | `0.1.0`                                    |
+| `MIN_CLI_VERSION`                                                    | web                  | `0.4.0`                                    |
+| `MIN_REDACTOR_VERSION`                                               | web                  | `0.3.0`                                    |
 | `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.1.0` (one constant in the file)         |
 | `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
 | `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |

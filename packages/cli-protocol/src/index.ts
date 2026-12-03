@@ -18,8 +18,12 @@ export const PROTOCOL_VERSION = 1;
 /** The CLI subcommand that serves the protocol: `traces rpc [--api <url>]`. */
 export const RPC_SUBCOMMAND = "rpc";
 
-/** The first CLI release that serves `traces rpc` (for "please update" messages). */
-export const MIN_CLI_VERSION = "0.3.0";
+/**
+ * The oldest CLI Traces Code accepts. `traces rpc` first shipped in 0.3.0; 0.4.0 is the first that
+ * reports and enforces the name detector for publishing (`PrepareResult.nerRequiredForPublish`),
+ * which Traces Code would otherwise read as "not required".
+ */
+export const MIN_CLI_VERSION = "0.4.0";
 
 /** The longest line either side accepts, in bytes. */
 export const MAX_LINE_BYTES = 1024 * 1024;

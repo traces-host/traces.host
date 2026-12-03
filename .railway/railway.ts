@@ -208,8 +208,10 @@ export default defineRailway(() => {
       NEXT_PUBLIC_CLERK_SIGN_IN_URL: "/sign-in",
       NEXT_PUBLIC_CLERK_SIGN_UP_URL: "/sign-up",
       CLERK_DEVICE_GRANT: "false",
-      MIN_CLI_VERSION: "0.2.1",
-      MIN_REDACTOR_VERSION: "0.1.0",
+      // Raise only after npm's `latest` shows the version (AGENTS.md §5). 0.4.0 enforces the name
+      // detector for publishing; redact@0.3.0 is the redactor it ships.
+      MIN_CLI_VERSION: "0.4.0",
+      MIN_REDACTOR_VERSION: "0.3.0",
       ADMIN_GITHUB_IDS: preserve(),
       TRUSTED_PROXY_HOPS: "1",
       // Inference gateway tokens (docs/plans/AGENT_PLAN.md §3). Same secret as the gateway's.

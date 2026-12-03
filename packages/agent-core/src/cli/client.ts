@@ -1,3 +1,4 @@
+import { compareSemver, isSemver } from "@traces-host/agent-protocol";
 import {
   type AuthPromptParams,
   type InitializeResult,
@@ -144,7 +145,12 @@ export class TracesCli {
     void this.#read();
   }
 
-  /** Starts the session: `initialize`, checking that both sides speak the same protocol. */
+  /**
+   * Starts the session: `initialize`, checking that both sides speak the same protocol and that the
+   * CLI is at least `MIN_CLI_VERSION`. An older CLI would leave fields Traces Code relies on unset
+   * (`nerRequiredForPublish` reads as false), so it is refused rather than half-supported. A
+   * version that isn't semver (a local build) is accepted; the server's own minimum still applies.
+   */
   static async connect(
     opts: TracesCliOptions,
   ): Promise<{ cli: TracesCli; info: InitializeResult }> {
@@ -154,6 +160,8 @@ export class TracesCli {
         protocolVersion: PROTOCOL_VERSION,
         client: opts.client,
       });
+      if (isSemver(info.cliVersion) && compareSemver(info.cliVersion, MIN_CLI_VERSION) < 0)
+        throw new CliOutdatedError(`it is ${info.cliVersion}`);
       return { cli, info };
     } catch (err) {
       await cli.close();

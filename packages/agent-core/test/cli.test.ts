@@ -1,5 +1,5 @@
 import type { PrepareResult, ProgressParams } from "@traces-host/cli-protocol";
-import { PROTOCOL_VERSION, RPC_ERROR } from "@traces-host/cli-protocol";
+import { MIN_CLI_VERSION, PROTOCOL_VERSION, RPC_ERROR } from "@traces-host/cli-protocol";
 import { describe, expect, it } from "vitest";
 import {
   CliExitedError,
@@ -29,6 +29,7 @@ type Req = { id?: number; method: string; params?: Record<string, unknown> };
 class FakeCli implements LineTransport {
   sent: Req[] = [];
   closed = false;
+  cliVersion = MIN_CLI_VERSION;
   stderr: string[] = [];
   #queue: string[] = [];
   #wake: (() => void) | null = null;
@@ -42,7 +43,7 @@ class FakeCli implements LineTransport {
     const req = JSON.parse(line) as Req;
     this.sent.push(req);
     if (req.method === "initialize" && req.id !== undefined) {
-      this.reply(req.id, { protocolVersion: PROTOCOL_VERSION, cliVersion: "0.3.0" });
+      this.reply(req.id, { protocolVersion: PROTOCOL_VERSION, cliVersion: this.cliVersion });
       return;
     }
     if (req.method === "shutdown" && req.id !== undefined) {
@@ -133,7 +134,7 @@ describe("TracesCli", () => {
       return undefined;
     });
     const { cli, info } = await TracesCli.connect({ transport: fake, client });
-    expect(info.cliVersion).toBe("0.3.0");
+    expect(info.cliVersion).toBe(MIN_CLI_VERSION);
     expect(fake.sent[0]).toMatchObject({
       method: "initialize",
       params: { protocolVersion: PROTOCOL_VERSION, client },
@@ -212,6 +213,24 @@ describe("TracesCli", () => {
     const err = await TracesCli.connect({ transport: mismatch, client }).catch((e) => e);
     expect(err).toBeInstanceOf(CliOutdatedError);
     expect(err.message).toMatch(/npm install -g @traces-host\/cli@latest/);
+  });
+
+  it("refuses a CLI below MIN_CLI_VERSION and accepts newer or non-semver builds", async () => {
+    const old = new FakeCli();
+    old.cliVersion = "0.3.0";
+    const err = await TracesCli.connect({ transport: old, client }).catch((e) => e);
+    expect(err).toBeInstanceOf(CliOutdatedError);
+    expect(err.message).toContain(`needs ${MIN_CLI_VERSION} or newer`);
+    expect(err.message).toContain("it is 0.3.0");
+    expect(old.closed).toBe(true);
+
+    for (const v of [MIN_CLI_VERSION, "9.0.0", "dev"]) {
+      const ok = new FakeCli();
+      ok.cliVersion = v;
+      const { cli, info } = await TracesCli.connect({ transport: ok, client });
+      expect(info.cliVersion).toBe(v);
+      await cli.close();
+    }
   });
 });
 
