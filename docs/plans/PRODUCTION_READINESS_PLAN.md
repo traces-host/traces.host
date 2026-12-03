@@ -322,6 +322,8 @@ plus:
 | Version gates in production | `MIN_CLI_VERSION` 0.2.1, `MIN_REDACTOR_VERSION` 0.1.0, `MIN_AGENT_VERSION` 0.1.0 |
 | Unset | `ERRORS_ALERT_WEBHOOK_URL`, `ERRORS_EVENT_RETENTION_DAYS`, every `DB_*`, `OFFSITE_*`, `BACKUP_*`, `CLERK_OAUTH_CLIENT_ID` (so OAuth tokens are refused; device-flow API keys work) |
 | Inference enabled | Unknown (stored in the database); the gateway has had no traffic since its 22:15 deploy |
+| Clerk webhook | **`CLERK_WEBHOOK_SIGNING_SECRET` is unset on production web** and the logs show no `/api/webhooks/clerk` traffic: the webhook was likely never created in Clerk. Every event would fail signature checks, so Clerk-side updates and `user.deleted` never reach the database. PR #68 (I11) makes the missing key fail `/api/health`, which would block web deploys |
+| Staging | The environment exists but has no deployments |
 
 ## Owner actions
 
@@ -332,7 +334,12 @@ Before inviting users, outside the repo:
    current plan, rely on the off-site job: create the off-site bucket (versioning on), set
    `OFFSITE_*`, pick `BACKUP_CRON_SCHEDULE`, run it once and `ops/backup/verify.mjs`. Doing both
    is best. Then one restore drill (`docs/RUNBOOK.md`).
-2. Escrow `SECRETS_ENCRYPTION_KEY`, `AGENT_TOKEN_SECRET`, the Clerk keys and the tracker secrets
+2. **Clerk webhook (before merging #68).** In the Clerk dashboard (production instance) add an
+   endpoint `https://traces.host/api/webhooks/clerk` subscribed to `user.created`,
+   `user.updated`, `user.deleted`; set its signing secret on web with
+   `railway variable set CLERK_WEBHOOK_SIGNING_SECRET --stdin --service web --environment production`.
+   Then send a test event from Clerk and check it returns 200.
+3. Escrow `SECRETS_ENCRYPTION_KEY`, `AGENT_TOKEN_SECRET`, the Clerk keys and the tracker secrets
    (a restore can't open sealed data without them).
 3. Pick the DB timeouts, W1/W2 limits and tracker values above.
 4. Branch protection on `main` (required CI), Dependabot alerts, the `release` environment with
