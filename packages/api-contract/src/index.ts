@@ -307,11 +307,33 @@ export const REPORT_REASONS = [
   "malicious",
   "other",
 ] as const;
+/** Longest contact address an anonymous reporter may leave (RFC 5321 path limit). */
+export const REPORT_CONTACT_MAX = 254;
 export const ReportRequest = z.object({
   reason: z.enum(REPORT_REASONS),
   details: z.string().max(2000).optional(),
+  /**
+   * Anonymous reports only: an email address where a moderator may reach the reporter. Ignored
+   * for signed-in reporters. Deleted once the report is resolved (docs/plans/BETA_READINESS_PLAN.md
+   * W8).
+   */
+  contact: z.string().trim().max(REPORT_CONTACT_MAX).pipe(z.email()).optional(),
+  /** Anonymous reports only: `formToken` from `GET /traces/:id/report`. */
+  formToken: z.string().max(200).optional(),
+  /** Left empty by people; a form field hidden from them (anonymous reports with it are refused). */
+  website: z.string().max(2000).optional(),
 });
 export type ReportRequest = z.infer<typeof ReportRequest>;
+
+/** `GET /traces/:id/report`: what an anonymous report must send back. */
+export const ReportFormResponse = z.object({
+  formToken: z.string(),
+  /** The token is refused before this many milliseconds have passed since it was issued. */
+  minDelayMs: z.number().int(),
+  /** The token expires this many milliseconds after it was issued. */
+  maxAgeMs: z.number().int(),
+});
+export type ReportFormResponse = z.infer<typeof ReportFormResponse>;
 
 // ---------- Collections ----------
 export const Visibility = z.enum(["public", "private"]);

@@ -908,11 +908,12 @@ export default function TermsPage() {
       <Section id="moderation" />
       <h3>Reporting</h3>
       <p>
-        Anyone signed in can report a trace with the <em>Report</em> button, choosing a reason such
-        as a personal information leak, a secret leak, low quality, spam or malicious content. A
-        leak report from the trace’s owner, or from an established user, quarantines the trace
-        immediately while we review it; other reports go to a review queue. Do not put more personal
-        data or secrets in a report than you need to.
+        Anyone can report a published trace with the <em>Report</em> button, with or without an
+        account, choosing a reason such as a personal information leak, a secret leak, low quality,
+        spam or malicious content. A leak report from the trace’s owner, or from an established
+        signed-in user, quarantines the trace immediately while we review it; other reports,
+        including every report filed without signing in, go to a review queue. Do not put more
+        personal data or secrets in a report than you need to.
       </p>
       <h3>What we may do</h3>
       <p>

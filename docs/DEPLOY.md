@@ -153,7 +153,7 @@ Railway, and apply leaves it alone.
 | `CLERK_OAUTH_CLIENT_ID`             | web     | only with the device grant (see Clerk). OAuth tokens from any other client are rejected, and all of them while it's unset; a wrong value locks out device-grant users |
 | `ADMIN_GITHUB_IDS`                  | web     | no                                         |
 | `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
-| `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
+| `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions, and web for reports without an account (unset → those answer 503). **Same value on all three.** |
 | `AGENT_TOKEN_SECRET`                | web, gateway | yes for the gateway; web answers 503 at token mint without it. **Same value on both.** |
 | `ERRORS_INGEST_KEY`                 | web, worker, gateway, backup | no; unset → that service reports nothing (a failed backup then only alerts through `BACKUP_ALERT_WEBHOOK_URL` and the logs). Its own key from `ERRORS_INGEST_KEYS` |
 | `ERRORS_CLIENT_INGEST_KEY`          | web     | no; unset → browser errors are not forwarded (`web-client` key) |

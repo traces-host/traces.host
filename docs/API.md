@@ -122,7 +122,8 @@ The `details.reason` values you can get:
 | DELETE | `/traces/:id/pending` | owner | Discard a pending update. |
 | PUT | `/traces/:id/vote` | required | Vote on a trace. |
 | DELETE | `/traces/:id/vote` | required | Remove your vote. |
-| POST | `/traces/:id/report` | required | Report a trace. |
+| GET | `/traces/:id/report` | none | A form token for reporting without an account. |
+| POST | `/traces/:id/report` | optional | Report a trace. |
 
 #### Searching
 
@@ -204,6 +205,8 @@ When you re-upload a published trace without publishing, the new version waits a
 **`PUT /traces/:id/vote`** takes `{ "value": 1 }` or `{ "value": -1 }` and returns `{ upvotes, downvotes, quality, myVote }`. You can only vote on published traces, not your own, and you need to meet the [voting rules](COLLECTIONS.md#voting-and-quality). **`DELETE /traces/:id/vote`** removes your vote and returns the same shape.
 
 **`POST /traces/:id/report`** takes `{ reason, details? }`. `reason` is one of `pii_leak`, `secret_leak`, `low_quality`, `spam`, `malicious` or `other`, and `details` is up to 2,000 characters. It returns `201 { id, status, quarantined }`. A leak report from the trace's owner, or from a user with reputation of 20 or more, quarantines the trace immediately. Reporting the same trace again for the same reason, while the first report is open, returns the existing report.
+
+You can report a published trace without signing in. First call **`GET /traces/:id/report`**, which returns `{ formToken, minDelayMs, maxAgeMs }`, then send the report with `formToken` added to the body between `minDelayMs` (3 seconds) and `maxAgeMs` (2 hours) after that call. A token that is missing, for another trace, too new or too old gets `400` with `details.reason` set to `form_token_invalid`, `form_too_fast` or `form_token_expired`. You may add `contact`, an email address of up to 254 characters where a moderator can reach you; it is deleted after the report is resolved. A report without an account never quarantines the trace: it goes to the moderation queue, where leak reports are reviewed first. Repeating it from the same connection for the same reason while it is open returns the existing report. Signed-in reports ignore `formToken` and `contact`.
 
 ### Collections
 
@@ -361,7 +364,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | --- | --- | --- |
 | Uploads | 60 per hour | 180 per hour |
 | Votes | 200 per day | 600 per day (shared with collection likes) |
-| Reports | 20 per day | 60 per day |
+| Reports | 20 per day | 60 per day (with or without an account) |
 | Exports built | 10 per hour | 30 per hour |
 | New collections | 30 per hour | |
 | Collection likes | 200 per day | shared with votes |
@@ -372,7 +375,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | Trace content (`GET /traces/:id/content`) | | 120 at once, then 2 per second; each full MiB of stored (compressed) trace sent counts as one more request |
 | Download conversions not made yet (`GET /traces/:id/download`) | | 20 per hour |
 
-Limits refill gradually rather than all at once: you can use the whole allowance in a burst, then it comes back a little at a time. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Searches and trace content are counted by each server separately, so with several servers running the effective limit can be higher. Downloading an export that was already built doesn't count against the export limit.
+Reports filed without an account can also be limited per IP address. Limits refill gradually rather than all at once: you can use the whole allowance in a burst, then it comes back a little at a time. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Searches and trace content are counted by each server separately, so with several servers running the effective limit can be higher. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

@@ -502,6 +502,17 @@ export const reports = pgTable(
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
     resolvedAt: ts("resolved_at"),
     resolutionNote: text("resolution_note"),
+    /**
+     * Anonymous reports only: the email address the reporter left, if any. Cleanup deletes it once
+     * the report is resolved, or after `limits.anonymousReportContactRetentionDays`.
+     */
+    reporterContact: text("reporter_contact"),
+    /**
+     * Anonymous reports only: HMAC-SHA256 of the reporter's IP address under a key derived from
+     * SECRETS_ENCRYPTION_KEY (never the address itself). Groups repeat reports from one
+     * connection; cleanup deletes it with the contact.
+     */
+    reporterIpHash: text("reporter_ip_hash"),
     createdAt: createdAt(),
   },
   (t) => [

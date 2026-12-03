@@ -131,6 +131,133 @@ describe("reports & moderation", () => {
   });
 });
 
+describe("anonymous reports", () => {
+  const source = { ipHash: "a".repeat(64) };
+
+  it("never quarantine, dedupe per connection and store the contact", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const r = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "secret_leak", details: "key in turn 2", contact: "leaked@example.com" },
+      source,
+    );
+    expect(r.quarantined).toBe(false);
+    expect(r.report).toMatchObject({
+      status: "open",
+      reporterId: null,
+      reporterContact: "leaked@example.com",
+      reporterIpHash: source.ipHash,
+    });
+    expect((await t.services.traces.get(tr.traceId, null)).trace.status).toBe("published");
+    // Same connection, trace and reason while pending: the first report comes back.
+    const dup = await m.createAnonymousReport(tr.traceId, { reason: "secret_leak" }, source);
+    expect(dup.report.id).toBe(r.report.id);
+    // Another connection files its own report.
+    const other = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "secret_leak" },
+      { ipHash: "b".repeat(64) },
+    );
+    expect(other.report.id).not.toBe(r.report.id);
+    expect(await t.db.select().from(schema.reports)).toHaveLength(2);
+  });
+
+  it("can't reach drafts or removed traces", async () => {
+    const m = t.services.moderation;
+    const draft = await uploadTrace(t, jmarlow.id, makeTrace());
+    await expect(
+      m.createAnonymousReport(draft.traceId, { reason: "pii_leak" }, source),
+    ).rejects.toMatchObject({ code: "not_found" });
+    const pub = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await m.remove(pub.traceId, as(admin), "pii");
+    await expect(
+      m.createAnonymousReport(pub.traceId, { reason: "pii_leak" }, source),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("signed-in reports ignore a contact address", async () => {
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const u = await createUser(t, "someone");
+    const r = await t.services.moderation.createReport(tr.traceId, as(u), {
+      reason: "spam",
+      contact: "someone@example.com",
+    });
+    expect(r.report.reporterContact).toBeNull();
+    expect(r.report.reporterIpHash).toBeNull();
+  });
+
+  it("leak reports sort first in the pending queue only", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const u = await createUser(t, "u1");
+    await m.createReport(tr.traceId, as(u), { reason: "spam" });
+    t.clock.advance(1000);
+    await m.createAnonymousReport(tr.traceId, { reason: "pii_leak" }, source);
+    t.clock.advance(1000);
+    await m.createReport(tr.traceId, as(u), { reason: "low_quality" });
+    const pending = await m.listReports(as(admin));
+    expect(pending.map((r) => r.reason)).toEqual(["pii_leak", "low_quality", "spam"]);
+    for (const r of pending) await m.resolveReport(r.id, as(admin), "dismissed");
+    const resolved = await m.listReports(as(admin), { status: ["actioned", "dismissed"] });
+    expect(resolved.map((r) => r.reason)).toEqual(["low_quality", "pii_leak", "spam"]);
+  });
+
+  it("cleanup deletes the contact and IP hash once resolved", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const open = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "pii_leak", contact: "a@example.com" },
+      source,
+    );
+    const done = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "other", contact: "b@example.com" },
+      source,
+    );
+    await m.resolveReport(done.report.id, as(admin), "actioned");
+    t.clock.advance(400 * 86_400_000);
+    expect((await t.services.cleanup.run()).anonymousReportContacts).toBe(1);
+    const rows = new Map((await t.db.select().from(schema.reports)).map((r) => [r.id, r]));
+    // No retention period set: an open report keeps its contact until it is resolved.
+    expect(rows.get(open.report.id)).toMatchObject({
+      reporterContact: "a@example.com",
+      reporterIpHash: source.ipHash,
+    });
+    expect(rows.get(done.report.id)).toMatchObject({ reporterContact: null, reporterIpHash: null });
+    expect((await t.services.cleanup.run()).anonymousReportContacts).toBe(0);
+  });
+});
+
+describe("anonymous report contact retention", () => {
+  it("deletes an open report's contact after the owner-set period", async () => {
+    const c = await createTestContext({ limits: { anonymousReportContactRetentionDays: 30 } });
+    try {
+      const owner = await createUser(c, "owner");
+      const tr = await uploadTrace(c, owner.id, makeTrace(), { publish: true });
+      const r = await c.services.moderation.createAnonymousReport(
+        tr.traceId,
+        { reason: "pii_leak", contact: "a@example.com" },
+        { ipHash: "c".repeat(64) },
+      );
+      c.clock.advance(29 * 86_400_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(0);
+      c.clock.advance(2 * 86_400_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(1);
+      const [row] = await c.db
+        .select()
+        .from(schema.reports)
+        .where(eq(schema.reports.id, r.report.id));
+      // The IP hash stays while the report is open (it groups repeat reports).
+      expect(row).toMatchObject({ status: "open", reporterContact: null });
+      expect(row?.reporterIpHash).toBe("c".repeat(64));
+    } finally {
+      await c.close();
+    }
+  });
+});
+
 describe("admin views", () => {
   it("are admin-only", async () => {
     const m = t.services.moderation;

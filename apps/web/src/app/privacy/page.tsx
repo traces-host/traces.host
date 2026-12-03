@@ -1,3 +1,4 @@
+import { DEFAULT_LIMITS } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -32,6 +33,17 @@ const BACKUP_DELETED_FILES_RETENTION = "30 days";
 const OFFSITE_BACKUP_PROVIDER = null as string | null;
 /** How long each off-site copy is kept, as it reads after "kept": e.g. "for 30 days". */
 const OFFSITE_BACKUP_RETENTION = null as string | null;
+/**
+ * Days an open anonymous report keeps the reporter's contact address (owner-set in
+ * `limits.anonymousReportContactRetentionDays`; null = until the report is resolved).
+ */
+const REPORT_CONTACT_RETENTION_DAYS = DEFAULT_LIMITS.anonymousReportContactRetentionDays;
+/** Cleanup runs hourly: "Deleted within an hour after the report is resolved[, or …]". */
+const REPORT_CONTACT_KEPT = `Deleted within an hour after the report is resolved${
+  REPORT_CONTACT_RETENTION_DAYS === null
+    ? ""
+    : `, or ${REPORT_CONTACT_RETENTION_DAYS} days after you sent it if it is still open by then`
+}`;
 
 const SECTIONS = [
   ["who-we-are", "Who we are"],
@@ -129,7 +141,9 @@ export default function PrivacyPage() {
         <li>
           You sign in with GitHub through our authentication provider, Clerk. We keep your GitHub
           id, username, display name, avatar URL and GitHub account creation date.{" "}
-          <strong>We do not store your email address</strong>; Clerk does.
+          <strong>We do not store your account’s email address</strong>; Clerk does. If you report a
+          trace without signing in, you may leave an email address so that we can reach you; we
+          delete it within an hour after the report is resolved.
         </li>
         <li>
           The CLI reads your coding-agent sessions and redacts them <strong>on your machine</strong>
@@ -246,9 +260,9 @@ export default function PrivacyPage() {
         </tbody>
       </table>
       <p>
-        <strong>We do not store your email address.</strong> Clerk holds it as part of your sign-in
-        account. traces.host does not send you emails. We never receive your GitHub password, and
-        signing in does not give us access to your private repositories.
+        <strong>We do not store your account’s email address.</strong> Clerk holds it as part of
+        your sign-in account. traces.host does not send you emails. We never receive your GitHub
+        password, and signing in does not give us access to your private repositories.
       </p>
 
       <h3 className="scroll-mt-24" id="content">
@@ -368,6 +382,24 @@ export default function PrivacyPage() {
             <td>Legitimate interests</td>
             <td>Indefinitely; anonymised if you delete your account</td>
           </tr>
+          <tr>
+            <td>
+              Reports filed without signing in: the trace, the reason, any details you write (up to
+              2,000 characters), status and resolution. No account is linked to them
+            </td>
+            <td>Moderation, removing leaked secrets and personal data, abuse prevention</td>
+            <td>Legitimate interests</td>
+            <td>Indefinitely</td>
+          </tr>
+          <tr>
+            <td>
+              The email address you leave with a report filed without signing in, if you leave one
+              (optional, up to 254 characters). Only admins see it; it is never published
+            </td>
+            <td>To ask you about the report or tell you what we did</td>
+            <td>Legitimate interests</td>
+            <td>{REPORT_CONTACT_KEPT}</td>
+          </tr>
         </tbody>
       </table>
 
@@ -389,6 +421,15 @@ export default function PrivacyPage() {
             <td>Rate limiting and abuse prevention on uploads, votes, reports, exports and more</td>
             <td>Legitimate interests</td>
             <td>Deleted after 7 days without activity on that record</td>
+          </tr>
+          <tr>
+            <td>
+              A keyed one-way hash of your IP address (not the address itself), stored with a report
+              you file without signing in
+            </td>
+            <td>To recognise repeated reports from the same connection and prevent abuse</td>
+            <td>Legitimate interests</td>
+            <td>Deleted within an hour after the report is resolved</td>
           </tr>
           <tr>
             <td>
@@ -909,11 +950,14 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Reporting a leak.</strong> Use the <em>Report</em> button on the trace and choose
-          “Personal information leak” or “Secret / credential leak”. A leak report from the trace’s
-          owner, or from a user with a reputation of at least 20, hides (quarantines) the trace
-          immediately while it is reviewed. Other reports go to a review queue. Reporting a leak in
-          your own trace is never treated as spam, though a trace that a moderator removes no longer
-          earns reputation from its votes.
+          “Personal information leak” or “Secret / credential leak”. You do not need an account:
+          anyone can report a published trace, and may leave an email address so that we can reach
+          them about it. A leak report from the trace’s owner, or from a signed-in user with a
+          reputation of at least 20, hides (quarantines) the trace immediately while it is reviewed.
+          Other reports, including every report filed without signing in, go to a review queue,
+          where leak reports are reviewed first. Reporting a leak in your own trace is never treated
+          as spam, though a trace that a moderator removes no longer earns reputation from its
+          votes.
         </li>
         <li>
           If you cannot use the Report button, or your request is about something other than a
@@ -1341,6 +1385,16 @@ export default function PrivacyPage() {
             </td>
           </tr>
           <tr>
+            <td>
+              Email address left with a report filed without signing in, and the hash of the
+              reporter’s IP address
+            </td>
+            <td>
+              {REPORT_CONTACT_KEPT}. The IP hash is deleted within an hour after the report is
+              resolved; the report itself is kept like other reports
+            </td>
+          </tr>
+          <tr>
             <td>Reports, the admin audit log and other users’ reputation entries</td>
             <td>
               Indefinitely, for moderation, abuse prevention and legal records. When you delete your
@@ -1489,9 +1543,9 @@ export default function PrivacyPage() {
       <p>
         No system is completely secure, and we cannot guarantee the security of your data. If a
         personal data breach is likely to affect you, we will notify the relevant authorities and
-        affected people where the law requires it. Because we do not hold email addresses, we would
-        do so by a notice on the site and in the GitHub repository, and through any other means
-        available to us. To report a vulnerability, see <a href="#contact">Contact</a>.
+        affected people where the law requires it. Because we do not hold account email addresses,
+        we would do so by a notice on the site and in the GitHub repository, and through any other
+        means available to us. To report a vulnerability, see <a href="#contact">Contact</a>.
       </p>
 
       <h2 className="scroll-mt-24" id="cookies">
@@ -1626,7 +1680,8 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>Identifiers</strong>: GitHub id, username, display name, Clerk user id, IP
-          address.
+          address, and the email address someone reporting a trace without an account chooses to
+          leave.
         </li>
         <li>
           <strong>Internet or other electronic network activity</strong>: votes, likes, reports,
