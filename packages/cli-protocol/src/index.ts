@@ -75,6 +75,8 @@ export const RPC_ERROR = {
    * trace and the user didn't turn it off (`data.nerStatus` says why). Offer to download the
    * models (`redaction.download`, then `prepare` again), to publish without name detection
    * (`prepare` again with `ner: false`), or to upload a private draft. Older CLIs never send it.
+   * With `data.nerStatus: "partial"` NER ran but the trace had more text than it scans: offer to
+   * publish anyway (`prepare` again with `allowPartialNer: true`) or a private draft.
    */
   nerRequired: -32001,
 } as const;
@@ -103,8 +105,11 @@ export interface RpcErrorData {
   /** HTTP status and error code, for API errors. */
   status?: number;
   code?: string;
-  /** Why name detection didn't run, for `NerRequiredForPublishError`. */
-  nerStatus?: NerStatus | "failed";
+  /**
+   * Why name detection didn't run, for `NerRequiredForPublishError`; `partial`: it ran, but the
+   * trace had more text than it scans.
+   */
+  nerStatus?: NerStatus | "failed" | "partial";
 }
 
 // ------------------------------------------------------------------ shared shapes
@@ -237,6 +242,11 @@ export interface PrepareParams extends RedactionParams {
   agent?: string;
   /** Trace title (single session; redacted like everything else). */
   title?: string;
+  /**
+   * Publishing is allowed even though the trace had more text than NER scans (`ner.partial`).
+   * Send it only to a CLI that reported `ner.partial`: older CLIs reject unknown params.
+   */
+  allowPartialNer?: boolean;
 }
 
 export interface PrepareResult {
@@ -257,10 +267,20 @@ export interface PrepareResult {
    * `optOut`: the user turned NER off on purpose (`ner: false` or redact.toml), so publishing
    * without it is allowed. Absent from older CLIs.
    */
-  ner: { status: NerStatus; backend: string | null; optOut?: boolean };
+  ner: {
+    status: NerStatus;
+    backend: string | null;
+    optOut?: boolean;
+    /**
+     * NER ran, but the trace had more text than it scans (risk flag `ner_budget_exceeded`):
+     * publishing needs `allowPartialNer`. Absent from older CLIs.
+     */
+    partial?: boolean;
+  };
   /**
    * Publishing this prepared trace would be refused (`RPC_ERROR.nerRequired`): name detection
-   * didn't run or failed and the user didn't opt out. Drafts upload either way. Absent (treat as
+   * didn't run or failed and the user didn't opt out, or it didn't cover the whole trace
+   * (`ner.partial`) and the request didn't pass `allowPartialNer`. Drafts upload either way. Absent (treat as
    * false) from older CLIs, which don't enforce it.
    */
   nerRequiredForPublish?: boolean;

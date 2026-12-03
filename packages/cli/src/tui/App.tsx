@@ -4,6 +4,7 @@ import {
   approxMb,
   type DisplaySummary,
   mapPool,
+  nerPartial,
   nerRequiredForPublish,
   type PreparedTrace,
   STRENGTH_INFO,
@@ -43,6 +44,16 @@ function errMessage(e: unknown): string {
 export function publishBlockReason(items: PreparedTrace[]): string | null {
   const p = items.find((it) => nerRequiredForPublish(it));
   if (!p) return null;
+  if (
+    p.nerStatus === "loaded" &&
+    nerPartial(p) &&
+    !p.report.riskFlags.some((f) => f.code === "ner_failed")
+  )
+    return (
+      "Publish is unavailable: a trace has more text than name detection scans (about 2 MB), so part of it was " +
+      "checked by rules only. Upload private drafts and review them on traces.host, or run " +
+      "`traces upload <session> --publish --allow-partial-ner`."
+    );
   const why =
     p.nerStatus === "loaded"
       ? "it failed while redacting"

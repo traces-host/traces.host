@@ -33,6 +33,12 @@ export interface Plant {
   toolName?: string;
   /** Model id of the assistant message that carries the plant (implies assistant). */
   model?: string;
+  /**
+   * The plant gets a trace of its own: `derived`, `text` is its first prompt, so the title is
+   * made from it; `set`, `text` is the title the agent set (docs/plans/PRODUCTION_READINESS_PLAN.md
+   * §R19). `values` are then what a title cut before redaction would have kept.
+   */
+  title?: "derived" | "set";
 }
 
 const j = (...parts: string[]) => parts.join("");
@@ -54,6 +60,16 @@ export const SECRET_GENERATORS: Record<string, Gen> = {
   hex_quoted_key: (r) => {
     const v = r.hex(r.pick([48, 64]));
     return { values: [v], text: `const client = new Client("${v}");` };
+  },
+  /** A key cut by the 120-character derived title, so the cut-off part no longer matched. */
+  title_derived_key: (r) => {
+    const v = j("sk-", "ant-", "api03-", r.str(B64URL, 93), "AA");
+    const head = `Rotate the staging key and redeploy the billing worker ${"again ".repeat(r.int(0, 3))}with ANTHROPIC_API_KEY=`;
+    return {
+      values: [v.slice(0, 119 - head.length)],
+      text: `${head}${v} and check it`,
+      title: "derived",
+    };
   },
   anthropic: (r) => {
     const v = j("sk-", "ant-", "api03-", r.str(B64URL, 93), "AA");
@@ -361,6 +377,22 @@ const personName = (r: Rng) =>
 const slug = (name: string) => name.toLowerCase().replace(/ /g, ".");
 
 export const PII_GENERATORS: Record<string, Gen> = {
+  /** An email cut by the 120-character derived title. */
+  title_derived_email: (r) => {
+    const v = `${slug(personName(r))}@${r.pick(["fastmail.com", "proton.me"])}`;
+    const head = `Draft a reply about the overdue invoice ${"and the refund ".repeat(4)}to `;
+    return { values: [v.slice(0, 119 - head.length)], text: `${head}${v} today`, title: "derived" };
+  },
+  /** An email cut by the 300-character limit on a title the agent set. */
+  title_set_email: (r) => {
+    const v = `${slug(personName(r))}@${r.pick(["fastmail.com", "proton.me"])}`;
+    const head = `Investigate ${"the flaky retry test and ".repeat(10)}write up the findings for `;
+    return {
+      values: [v.slice(0, 299 - head.length)],
+      text: `${head}${v} in the wiki`,
+      title: "set",
+    };
+  },
   email: (r) => {
     const v = `${r.pick(["maria", "chen.wei", "a.okafor", "liam_k", "sofia"])}${r.int(1, 999)}@${r.pick(["fastmail.com", "proton.me", "acmeco.io", "gmail.com", "uni-hamburg.de"])}`;
     return { values: [v], text: `Please send the report to ${v} by Friday.` };

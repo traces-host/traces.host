@@ -2,6 +2,8 @@ import {
   cleanAgentVersion,
   cleanImageMime,
   DEFAULT_MAX_TOOL_RESULT_BYTES,
+  DERIVED_TITLE_MAX,
+  deriveTitle,
   forEachTraceString,
   type Message,
   mapTraceStrings,
@@ -9,14 +11,17 @@ import {
   refreshDerived,
   type StringContext,
   type Subagent,
+  TITLE_MAX,
   type ToolCallPart,
   type Trace,
+  truncateTitle,
   truncateToolResults,
   utf8Length,
 } from "@traces-host/format";
 import {
   type Detection,
   maskValue,
+  PLACEHOLDER_SPAN_RE,
   PRIORITY,
   placeholderSpans,
   type TrustedPlaceholders,
@@ -696,8 +701,9 @@ function riskFlags(
   if (nerStats.skippedBytes > 0)
     flags.push({
       code: "ner_budget_exceeded",
-      severity: "info",
-      message: `${nerStats.skippedBytes.toLocaleString("en-US")} bytes of text exceeded the NER budget`,
+      // High: publishing it needs the user's say-so (docs/plans/PRODUCTION_READINESS_PLAN.md §R20).
+      severity: "high",
+      message: `${nerStats.skippedBytes.toLocaleString("en-US")} bytes of text exceeded the NER budget; names of people/organizations there may remain`,
     });
   const h = opts.hints;
   if (
@@ -731,6 +737,49 @@ function riskFlags(
       message: `${verification.length} possible leak${verification.length === 1 ? "" : "s"} remain after redaction; upload blocked`,
     });
   return flags;
+}
+
+/**
+ * A title cut to `max` characters at a word boundary that never ends inside a placeholder
+ * (`[REDACTED_EMAIL_1]` is kept whole or dropped).
+ */
+function cutTitle(line: string, max: number): string {
+  const t = truncateTitle(line, max);
+  if (t === line) return t;
+  const kept = t.length - 1;
+  for (const m of line.matchAll(PLACEHOLDER_SPAN_RE))
+    if (m.index < kept && m.index + m[0].length > kept)
+      return `${line.slice(0, m.index).trimEnd()}…`;
+  return t;
+}
+
+/** The title `deriveTitle` would give, built from (redacted) messages with `cutTitle`. */
+function titleFrom(messages: Message[]): string {
+  return cutTitle(deriveTitle(messages, Number.POSITIVE_INFINITY), DERIVED_TITLE_MAX);
+}
+
+const TRAILING_TOKEN_RE = /[\p{L}\p{N}_+/=.@%:-]+$/u;
+
+/**
+ * Titles and redaction (docs/plans/PRODUCTION_READINESS_PLAN.md §R19). A title cut before
+ * redaction can end in part of a secret (`ghp_Ab3d…`) that no rule matches any more.
+ * - Derived from the first prompt: rebuilt from the redacted messages after pass 2 (returns
+ *   `rebuild`), so it carries the prompt's placeholders.
+ * - Set by the agent: `buildTrace` now cuts it between words, so every token in it is whole and
+ *   scanned. A title cut mid-token by an older parser (300 characters, or a derived-length
+ *   title ending in "…" that no longer matches its prompt) loses its last, partial token.
+ */
+function prepareTitle(trace: Trace): { trace: Trace; rebuild: boolean } {
+  const title = trace.title;
+  if (title === deriveTitle(trace.messages) || title === titleFrom(trace.messages))
+    return { trace: { ...trace, title: "" }, rebuild: true };
+  const legacyCut =
+    (title.length === TITLE_MAX && !title.endsWith("…")) ||
+    (title.length === DERIVED_TITLE_MAX && title.endsWith("…"));
+  if (!legacyCut) return { trace, rebuild: false };
+  const body = title.endsWith("…") ? title.slice(0, -1) : title;
+  const cut = body.replace(TRAILING_TOKEN_RE, "").trimEnd();
+  return { trace: { ...trace, title: `${cut}…` }, rebuild: false };
 }
 
 /**
@@ -769,7 +818,8 @@ export async function redactTrace(input: Trace, given: RedactOptions): Promise<R
       if (c.field === "tool_result" && before[i++] !== v) truncated++;
     });
   }
-  let trace = refreshDerived(sanitizeMetadata(truncatedTrace));
+  const titled = prepareTitle(refreshDerived(sanitizeMetadata(truncatedTrace)));
+  let trace = titled.trace;
   const opts = withWslHomes(trace, given);
   const r = new Redactor(opts);
   r.trustPriorPass(trace);
@@ -801,6 +851,7 @@ export async function redactTrace(input: Trace, given: RedactOptions): Promise<R
   });
 
   trace = refreshDerived(rekeyMetadata(trace, r));
+  if (titled.rebuild) trace = { ...trace, title: titleFrom(trace.messages) };
   const verification = verify(trace, r);
   const flags = riskFlags(r, opts, truncated, nerStats, verification, extraFlags);
   const shapes = mergeShapes(input.redaction?.shapes, r.alloc.shapes, placeholdersIn(trace));

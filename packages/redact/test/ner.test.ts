@@ -86,6 +86,10 @@ describe("NER stage", () => {
     expect(sent.some((s) => s.includes("const x"))).toBe(false);
     expect(texts(r.trace)[1]).toContain("// Written by [REDACTED_PERSON_1] for the billing team");
     expect(r.report.ner.skippedBytes).toBeGreaterThan(0);
+    // Text NER never read: high severity, so publishing it needs the user's say-so (§R20).
+    const flag = r.report.riskFlags.find((f) => f.code === "ner_budget_exceeded");
+    expect(flag?.severity).toBe("high");
+    expect(r.blocked).toBe(false);
   });
 
   it("spends the budget left over on prose in tool output, without flagging what doesn't fit", async () => {

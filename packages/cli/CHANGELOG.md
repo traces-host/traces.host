@@ -49,6 +49,18 @@ release PR moves it into a dated version section (see [AGENTS.md](../../AGENTS.m
   Bash (`/c/Users/<name>`) forms and with spaces in the folder name (`C:\Users\Jane Doe`), and
   the check before upload blocks on them. Under WSL, the Windows user name the session reached
   is redacted everywhere too.
+- Redaction: a title made from the first prompt is made again from the redacted prompt, and a
+  title set by the agent or with `--title` is redacted before it's shortened, so a secret or an
+  email cut off at the title's length can't survive. Titles are shortened at a word boundary.
+- **Breaking for scripts:** `upload --publish` refuses a trace with more text than name
+  detection scans (about 2 MB; `ner_budget_exceeded`, now high severity) unless you pass the new
+  `--allow-partial-ner`. Drafts still upload. `traces rpc` reports it as `nerRequired` with
+  `nerStatus: "partial"`, `prepare` returns `ner.partial` and accepts `allowPartialNer`.
+- `upload --publish` with several sessions no longer stops at the first session that needs name
+  detection: that session is reported as `refused` and the others upload (exit status 1).
+- Gemini CLI: every directory added to the workspace is redacted as one of your folders, not only
+  the first. Claude Code: subagent transcripts and saved tool outputs respect
+  `TRACES_MAX_SESSION_MB` (an oversized saved output keeps its preview, with a warning).
 
 ## 0.3.0
 
