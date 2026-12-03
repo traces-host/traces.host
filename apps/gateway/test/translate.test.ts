@@ -729,6 +729,34 @@ describe("non-streaming replies assembled from the stream (G14)", () => {
   const sse = (event: string, data: unknown) =>
     `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
+  it("keeps the largest Chat usage when a later chunk reports zeros", () => {
+    const { body, transform } = assembleFrom(
+      chatTransform({ messageId: "msg_z", ...unscrubbed("public") }),
+      chatStream([
+        { choices: [{ index: 0, delta: { content: "Hi" } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        {
+          choices: [],
+          usage: {
+            prompt_tokens: 40,
+            completion_tokens: 9,
+            prompt_tokens_details: { cached_tokens: 8 },
+          },
+        },
+        // A proxy repeating an empty usage object must not erase the real counts.
+        { choices: [], usage: { prompt_tokens: 0, completion_tokens: 0 } },
+      ]),
+    );
+    const real = { inputTokens: 32, outputTokens: 9, cacheReadTokens: 8, cacheWriteTokens: 0 };
+    expect(transform.tokens).toEqual(real);
+    expect(body?.usage).toEqual({
+      input_tokens: 32,
+      output_tokens: 9,
+      cache_read_input_tokens: 8,
+      cache_creation_input_tokens: 0,
+    });
+  });
+
   it("matches the removed non-stream path for Chat thinking, text and tool use", () => {
     const { assembler, body, transform } = assembleFrom(
       chatTransform({ messageId: "msg_x", ...unscrubbed("public") }),
@@ -1464,7 +1492,6 @@ describe("403 and 404 bodies (G15)", () => {
     code,
     message,
   });
-  const route = { upstreamModel: "claude-up-2" };
 
   it("treats a 403 as a key problem only for authentication or permission errors", () => {
     expect(isAuthError(e("authentication_error", "invalid x-api-key"))).toBe(true);
@@ -1478,18 +1505,18 @@ describe("403 and 404 bodies (G15)", () => {
   });
 
   it("benches a route on 404 only when the body says the model is unknown", () => {
-    expect(isUnknownModel(e("not_found_error", "model: claude-up-2"), route)).toBe(true);
+    expect(isUnknownModel(e("not_found_error", "model: claude-up-2"))).toBe(true);
     expect(
-      isUnknownModel(
-        e("invalid_request_error", "The model `x` does not exist", "model_not_found"),
-        route,
-      ),
+      isUnknownModel(e("invalid_request_error", "The model `x` does not exist", "model_not_found")),
     ).toBe(true);
-    expect(isUnknownModel(e(null, "Unknown model requested"), route)).toBe(true);
-    expect(isUnknownModel(e(null, "The requested model is not available"), route)).toBe(true);
-    expect(isUnknownModel(e("not_found_error", "File file_011 not found"), route)).toBe(false);
-    expect(isUnknownModel(e(null, "Not Found"), route)).toBe(false);
-    expect(isUnknownModel(null, route)).toBe(false);
+    expect(isUnknownModel(e(null, "Unknown model requested"))).toBe(true);
+    expect(isUnknownModel(e(null, "The requested model is not available"))).toBe(true);
+    expect(isUnknownModel(e("not_found_error", "File file_011 not found"))).toBe(false);
+    expect(isUnknownModel(e(null, "Not Found"))).toBe(false);
+    expect(isUnknownModel(null)).toBe(false);
+    // Naming the model isn't enough: the request may be what's missing.
+    expect(isUnknownModel(e("not_found_error", "No batch for claude-up with id b_1"))).toBe(false);
+    expect(isUnknownModel(e(null, "claude-up: file file_011 does not exist"))).toBe(false);
   });
 });
 

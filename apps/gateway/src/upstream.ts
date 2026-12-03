@@ -89,7 +89,14 @@ export type CallResult =
       /** Stops forwarding client aborts; call once the exchange is over. */
       detach: () => void;
     }
-  | { kind: "aborted" }
+  | {
+      kind: "aborted";
+      /**
+       * The request had been handed to `fetch` (the prompt may have reached the provider) before
+       * the client left; false when it never left the gateway.
+       */
+      dispatched: boolean;
+    }
   | { kind: "timeout" }
   | { kind: "network"; error: unknown };
 
@@ -103,7 +110,7 @@ export async function callUpstream(
   clientSignal: AbortSignal,
   headersTimeoutMs: number,
 ): Promise<CallResult> {
-  if (clientSignal.aborted) return { kind: "aborted" };
+  if (clientSignal.aborted) return { kind: "aborted", dispatched: false };
   const abort = new AbortController();
   const onClientAbort = () => abort.abort();
   clientSignal.addEventListener("abort", onClientAbort, { once: true });
@@ -124,7 +131,7 @@ export async function callUpstream(
     return { kind: "response", res, abort, detach };
   } catch (error) {
     detach();
-    if (clientSignal.aborted) return { kind: "aborted" };
+    if (clientSignal.aborted) return { kind: "aborted", dispatched: true };
     if (timedOut) return { kind: "timeout" };
     return { kind: "network", error };
   } finally {
@@ -190,21 +197,15 @@ const UNKNOWN_MODEL_RE =
   /\b(?:unknown|invalid|unsupported|no such)\s+model\b|\bmodel\b[^.]{0,80}\b(?:not found|does not exist|doesn't exist|is not available|not supported|unknown)\b|^model:\s/i;
 
 /**
- * A 404 that says the upstream doesn't know the route's model (benches the route, G15): an
- * OpenAI-style `model_not_found` code, a message naming the route's upstream model, or a message
- * that says a model is unknown. Any other 404 is about the request.
+ * A 404 that says the upstream doesn't know the route's model (benches the route for everyone,
+ * G15): an OpenAI-style `model_not_found` code or type, or a message that says a model is unknown
+ * or missing. A message that merely names the model (a missing file or batch "for claude-…") is
+ * about the request, like any other 404: one user's request must not bench a route.
  */
-export function isUnknownModel(
-  e: UpstreamError | null,
-  route: Pick<schema.InferenceModelRouteRow, "upstreamModel">,
-): boolean {
+export function isUnknownModel(e: UpstreamError | null): boolean {
   if (!e) return false;
   if (e.code === "model_not_found" || e.type === "model_not_found") return true;
-  const msg = e.message ?? "";
-  if (route.upstreamModel && msg.toLowerCase().includes(route.upstreamModel.toLowerCase())) {
-    return true;
-  }
-  return UNKNOWN_MODEL_RE.test(msg);
+  return UNKNOWN_MODEL_RE.test(e.message ?? "");
 }
 
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi;

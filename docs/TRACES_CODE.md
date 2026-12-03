@@ -51,11 +51,11 @@ Inference is free, within two usage windows that keep things fair for everyone:
 - a **5-hour** window, and
 - a **weekly** window.
 
-Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have enough credit (see [Spending and expiry](#spending-and-expiry)). Requests still running count toward a window at the most they could cost until they finish. There's also a limit on how many requests can run at once.
+Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have enough credit (see [Spending and expiry](#spending-and-expiry)). Requests still running count toward a window at the most they could cost until they finish, and a request is refused when the most it could cost doesn't fit in what is left of the window. There's also a limit on how many requests can run at once.
 
 New accounts can have lower window limits. traces.host may treat an account as new when its GitHub account is younger than an age traces.host sets, or when it doesn't know the GitHub account's age. `/traces` and Settings → Usage show the limits that apply to you.
 
-traces.host also caps how much free inference everyone together can use in an hour or a day. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
+traces.host also caps how much free inference everyone together can use in an hour or a day, counting requests still running at the most they could cost. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
 
 A request counts the tokens the provider reports. If it ends before the provider reports them (you stop it mid-answer, the connection drops, or the provider fails partway), traces.host counts an estimate instead: about one token per four characters of the request (images count a fixed amount) and one per three bytes of the answer you received. Reported counts are used wherever the provider sent them. A request that never reached a provider isn't counted.
 

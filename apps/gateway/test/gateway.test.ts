@@ -1,6 +1,9 @@
 import type { UsageResponse } from "@traces-host/agent-protocol";
-import { schema } from "@traces-host/core-server";
+import { mintToken } from "@traces-host/agent-protocol";
+import { schema, silentLogger } from "@traces-host/core-server";
+import { createUser } from "@traces-host/core-server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UsageSpool } from "../src/caches.js";
 import type { GatewayRuntime } from "../src/gateway.js";
 import {
   anthropicMessageStart,
@@ -759,6 +762,27 @@ describe("admission checks", () => {
     expect(h.upstream.calls).toHaveLength(0);
   });
 
+  it("treats a model without a cache read price as unavailable (G16)", async () => {
+    // Free cached tokens would be invisible to every cap.
+    await h.t.db.update(schema.inferenceModels).set({ priceCacheRead: 0 });
+    h.gw.invalidateSnapshot();
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(404);
+    expect((await errorBody(res)).tc.code).toBe("model_not_found");
+    expect(h.upstream.calls).toHaveLength(0);
+  });
+
+  it("serves no Anthropic-format route of a model without a cache write price (G16)", async () => {
+    await h.t.db.update(schema.inferenceModels).set({ priceCacheWrite: 0 });
+    h.gw.invalidateSnapshot();
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(503);
+    expect((await errorBody(res)).tc.code).toBe("no_capacity");
+    const catalog = (await (await h.call("/tc/1/catalog")).json()) as { models: unknown[] };
+    expect(catalog.models).toEqual([]);
+    expect(h.upstream.calls).toHaveLength(0);
+  });
+
   it("treats inference enabled without its limits as switched off (G17)", async () => {
     // A settings row enabled before `updateSettings` required the limits.
     for (const set of [
@@ -797,8 +821,9 @@ describe("admission checks", () => {
   });
 
   it("stops a user once a window's limit is spent, with window and reset time", async () => {
-    // One request costs 0.0105 USD: it may overshoot the 0.01 limit, the next one is refused.
-    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    // A request's worst case (RESERVATION, 15 375) fits the 20 000 limit once; it costs 10 500,
+    // after which another worst case doesn't fit and the next request is refused.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.02 });
     h.gw.invalidateSnapshot();
     const first = await h.infer(inferBody());
     expect(first.status).toBe(200);
@@ -821,9 +846,9 @@ describe("admission checks", () => {
   });
 
   it("pauses inference while recorded spend is over a global cap, until the window rolls", async () => {
-    // Two requests fit under the hourly cap; the third finds it reached.
+    // Two requests fit under the hourly cap; the third's worst case would pass it.
     await h.t.services.inferenceAdmin.updateSettings(h.admin, {
-      globalLimitHourUsd: (2 * USAGE_COST) / 1e6,
+      globalLimitHourUsd: (2 * USAGE_COST + RESERVATION - 1) / 1e6,
     });
     h.gw.invalidateSnapshot();
     for (let i = 0; i < 2; i++) {
@@ -1050,7 +1075,8 @@ describe("credit", () => {
       .sort();
 
   it("admits a user whose window is spent while they have credit, and spends it first", async () => {
-    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    // 16 000: one worst case (15 375) fits, then 10 500 is spent and another doesn't.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.016 });
     h.gw.invalidateSnapshot();
     await (await h.infer(inferBody())).text(); // 10 500 micro-USD: the 5h window is spent
     await h.gw.idle();
@@ -1075,8 +1101,8 @@ describe("credit", () => {
       ["week", USAGE_COST],
     ]);
 
-    // 9 000 left can't cover a request's worst case, so the spent window refuses it: a crumb of
-    // credit no longer skips the window check (BETA_READINESS_PLAN.md G7).
+    // 9 000 left can't cover a request's worst case, so the window takes the other 6 375, which
+    // doesn't fit: a crumb of credit no longer skips the window check (BETA_READINESS_PLAN.md G7).
     const out = await h.infer(inferBody());
     expect(out.status).toBe(429);
     expect((await errorBody(out)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
@@ -1233,39 +1259,67 @@ describe("routing, stickiness and failover", () => {
     expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey]);
   });
 
-  it("marks a key invalid on a 403 permission error, but only benches it on any other 403 (G15)", async () => {
+  it("marks a key invalid on a 403 permission error (G15)", async () => {
     const { keys } = await seedAnthropic(2);
     const [k0, k1] = [keys[0]!, keys[1]!];
-    let forbidden = {
-      type: "error",
-      error: { type: "invalid_request_error", message: "Output blocked by content filtering" },
-    };
     h.upstream.handler = (c) =>
       c.headers["x-api-key"] === k0.apiKey
-        ? new Response(JSON.stringify(forbidden), { status: 403 })
+        ? new Response(
+            JSON.stringify({
+              type: "error",
+              error: { type: "permission_error", message: "Your API key does not have permission" },
+            }),
+            { status: 403 },
+          )
         : streamResponse([anthropicSse()], { signal: c.signal });
     const res = await h.infer(inferBody(), { session: await session("ses_403") });
     expect(res.status).toBe(200);
     await res.text();
     await h.gw.idle();
     expect(h.upstream.keysUsed()).toEqual([k0.apiKey, k1.apiKey]);
-    const status = async () =>
-      (await h.t.db.select().from(schema.inferenceProviderKeys)).find((k) => k.id === k0.id)!
-        .status;
-    // A request-level refusal: the key stays active and is back after a short cooldown.
-    expect(await status()).toBe("active");
-    h.t.clock.advance(11_000);
-    forbidden = {
-      type: "error",
-      error: { type: "permission_error", message: "Your API key does not have permission" },
-    };
-    // Round-robin: the next new session goes to k1, the one after to k0 again.
-    for (const s of ["ses_403b", "ses_403c"]) {
-      await (await h.infer(inferBody(), { session: await session(s) })).text();
-    }
+    const row = (await h.t.db.select().from(schema.inferenceProviderKeys)).find(
+      (k) => k.id === k0.id,
+    );
+    expect(row?.status).toBe("invalid");
+  });
+
+  it("returns any other 403 to the agent without cooling the key or failing over (G15)", async () => {
+    const { keys } = await seedAnthropic(3);
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message:
+              "Output blocked by content filtering for claude-up (request_id: req_0123456789)",
+          },
+        }),
+        { status: 403 },
+      );
+    const res = await h.infer(inferBody(), { session: await session("ses_403") });
+    expect(res.status).toBe(403);
+    const body = await errorBody(res);
+    expect(body.tc.code).toBe("bad_request");
+    expect(body.error.message).toBe(
+      "Output blocked by content filtering for claude-x (request_id: [id])",
+    );
+    // The flagged prompt went to one key only, and the attempt is recorded at $0.
+    expect(h.upstream.calls).toHaveLength(1);
     await h.gw.idle();
-    expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey, k0.apiKey, k1.apiKey]);
-    expect(await status()).toBe("invalid");
+    expect(await h.usageRows()).toMatchObject([
+      { status: "error", httpStatus: 403, keyId: keys[0]!.id, costMicros: 0 },
+    ]);
+    // No key is cooling down: one user's refused requests can't take capacity from everyone.
+    okAnthropic();
+    for (const s of ["ses_a", "ses_b", "ses_c"]) {
+      expect((await h.infer(inferBody(), { session: await session(s) })).status).toBe(200);
+    }
+    expect(new Set(h.upstream.keysUsed().slice(1))).toEqual(new Set(keys.map((k) => k.apiKey)));
+    const statuses = (await h.t.db.select().from(schema.inferenceProviderKeys)).map(
+      (k) => k.status,
+    );
+    expect(statuses).toEqual(["active", "active", "active"]);
   });
 
   it("returns a 404 that isn't about the model to the agent without benching the route (G15)", async () => {
@@ -1545,11 +1599,11 @@ describe("client abort", () => {
     expect(h.gw.activeRequests()).toBe(0);
   });
 
-  // Never billed: the request may not have reached the provider (BETA_READINESS_PLAN.md decision
-  // 2). Non-streaming requests stream from the upstream too (G14), so their headers arrive when
-  // generation starts and this window no longer covers a whole answer.
+  // Once the request was handed to the upstream the prompt may have reached the provider, so the
+  // estimated input is billed (G2): 18 characters ÷ 4 → 5 tokens at $3. Non-streaming requests
+  // stream from the upstream too (G14), so the same applies to them.
   for (const stream of [true, false]) {
-    it(`records \`aborted\` at $0 when the client leaves before upstream headers (stream: ${stream})`, async () => {
+    it(`bills the estimated input when the client leaves after dispatch, before upstream headers (stream: ${stream})`, async () => {
       await seedAnthropic(1);
       const client = new AbortController();
       h.upstream.handler = (c) =>
@@ -1561,10 +1615,30 @@ describe("client abort", () => {
       expect(res.status).toBe(499);
       expect(h.upstream.calls[0]!.body.stream).toBe(true);
       await h.gw.idle();
-      expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+      expect((await h.usageRows())[0]).toMatchObject({
+        status: "aborted",
+        inputTokens: 5,
+        outputTokens: 0,
+        costMicros: 5 * 3,
+        estimated: true,
+      });
       expect(h.gw.activeRequests()).toBe(0);
     });
   }
+
+  // Never billed: the request never left the gateway (BETA_READINESS_PLAN.md decision 2).
+  it("records `aborted` at $0 when the client leaves before the request is dispatched", async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+    const client = new AbortController();
+    client.abort();
+    const res = await h.infer(inferBody(), { signal: client.signal });
+    expect(res.status).toBe(499);
+    expect(h.upstream.calls).toHaveLength(0);
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+    expect(h.gw.activeRequests()).toBe(0);
+  });
 
   it("bills an Anthropic non-streaming request the client left mid-generation", async () => {
     await seedAnthropic(1);
@@ -1883,6 +1957,10 @@ describe("usage write failures (G5)", () => {
     expect(h.gw.activeRequests()).toBe(0);
     await h.gw.flushUsageSpool(); // fifth failure: still down
     expect(await h.usageRows()).toHaveLength(0);
+    // The row waits out its backoff (the 5 s flush interval after a first failure).
+    await h.gw.flushUsageSpool();
+    expect(await h.usageRows()).toHaveLength(0);
+    h.t.clock.advance(5_000);
     await h.gw.flushUsageSpool();
     expect(await h.usageRows()).toHaveLength(1);
     expect(await spent()).toBe(USAGE_COST);
@@ -1907,6 +1985,110 @@ describe("usage write failures (G5)", () => {
     await h.gw.flushUsageSpool();
     expect(await h.usageRows()).toHaveLength(2);
     expect((await h.infer(inferBody())).status).toBe(200);
+  });
+
+  it("drops a row that can never be written instead of retrying or spooling it", async () => {
+    await h.close();
+    // Any spooled row would pause inference for everyone.
+    h = await createHarness({ usageRetryDelaysMs: [60_000], usageSpoolFailClosedAt: 0 });
+    await seedAnthropic(1);
+    const bob = await createUser(h.t, "bob");
+    okAnthropic();
+    // Alice deletes her account while her request is in flight: her usage row now violates its
+    // foreign key (SQLSTATE 23503) however often it is retried.
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(200);
+    await h.t.services.users.deleteUser(h.user.id);
+    await res.text();
+    // No 60 s retry: the write is dropped at once.
+    await h.gw.idle();
+    expect(await h.usageRows()).toHaveLength(0);
+
+    const minted = await mintToken(SECRET, bob.id, { now: h.t.clock.now() });
+    const next = await h.infer(inferBody(), {
+      token: minted.token,
+      signingSecret: minted.signingSecret,
+    });
+    expect(next.status).toBe(200);
+    await next.text();
+    await h.gw.idle();
+    expect(await h.usageRows()).toMatchObject([{ userId: bob.id, costMicros: USAGE_COST }]);
+  });
+
+  it("drops a spooled row that can never be written and still writes the rows after it", async () => {
+    const errors: unknown[] = [];
+    const logger = {
+      ...silentLogger,
+      error: (o: unknown) => errors.push(o),
+    } as typeof silentLogger;
+    const spool = new UsageSpool(
+      (row) => h.t.services.inference.recordUsage(row),
+      h.t.clock,
+      logger,
+      10,
+      5_000,
+    );
+    const row = (userId: string, requestId: string) => ({
+      requestId,
+      userId,
+      modelId: "claude-x",
+      providerId: null,
+      keyId: null,
+      sessionKey: null,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: 18,
+      status: "ok" as const,
+      httpStatus: 200,
+      durationMs: 1,
+      startedAt: h.t.clock.now(),
+    });
+    spool.add(row("usr_deleted", "00000000-0000-4000-8000-000000000001"));
+    spool.add(row(h.user.id, "00000000-0000-4000-8000-000000000002"));
+    await spool.flush();
+    expect(spool.size).toBe(0);
+    expect((await h.usageRows()).map((r) => r.userId)).toEqual([h.user.id]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("cuts usage-write retries short at shutdown and spools what still fails", async () => {
+    await h.close();
+    // A minute-long retry would outlast Railway's draining window; close() doesn't wait for it.
+    h = await createHarness({ usageRetryDelaysMs: [60_000] }, { runtime: flaky(["fail"]) });
+    await seedAnthropic(1);
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.close();
+    // The row went to the spool and the shutdown flush wrote it.
+    expect(await h.usageRows()).toHaveLength(1);
+  });
+
+  it("stops waiting at the shutdown deadline", async () => {
+    await h.close();
+    let release!: () => void;
+    const stuck = new Promise<void>((r) => {
+      release = r;
+    });
+    h = await createHarness(
+      {},
+      {
+        runtime: (base) => ({
+          ...base,
+          async recordUsage(input) {
+            await stuck; // a database that stopped answering
+            return base.recordUsage(input);
+          },
+        }),
+      },
+    );
+    await seedAnthropic(1);
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.close({ signal: AbortSignal.timeout(20) });
+    release();
+    await h.gw.idle();
   });
 
   it("drops rows past the spool's size and writes the rest at shutdown", async () => {
@@ -1950,7 +2132,7 @@ describe("reservations (G7)", () => {
   it("counts in-flight requests at their worst case against the window", async () => {
     await seedAnthropic(1);
     // Room for one request's reservation, not two.
-    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.015 });
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.03 });
     expect(RESERVATION).toBeGreaterThan(15_000);
     const finish = heldUpstream();
     const first = await h.infer(inferBody());
@@ -1962,7 +2144,7 @@ describe("reservations (G7)", () => {
     expect((await errorBody(second)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
     expect(h.upstream.calls).toHaveLength(1);
 
-    // Once the first is recorded (10 500 of 15 000 spent) its reservation is released.
+    // Once the first is recorded (10 500 of 30 000 spent) its reservation is released.
     finish();
     await reading;
     await h.gw.idle();
@@ -1974,9 +2156,9 @@ describe("reservations (G7)", () => {
 
   it("lets credit skip the windows only while it covers every reservation", async () => {
     await seedAnthropic(1);
-    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.016 });
     okAnthropic();
-    await (await h.infer(inferBody())).text(); // the 5h window is spent
+    await (await h.infer(inferBody())).text(); // 10 500 of 16 000: no room for a worst case
     await h.gw.idle();
     // Enough for one reservation, not two.
     await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.02 });
@@ -1993,6 +2175,45 @@ describe("reservations (G7)", () => {
     await h.gw.idle();
   });
 
+  it("refuses a request whose worst case doesn't fit what is left of the window", async () => {
+    await seedAnthropic(1);
+    // Nothing spent yet, but the window is one micro-USD short of a whole reservation.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      defaultLimit5hUsd: (RESERVATION - 1) / 1e6,
+    });
+    okAnthropic();
+    const refused = await h.infer(inferBody());
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+    expect(h.upstream.calls).toHaveLength(0);
+    // A request asking for less output fits.
+    const small = await h.infer(inferBody({ max_tokens: 1000 }));
+    expect(small.status).toBe(200);
+    await small.text();
+  });
+
+  it("counts every user's in-flight requests against the global caps", async () => {
+    await seedAnthropic(1);
+    // One worst case fits under the hourly cap, two don't.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, {
+      globalLimitHourUsd: (RESERVATION * 1.5) / 1e6,
+    });
+    h.gw.invalidateSnapshot();
+    const finish = heldUpstream();
+    const first = await h.infer(inferBody());
+    expect(first.status).toBe(200);
+    const reading = first.text();
+
+    // Nothing is recorded yet, but the first request's reservation leaves no room.
+    const second = await h.infer(inferBody());
+    expect(second.status).toBe(503);
+    expect((await errorBody(second)).tc.code).toBe("inference_disabled");
+    expect(h.upstream.calls).toHaveLength(1);
+    finish();
+    await reading;
+    await h.gw.idle();
+  });
+
   it("counts spooled usage the database hasn't seen", async () => {
     await h.close();
     h = await createHarness(
@@ -2000,16 +2221,17 @@ describe("reservations (G7)", () => {
       { runtime: flaky(["fail", "fail", "fail"]) },
     );
     await seedAnthropic(1);
-    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.02 });
     okAnthropic();
     await (await h.infer(inferBody())).text();
     await h.gw.idle();
     expect(await h.usageRows()).toHaveLength(0);
-    // The database shows nothing spent, but the spooled 10 500 fills the 10 000 window.
+    // The database shows nothing spent, but the spooled 10 500 leaves no room for a worst case.
     const refused = await h.infer(inferBody());
     expect(refused.status).toBe(429);
     expect((await errorBody(refused)).tc.code).toBe("limit_reached");
     await h.gw.flushUsageSpool(); // third failure
+    h.t.clock.advance(5_000);
     await h.gw.flushUsageSpool();
     expect(await h.usageRows()).toHaveLength(1);
     h.t.clock.advance(31_000);

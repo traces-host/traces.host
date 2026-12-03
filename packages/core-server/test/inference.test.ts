@@ -9,6 +9,7 @@ import {
   isNewAccount,
   isPriced,
   normalizeBaseUrl,
+  routeIsPriced,
   windowState,
 } from "../src/services/inference.js";
 import { createTestContext, createUser, type TestContext } from "../src/testing.js";
@@ -187,6 +188,7 @@ describe("admin service", () => {
       enabled: true,
       priceInput: 1,
       priceOutput: 2,
+      priceCacheRead: 0.1,
     });
     const models = await t.services.inferenceAdmin.listModels(admin);
     expect(models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["other"]);
@@ -200,6 +202,7 @@ describe("admin service", () => {
       enabled: true,
       priceInput: 1,
       priceOutput: 2,
+      priceCacheRead: 0.1,
     });
     await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, ...ENABLEABLE });
     let catalog = buildCatalog(await t.services.inference.loadSnapshot());
@@ -217,16 +220,26 @@ describe("admin service", () => {
     expect(catalog.models).toEqual([]);
   });
 
-  it("refuses to enable a model or a route without input and output prices (G16)", async () => {
+  it("refuses to enable a model or a route without input, output and cache prices (G16)", async () => {
     const { provider } = await setupModel();
     const a = t.services.inferenceAdmin;
     await expect(
       a.createModel(admin, { id: "free", name: "Free", enabled: true, priceInput: 1 }),
-    ).rejects.toThrow(/non-zero input and output price/);
+    ).rejects.toThrow(/non-zero input, output and cache read price/);
+    // Free cache reads would let a long cached prompt past every cap.
+    await expect(
+      a.createModel(admin, {
+        id: "free",
+        name: "Free",
+        enabled: true,
+        priceInput: 1,
+        priceOutput: 2,
+      }),
+    ).rejects.toThrow(/non-zero input, output and cache read price/);
     // Disabled and unpriced is fine (set it up first, price it, then enable it).
     await a.createModel(admin, { id: "free", name: "Free" });
     await expect(a.updateModel(admin, "free", { enabled: true })).rejects.toThrow(
-      /non-zero input and output price/,
+      /non-zero input, output and cache read price/,
     );
     await expect(
       a.upsertRoute(admin, { modelId: "free", providerId: provider.id, upstreamModel: "f" }),
@@ -239,9 +252,23 @@ describe("admin service", () => {
     });
     // An enabled model's price can't drop to 0 either.
     await expect(a.updateModel(admin, "claude-x", { priceOutput: 0 })).rejects.toThrow(
-      /non-zero input and output price/,
+      /non-zero input, output and cache read price/,
     );
-    await a.updateModel(admin, "free", { enabled: true, priceInput: 1, priceOutput: 2 });
+    await expect(a.updateModel(admin, "claude-x", { priceCacheRead: 0 })).rejects.toThrow(
+      /non-zero input, output and cache read price/,
+    );
+    await a.updateModel(admin, "free", {
+      enabled: true,
+      priceInput: 1,
+      priceOutput: 2,
+      priceCacheRead: 0.1,
+    });
+    // The provider is Anthropic-format, which writes the prompt cache: that needs a price too.
+    expect(provider.format).toBe("anthropic");
+    await expect(
+      a.upsertRoute(admin, { modelId: "free", providerId: provider.id, upstreamModel: "f" }),
+    ).rejects.toThrow(/cache write price before enabling a route to an Anthropic-format/);
+    await a.updateModel(admin, "free", { priceCacheWrite: 1.25 });
     await a.upsertRoute(admin, { modelId: "free", providerId: provider.id, upstreamModel: "f" });
     await expect(a.updateModel(admin, "missing", { enabled: true })).rejects.toThrow(/Model/);
   });
@@ -257,8 +284,24 @@ describe("admin service", () => {
     const catalog = buildCatalog(await t.services.inference.loadSnapshot());
     expect(catalog.models).toEqual([]);
     expect(catalog.defaultModel).toBeNull();
-    expect(isPriced({ priceInput: 1, priceOutput: 0 })).toBe(false);
-    expect(isPriced({ priceInput: 0.01, priceOutput: 0.02 })).toBe(true);
+    expect(isPriced({ priceInput: 1, priceOutput: 0, priceCacheRead: 1 })).toBe(false);
+    expect(isPriced({ priceInput: 1, priceOutput: 1, priceCacheRead: 0 })).toBe(false);
+    expect(isPriced({ priceInput: 0.01, priceOutput: 0.02, priceCacheRead: 0.001 })).toBe(true);
+    expect(routeIsPriced({ priceCacheWrite: 0 }, { format: "anthropic" })).toBe(false);
+    expect(routeIsPriced({ priceCacheWrite: 0 }, { format: "openai" })).toBe(true);
+    expect(routeIsPriced({ priceCacheWrite: 1 }, { format: "anthropic" })).toBe(true);
+  });
+
+  it("leaves a model out of the catalog when its only routes lack a cache write price (G16)", async () => {
+    await setupModel();
+    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, ...ENABLEABLE });
+    // A row written before the check existed; the route is Anthropic-format.
+    await t.db
+      .update(schema.inferenceModels)
+      .set({ priceCacheWrite: 0 })
+      .where(eq(schema.inferenceModels.id, "claude-x"));
+    const catalog = buildCatalog(await t.services.inference.loadSnapshot());
+    expect(catalog.models).toEqual([]);
   });
 
   it("sets per-user limits by username", async () => {

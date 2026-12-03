@@ -209,7 +209,8 @@ export default defineRailway(() => {
     start: "node apps/gateway/dist/index.js",
     healthcheck: "/healthz",
     healthcheckTimeout: 60,
-    // On SIGTERM the gateway stops accepting and gives in-flight streams 60 s before SIGKILL.
+    // On SIGTERM the gateway stops accepting, gives in-flight streams 60 s, then writes their
+    // usage and exits by 73 s, before SIGKILL (apps/gateway/src/index.ts).
     deploy: { drainingSeconds: 75, restartPolicyType: RESTART },
     // One process: the per-user in-flight cap is held in memory (apps/gateway/src/gateway.ts).
     replicas: 1,
@@ -221,6 +222,8 @@ export default defineRailway(() => {
       MIN_AGENT_VERSION,
       ERRORS_INGEST_URL,
       ERRORS_INGEST_KEY: preserve(),
+      // The owner's per-user request rate (unset: no limit; PRODUCTION_READINESS_PLAN.md G4).
+      GATEWAY_USER_REQUESTS_PER_MINUTE: preserve(),
     },
   });
 

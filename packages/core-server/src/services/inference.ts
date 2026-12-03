@@ -79,12 +79,28 @@ export function costMicros(t: TokenCounts, p: ModelPrices): number {
 export { isNewAccount };
 
 /**
- * A model can be served only with non-zero input and output prices: at price 0 every request
- * costs $0, so no window, credit balance or global cap ever sees it
- * (docs/plans/PRODUCTION_READINESS_PLAN.md G16).
+ * A model can be served only with non-zero input, output and cache-read prices: tokens priced at
+ * 0 cost $0, so no window, credit balance or global cap ever sees them
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md G16). Both upstream formats report cache reads, so a
+ * free cache read would let a long cached prompt run uncapped. Cache writes happen only on
+ * Anthropic-format routes (`routeIsPriced`).
  */
-export function isPriced(p: Pick<ModelPrices, "priceInput" | "priceOutput">): boolean {
-  return p.priceInput > 0 && p.priceOutput > 0;
+export function isPriced(
+  p: Pick<ModelPrices, "priceInput" | "priceOutput" | "priceCacheRead">,
+): boolean {
+  return p.priceInput > 0 && p.priceOutput > 0 && p.priceCacheRead > 0;
+}
+
+/**
+ * Whether a route to `provider` can serve a priced model (G16): an Anthropic-format upstream
+ * writes the prompt cache (the agent's `cache_control` passes through), so the model also needs a
+ * cache-write price there. OpenAI-compatible upstreams report no cache writes.
+ */
+export function routeIsPriced(
+  model: Pick<ModelPrices, "priceCacheWrite">,
+  provider: Pick<InferenceProviderRow, "format">,
+): boolean {
+  return provider.format !== "anthropic" || model.priceCacheWrite > 0;
 }
 
 /**
@@ -282,8 +298,8 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
 });
 
 /**
- * The public catalog the agent sees: enabled, priced models (G16) that have at least one enabled
- * route.
+ * The public catalog the agent sees: enabled, priced models (G16) that have at least one enabled,
+ * priced route to an enabled provider.
  */
 export function buildCatalog(snap: InferenceSnapshot): Catalog {
   const models = [...snap.models.values()]
@@ -291,9 +307,10 @@ export function buildCatalog(snap: InferenceSnapshot): Catalog {
       (m) =>
         m.enabled &&
         isPriced(m) &&
-        (snap.routes.get(m.id) ?? []).some(
-          (r) => r.enabled && snap.providers.get(r.providerId)?.enabled,
-        ),
+        (snap.routes.get(m.id) ?? []).some((r) => {
+          const p = snap.providers.get(r.providerId);
+          return r.enabled && p?.enabled === true && routeIsPriced(m, p);
+        }),
     )
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   const def = models.find((m) => m.isDefault) ?? models[0] ?? null;
@@ -826,12 +843,14 @@ function assertEnableable(
   }
 }
 
-/** Refuses an enabled model without input and output prices (G16). */
+/** Refuses an enabled model without input, output and cache-read prices (G16). */
 function assertPricedIfEnabled(
-  m: Pick<InferenceModelRow, "enabled" | "priceInput" | "priceOutput">,
+  m: Pick<InferenceModelRow, "enabled" | "priceInput" | "priceOutput" | "priceCacheRead">,
 ): void {
   if (m.enabled && !isPriced(m)) {
-    throw badRequest("Set a non-zero input and output price before enabling this model");
+    throw badRequest(
+      "Set a non-zero input, output and cache read price before enabling this model",
+    );
   }
 }
 
@@ -1250,6 +1269,7 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
       enabled: values.enabled ?? false,
       priceInput: values.priceInput ?? 0,
       priceOutput: values.priceOutput ?? 0,
+      priceCacheRead: values.priceCacheRead ?? 0,
     });
     const now = clock.now();
     return db.transaction(async (tx) => {
@@ -1283,6 +1303,7 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
           enabled: inferenceModels.enabled,
           priceInput: inferenceModels.priceInput,
           priceOutput: inferenceModels.priceOutput,
+          priceCacheRead: inferenceModels.priceCacheRead,
         })
         .from(inferenceModels)
         .where(eq(inferenceModels.id, id));
@@ -1337,18 +1358,27 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
           id: inferenceModels.id,
           priceInput: inferenceModels.priceInput,
           priceOutput: inferenceModels.priceOutput,
+          priceCacheRead: inferenceModels.priceCacheRead,
+          priceCacheWrite: inferenceModels.priceCacheWrite,
         })
         .from(inferenceModels)
         .where(eq(inferenceModels.id, input.modelId));
       if (!m) throw notFound("Model");
       if (values.enabled && !isPriced(m)) {
-        throw badRequest("Set the model's input and output prices before enabling a route to it");
+        throw badRequest(
+          "Set the model's input, output and cache read prices before enabling a route to it",
+        );
       }
       const [p] = await tx
-        .select({ id: inferenceProviders.id })
+        .select({ id: inferenceProviders.id, format: inferenceProviders.format })
         .from(inferenceProviders)
         .where(eq(inferenceProviders.id, input.providerId));
       if (!p) throw notFound("Provider");
+      if (values.enabled && !routeIsPriced(m, p)) {
+        throw badRequest(
+          "Set the model's cache write price before enabling a route to an Anthropic-format provider",
+        );
+      }
       const [row] = await tx
         .insert(inferenceModelRoutes)
         .values(values)

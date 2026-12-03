@@ -128,6 +128,25 @@ export class UserStateCache {
     return entry.promise;
   }
 
+  /**
+   * Like `get`, but loads again while the entry was dropped during the wait: a request of this
+   * user finished meanwhile, and its spend may be missing from the state the wait returned
+   * (while its reservation is already released). Read the user's reservations synchronously
+   * after this resolves and every finished request is counted once, in the state or as a
+   * reservation. Gives up after `tries` loads and returns the last state.
+   */
+  async getCurrent(
+    userId: string,
+    settings: InferenceSettingsRow,
+    tries = 3,
+  ): Promise<UserInferenceState | null> {
+    for (let i = 1; ; i++) {
+      const promise = this.get(userId, settings);
+      const state = await promise;
+      if (this.#entries.get(userId)?.promise === promise || i >= tries) return state;
+    }
+  }
+
   invalidate(userId: string): void {
     this.#entries.delete(userId);
   }
@@ -344,7 +363,8 @@ const DAY_MS = 24 * HOUR_MS;
  * Spend over the last hour and day, for the global caps (docs/plans/BETA_READINESS_PLAN.md G3):
  * the database totals, re-read at most every `refreshMs`, plus what this replica recorded since
  * that read started. Concurrent callers share one read; a failed read keeps the last totals and
- * retries after `retryMs`. Requests still in flight aren't counted (G7 reserves them).
+ * retries after `retryMs`. Requests still in flight aren't counted here; the gateway adds their
+ * reservations (G7).
  */
 export class GlobalSpend {
   #base: GlobalSpendTotals | null = null;
@@ -367,8 +387,14 @@ export class GlobalSpend {
 
   async get(): Promise<GlobalSpendTotals> {
     if (!this.#base || this.clock.now().getTime() >= this.#validUntil) await this.#reload();
+    return this.peek()!;
+  }
+
+  /** The totals without reloading (null before the first read): for a re-check without an await. */
+  peek(): GlobalSpendTotals | null {
+    if (!this.#base) return null;
     const now = this.clock.now().getTime();
-    let { hourMicros, dayMicros } = this.#base!;
+    let { hourMicros, dayMicros } = this.#base;
     for (const e of this.#local) {
       if (e.at > now - DAY_MS) dayMicros += e.micros;
       if (e.at > now - HOUR_MS) hourMicros += e.micros;
@@ -398,19 +424,67 @@ export class GlobalSpend {
 }
 
 /**
+ * The SQLSTATE of a Postgres error (the driver's, or one a query builder wrapped in `cause`), or
+ * null when the error didn't come from Postgres (a lost connection, a timeout).
+ */
+export function sqlState(err: unknown): string | null {
+  let e: unknown = err;
+  for (let depth = 0; depth < 5 && e && typeof e === "object"; depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/**
+ * A write that fails the same way however often it is retried: a data exception (SQLSTATE class
+ * 22) or an integrity constraint violation (class 23, e.g. the user was deleted mid-request).
+ */
+export function isPermanentWriteError(err: unknown): boolean {
+  const state = sqlState(err);
+  return state !== null && (state.startsWith("22") || state.startsWith("23"));
+}
+
+/** Longest wait before a spooled row is tried again. */
+export const USAGE_SPOOL_MAX_BACKOFF_MS = 60_000;
+
+interface SpooledRow {
+  row: RecordUsageInput;
+  /** Failed spool writes so far. */
+  failures: number;
+  /** Not tried again before this clock time (ms). */
+  retryAt: number;
+}
+
+export interface SpoolFlushOptions {
+  /** Try every row now, ignoring each row's backoff (shutdown's last chance). */
+  force?: boolean;
+  /** Stops the flush between rows once aborted (shutdown's deadline). */
+  signal?: AbortSignal;
+}
+
+/**
  * Usage rows whose write failed after every retry (docs/plans/BETA_READINESS_PLAN.md G5), kept in
  * memory and written again by `flush` (on a timer and at shutdown). Each row carries its request
  * id, so a row whose "failed" write did commit is not charged twice. At most `max` rows; a row
  * that doesn't fit is refused (the caller logs it as lost).
+ *
+ * One bad row never holds up the others: a row that can never be written (`isPermanentWriteError`)
+ * is dropped and logged at error level, and a row that failed for any other reason waits
+ * `backoffMs` × 2^(failures − 1), at most `USAGE_SPOOL_MAX_BACKOFF_MS`, while the rows after it
+ * are still tried.
  */
 export class UsageSpool {
-  #rows: RecordUsageInput[] = [];
+  #rows: SpooledRow[] = [];
   #flushing: Promise<void> | null = null;
 
   constructor(
     private readonly write: (row: RecordUsageInput) => Promise<unknown>,
+    private readonly clock: Clock,
     private readonly logger: Logger,
     private readonly max: number,
+    private readonly backoffMs: number,
   ) {}
 
   get size(): number {
@@ -420,39 +494,79 @@ export class UsageSpool {
   /** Cost of a user's spooled rows, not yet visible to the database (G7 counts it). */
   pendingMicros(userId: string): number {
     let n = 0;
-    for (const r of this.#rows) if (r.userId === userId) n += r.costMicros;
+    for (const r of this.#rows) if (r.row.userId === userId) n += r.row.costMicros;
     return n;
   }
 
   /** False when the spool is full and the row was not kept. */
   add(row: RecordUsageInput): boolean {
     if (this.#rows.length >= this.max) return false;
-    this.#rows.push(row);
+    this.#rows.push({ row, failures: 0, retryAt: 0 });
     return true;
   }
 
-  /** Writes rows oldest first, stopping at the first failure (the database is still down). */
-  flush(): Promise<void> {
-    this.#flushing ??= (async () => {
-      while (this.#rows.length > 0) {
-        const row = this.#rows[0]!;
-        try {
-          await this.write(row);
-        } catch (err) {
-          this.logger.warn({ err, spooled: this.#rows.length }, "spooled usage write failed");
-          return;
-        }
-        this.#rows.shift();
-      }
-    })().finally(() => {
+  /**
+   * Writes the rows that are due, oldest first. A forced flush that finds another flush running
+   * waits for it, then runs its own.
+   */
+  flush(opts: SpoolFlushOptions = {}): Promise<void> {
+    if (this.#flushing) {
+      return opts.force ? this.#flushing.then(() => this.flush(opts)) : this.#flushing;
+    }
+    this.#flushing = this.#run(opts).finally(() => {
       this.#flushing = null;
     });
     return this.#flushing;
   }
 
+  async #run(opts: SpoolFlushOptions): Promise<void> {
+    const startedAt = this.clock.now().getTime();
+    let failed = 0;
+    let lastErr: unknown;
+    for (const entry of [...this.#rows]) {
+      if (opts.signal?.aborted) break;
+      if (!opts.force && entry.retryAt > startedAt) continue;
+      try {
+        await this.write(entry.row);
+        this.#remove(entry);
+      } catch (err) {
+        if (isPermanentWriteError(err)) {
+          this.#remove(entry);
+          this.logger.error(
+            {
+              err,
+              userId: entry.row.userId,
+              requestId: entry.row.requestId,
+              costMicros: entry.row.costMicros,
+            },
+            "spooled usage row can never be written; dropped",
+          );
+          continue;
+        }
+        failed++;
+        lastErr = err;
+        entry.failures++;
+        entry.retryAt =
+          this.clock.now().getTime() +
+          Math.min(this.backoffMs * 2 ** (entry.failures - 1), USAGE_SPOOL_MAX_BACKOFF_MS);
+      }
+    }
+    if (failed > 0) {
+      this.logger.warn(
+        { err: lastErr, failed, spooled: this.#rows.length },
+        "spooled usage writes failed; retrying later",
+      );
+    }
+  }
+
+  #remove(entry: SpooledRow): void {
+    const i = this.#rows.indexOf(entry);
+    if (i >= 0) this.#rows.splice(i, 1);
+  }
+
   /** The rows still unwritten (for the shutdown log). */
   get pending(): readonly RecordUsageInput[] {
-    return this.#rows;
+    return this.#rows.map((r) => r.row);
   }
 }
 
@@ -464,20 +578,28 @@ export class UsageSpool {
  */
 export class Reservations {
   #byUser = new Map<string, number>();
+  #total = 0;
 
   /** Total reserved for `userId` on this replica. */
   reserved(userId: string): number {
     return this.#byUser.get(userId) ?? 0;
   }
 
+  /** Total reserved for every user on this replica (the global caps count it). */
+  total(): number {
+    return this.#total;
+  }
+
   /** Reserves `micros` for `userId`; the returned function releases it (once). */
   add(userId: string, micros: number): () => void {
     const amount = Math.max(0, Math.round(micros));
     this.#byUser.set(userId, this.reserved(userId) + amount);
+    this.#total += amount;
     let held = true;
     return () => {
       if (!held) return;
       held = false;
+      this.#total -= amount;
       const left = this.reserved(userId) - amount;
       if (left <= 0) this.#byUser.delete(userId);
       else this.#byUser.set(userId, left);
