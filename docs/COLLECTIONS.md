@@ -199,9 +199,9 @@ It matters in four places: it sets the starting quality of your new traces, it w
 
 ## Reporting a trace
 
-If a published trace leaks something, is spam, or is harmful, open its **More** menu and choose **Report**. Pick a reason (personal information leak, secret or credential leak, low quality, spam, malicious content, or other) and add details if they help (up to 2,000 characters).
+If a published trace leaks something, is spam, or is harmful, open its **More** menu and choose **Report**. Pick a reason (personal information leak, secret or credential leak, low quality, spam, malicious content, or other) and add details if they help (up to 2,000 characters). You don't need an account: if your data leaked in someone else's trace, you can report it without signing in, and leave an email address if you want a moderator to be able to reach you. It is never shown publicly and is deleted after the report is resolved.
 
 - **Leak reports from established users** (reputation 20 or more) and from the trace's owner **quarantine the trace immediately**: it's hidden from everyone but its owner while a moderator reviews it.
-- **Other reports** go to the moderators, who decide what to do.
+- **Other reports**, including every report filed without signing in, go to the moderators, who decide what to do. Leak reports are at the top of their queue.
 
 You can report each trace once per reason, and up to 20 traces a day. Reporting a leak in your own trace is always free; see [Changing a published trace](REVIEWING.md#changing-a-published-trace).

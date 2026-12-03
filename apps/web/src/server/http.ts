@@ -211,6 +211,11 @@ export const IP_RATE_LIMITS = {
   deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
   /** Download conversions that aren't cached yet (parsed in the web process), W1. */
   convert: null as BucketSpec | null,
+  /**
+   * Reports from visitors who aren't signed in, W8: checked in process first (limitByIpLocal),
+   * then in Postgres (limitByIp), on top of `report`, which applies to every report.
+   */
+  reportAnon: null as BucketSpec | null,
   // In-process buckets (limitByIpLocal), W2.
   /** GET /traces (search). */
   search: null as BucketSpec | null,
@@ -232,7 +237,7 @@ export async function limitByIp(services: Services, req: Request, action: IpActi
 }
 
 /** Actions limited in process by `limitByIpLocal` instead of the Postgres limiter. */
-export type LocalIpAction = "search" | "collectionSearch" | "content";
+export type LocalIpAction = "search" | "collectionSearch" | "content" | "reportAnon";
 
 /** Process-wide buckets behind `limitByIpLocal` (tests clear them). */
 export const localIpBuckets = new LocalTokenBuckets(10_000);

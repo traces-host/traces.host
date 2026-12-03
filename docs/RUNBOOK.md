@@ -137,7 +137,7 @@ variable redeploys the service. Keep the escrowed copy (Phase 0 of the plan) in 
 
 | Secret | Services | Effect of rotating | Steps |
 | --- | --- | --- | --- |
-| `SECRETS_ENCRYPTION_KEY` | web, worker, gateway (same value) | Sealed provider API keys and manual-redaction strings become unreadable | Avoid unless leaked. Set the new value on all three; re-enter every provider key in `/admin` → Inference; manual redactions already applied to stored revisions stay applied, but later uploads of those traces skip them until re-made |
+| `SECRETS_ENCRYPTION_KEY` | web, worker, gateway (same value) | Sealed provider API keys and manual-redaction strings become unreadable; open anonymous-report forms need reloading, and new anonymous reports from a connection no longer match its earlier ones | Avoid unless leaked. Set the new value on all three; re-enter every provider key in `/admin` → Inference; manual redactions already applied to stored revisions stay applied, but later uploads of those traces skip them until re-made |
 | `AGENT_TOKEN_SECRET` | web, gateway (same value) | Outstanding gateway tokens stop working; agents mint new ones on their next request | Set on both, gateway first |
 | `CLERK_SECRET_KEY` | web | — | Roll it in the Clerk dashboard, set it, redeploy |
 | `CLERK_WEBHOOK_SIGNING_SECRET` | web | Webhooks fail until it matches | Roll the endpoint secret in Clerk, set it straight away |

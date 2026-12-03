@@ -1,5 +1,18 @@
 import type { ReportRequest } from "@traces-host/api-contract";
-import { and, desc, eq, ilike, inArray, isNotNull, like, lt, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
 import { escapeLike } from "../db/helpers.js";
@@ -33,7 +46,7 @@ import {
 } from "./shared.js";
 import { canViewTrace } from "./traces.js";
 
-const LEAK_REASONS = new Set(["pii_leak", "secret_leak"]);
+const LEAK_REASONS = new Set<ReportRow["reason"]>(["pii_leak", "secret_leak"]);
 
 export type RemovalReason = "spam" | "malicious" | "pii" | "copyright" | "other";
 
@@ -230,6 +243,56 @@ export function createModerationService(
     });
     await deleteBlobsQuietly(ctx, blobs);
     return { report, quarantined: report.status === "auto_quarantined" };
+  }
+
+  /**
+   * Files a report from someone who isn't signed in (docs/plans/BETA_READINESS_PLAN.md W8): a
+   * person whose data leaked must not need an account to ask for a takedown. The web route has
+   * already checked the IP limits, the honeypot and the form token. An anonymous report never
+   * quarantines the trace, whatever the reason: it always waits in the admin queue (leak reasons
+   * sort first there). A repeat from the same connection for the same trace and reason, while the
+   * first is pending, returns the first.
+   */
+  async function createAnonymousReport(
+    traceId: string,
+    req: Pick<ReportRequest, "reason" | "details" | "contact">,
+    source: { ipHash: string },
+  ): Promise<ReportResult> {
+    const [row] = await db
+      .select({ trace: traces, authorBannedAt: users.bannedAt })
+      .from(traces)
+      .innerJoin(users, eq(users.id, traces.userId))
+      .where(eq(traces.id, traceId));
+    const t = row?.trace;
+    if (!t || !canViewTrace(t, null, { bannedAt: row.authorBannedAt })) throw notFound("Trace");
+    const [dup] = await db
+      .select()
+      .from(reports)
+      .where(
+        and(
+          eq(reports.traceId, traceId),
+          isNull(reports.reporterId),
+          eq(reports.reporterIpHash, source.ipHash),
+          eq(reports.reason, req.reason),
+          inArray(reports.status, PENDING_REPORT),
+        ),
+      );
+    if (dup) return { report: dup, quarantined: false };
+    const [report] = await db
+      .insert(reports)
+      .values({
+        id: newId("report"),
+        traceId,
+        reporterId: null,
+        reason: req.reason,
+        details: req.details ?? null,
+        reporterContact: req.contact ?? null,
+        reporterIpHash: source.ipHash,
+        status: "open",
+        createdAt: clock.now(),
+      })
+      .returning();
+    return { report: report!, quarantined: false };
   }
 
   // ------------------------------------------------------------- admin
@@ -525,16 +588,29 @@ export function createModerationService(
     });
   }
 
+  /**
+   * Reports, newest first. While listing only pending reports, leak reports (pii_leak,
+   * secret_leak) come before every other reason, so a takedown request is never buried under
+   * spam reports (docs/plans/BETA_READINESS_PLAN.md W8).
+   */
   async function listReports(
     viewer: Viewer,
     opts: { status?: ReportStatusValue[]; limit?: number } = {},
   ): Promise<ReportRow[]> {
     requireAdmin(viewer);
+    const status = opts.status ?? PENDING_REPORT;
+    const leaksFirst = status.every((s) => PENDING_REPORT.includes(s));
     return db
       .select()
       .from(reports)
-      .where(inArray(reports.status, opts.status ?? ["open", "auto_quarantined"]))
-      .orderBy(desc(reports.createdAt), desc(reports.id))
+      .where(inArray(reports.status, status))
+      .orderBy(
+        ...(leaksFirst
+          ? [sql`case when ${inArray(reports.reason, [...LEAK_REASONS])} then 0 else 1 end`]
+          : []),
+        desc(reports.createdAt),
+        desc(reports.id),
+      )
       .limit(Math.min(opts.limit ?? 100, 500));
   }
 
@@ -747,6 +823,7 @@ export function createModerationService(
 
   return {
     createReport,
+    createAnonymousReport,
     quarantine,
     restore,
     remove,

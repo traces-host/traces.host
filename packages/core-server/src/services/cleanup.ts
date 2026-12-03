@@ -1,6 +1,13 @@
-import { and, eq, inArray, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import type { ServiceContext } from "../context.js";
-import { cliDeviceRequests, exportsTable, rateLimits, traces, uploads } from "../db/schema.js";
+import {
+  cliDeviceRequests,
+  exportsTable,
+  rateLimits,
+  reports,
+  traces,
+  uploads,
+} from "../db/schema.js";
 import { runCreditCleanup } from "./credit.js";
 import { DEVICE_FLOW } from "./device.js";
 import { createInferenceRuntimeService } from "./inference.js";
@@ -27,6 +34,8 @@ export interface CleanupReport {
   creditDebtsForgiven: number;
   /** `inference_session_totals` rows idle for 180 days. */
   inferenceSessionTotalsRows: number;
+  /** Anonymous reports whose contact address (and IP hash) was deleted. */
+  anonymousReportContacts: number;
 }
 
 /** Usage ledger retention and idle sticky-route retention (docs/plans/AGENT_PLAN.md §2, §4.3). */
@@ -58,6 +67,7 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
       creditLotsExpired: 0,
       creditDebtsForgiven: 0,
       inferenceSessionTotalsRows: 0,
+      anonymousReportContacts: 0,
     };
 
     // 1. Exports past their expiry (ready ones, plus invalidated ones whose blob may remain).
@@ -203,8 +213,41 @@ export function createCleanupService(ctx: ServiceContext, deps: { processing: Pr
     report.creditDebtsForgiven = credit.forgivenDebts;
     report.inferenceSessionTotalsRows = credit.sessionTotals;
 
+    // 11. Anonymous reporters' contact details (docs/plans/BETA_READINESS_PLAN.md W8): the
+    // contact address and IP hash once the report is resolved; the contact address alone after
+    // the owner-set retention period while it is still open.
+    report.anonymousReportContacts = await purgeReportContacts(now);
+
     ctx.logger?.info(report, "cleanup finished");
     return report;
+  }
+
+  async function purgeReportContacts(now: Date): Promise<number> {
+    const resolved = await db
+      .update(reports)
+      .set({ reporterContact: null, reporterIpHash: null })
+      .where(
+        and(
+          inArray(reports.status, ["actioned", "dismissed"]),
+          or(isNotNull(reports.reporterContact), isNotNull(reports.reporterIpHash)),
+        ),
+      )
+      .returning({ id: reports.id });
+    const days = config.limits.anonymousReportContactRetentionDays;
+    const expired =
+      days === null
+        ? []
+        : await db
+            .update(reports)
+            .set({ reporterContact: null })
+            .where(
+              and(
+                isNotNull(reports.reporterContact),
+                lt(reports.createdAt, new Date(now.getTime() - days * 86_400_000)),
+              ),
+            )
+            .returning({ id: reports.id });
+    return resolved.length + expired.length;
   }
 
   return { run };
