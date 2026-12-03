@@ -1,5 +1,10 @@
 import type { AddressInfo } from "node:net";
-import type { Logger } from "@traces-host/core-server";
+import {
+  createErrorReporter,
+  createLogger,
+  exitAfterFlush,
+  type Logger,
+} from "@traces-host/core-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createWorkerHealth,
@@ -139,6 +144,37 @@ describe("worker health", () => {
     expect(exit).toHaveBeenCalledWith(1);
     await health.tick();
     expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts the watchdog's fatal report before exiting when given exitAfterFlush", async () => {
+    const order: string[] = [];
+    const reporter = createErrorReporter({
+      url: "http://errors.internal/api/ingest",
+      key: "k",
+      // The default batching timer (2 s) would fire long after the exit; only the flush sends.
+      flushIntervalMs: 60_000,
+      fetch: (async (_u: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { events: { level: string }[] };
+        order.push(`post:${body.events.map((e) => e.level).join(",")}`);
+        return new Response("{}");
+      }) as unknown as typeof fetch,
+    });
+    const fakeExit = vi.fn((code: number) => void order.push(`exit:${code}`));
+    const logger = createLogger({
+      destination: { write: () => {} },
+      onError: reporter.captureLog,
+    });
+    const { health, advance } = setup({
+      unhealthyExitMs: 300_000,
+      logger,
+      exit: exitAfterFlush(reporter, { exit: fakeExit }),
+    });
+    await health.tick();
+    advance(300_001);
+    await health.tick();
+    await vi.waitFor(() => expect(fakeExit).toHaveBeenCalled());
+    expect(order).toEqual(["post:fatal", "exit:1"]);
+    await reporter.close();
   });
 
   it("exits when startup hangs past the limit", async () => {

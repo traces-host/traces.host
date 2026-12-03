@@ -100,9 +100,24 @@ export function identityLiterals(hints: IdentityHints): Literal[] {
   return [...out.values()].sort((a, b) => b.text.length - a.text.length);
 }
 
-/** A home directory of anyone (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`). */
-const HOME_SEGMENT_RE =
-  /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?=\/|\\|%2F)/gi;
+/**
+ * A home directory of anyone (`/Users/<name>/`, `/home/<name>/`, `\\wsl$\<distro>\home\<name>\`)
+ * followed by a separator, or a Windows one in any form: `C:\Users\<name>`, WSL
+ * `/mnt/c/Users/<name>`, Git Bash `/c/Users/<name>`, Cygwin `/cygdrive/c/Users/<name>`, where the
+ * name may contain spaces and may also end the line or come before a quote, a prompt's `>` or
+ * `,;:` (docs/plans/PRODUCTION_READINESS_PLAN.md §R18).
+ */
+const HOME_SEGMENT_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])(?:(?:(?:\\{2,4}|\/\/)wsl(?:\$|\.localhost)(?:\\\\|\\|\/)[\w.-]{1,64}(?:\\\\|\\|\/)home(?:\\\\|\\|\/)|(?:\/|\\\/|%2F)(?:Users|home)(?:\/|\\\/|%2F))([\p{L}\p{N}][\p{L}\p{N}._-]{0,63})(?=\/|\\|%2F)|(?:[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)|(?:(?:\/|\\\/)(?:mnt|cygdrive))?(?:\/|\\\/)[A-Za-z](?:\/|\\\/)Users(?:\/|\\\/))([\p{L}\p{N}][\p{L}\p{N}._-]{0,63}(?: [\p{L}\p{N}][\p{L}\p{N}'’._-]*){0,3})(?=\/|\\|%2F|[>"'${"`"},;:]|[ \t]*(?:\r?\n|$)))`,
+  "giu",
+);
+
+/** True when the home folder name (or its first words) is one of `NON_USER_HOMES`. */
+function nonUserHome(name: string, nonUser: ReadonlySet<string>): boolean {
+  const words = name.replace(/\.+$/, "").split(" ");
+  for (let k = 1; k <= words.length; k++) if (nonUser.has(words.slice(0, k).join(" "))) return true;
+  return false;
+}
 
 /** `text` with trusted placeholders and allowed terms blanked out (same length). */
 function blankKnown(text: string, lower: string, allowed: string[], trusted: TrustedPlaceholders) {
@@ -172,7 +187,7 @@ export function literalCheck(
     if (/users|home/i.test(hay)) {
       HOME_SEGMENT_RE.lastIndex = 0;
       for (const m of hay.matchAll(HOME_SEGMENT_RE)) {
-        if (nonUser.has(m[1]!.replace(/\.+$/, ""))) continue;
+        if (nonUserHome(m[1] ?? m[2]!, nonUser)) continue;
         report("literal-home-path", path, text.slice(m.index, m.index + m[0].length), suffix);
       }
     }

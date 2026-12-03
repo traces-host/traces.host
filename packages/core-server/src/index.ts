@@ -66,7 +66,9 @@ export {
   type ErrorReporter,
   type ErrorReporterOptions,
   errorReporterFromEnv,
+  exitAfterFlush,
   type IngestEventInput,
+  installProcessErrorHandlers,
   parseStack,
   type ReportContext,
 } from "./errors/index.js";

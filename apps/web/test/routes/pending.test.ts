@@ -139,6 +139,38 @@ describe("pending revisions over REST", () => {
     expect(ok.body).toMatchObject({ status: "published", pendingRevision: null });
   });
 
+  it("needs acknowledgeNerNotRun for an update name detection only partly scanned", async () => {
+    const owner = await userAndSignIn(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace({ reply: "live" }), {
+      key: "partial",
+      publish: true,
+    });
+    const base = makeTrace({ reply: "partial ner" });
+    const flagged = {
+      ...base,
+      redaction: {
+        ...base.redaction!,
+        risk_flags: [
+          { code: "ner_budget_exceeded", severity: "high" as const, message: "partial" },
+        ],
+      },
+    };
+    await uploadTrace(t, owner.id, flagged, { key: "partial" });
+    const refused = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: "ner_budget_exceeded" });
+    const ok = await call(publishPending, "/api/v1/traces/x/pending/publish", {
+      method: "POST",
+      params: { id },
+      body: { acknowledgeNerNotRun: true },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ status: "published", pendingRevision: null });
+  });
+
   it("discards the pending revision", async () => {
     const owner = await userAndSignIn(t, "owner");
     const id = await publishedWithPending(owner.id);

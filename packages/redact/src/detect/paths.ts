@@ -11,8 +11,66 @@ import { BOT_EMAILS } from "./pii.js";
 // Home paths of any user -> ~
 // ---------------------------------------------------------------------------
 
-const HOME_RE =
-  /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home|export(?:\/|\\\/|%2F)home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)(?:Users|Documents and Settings)(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?![A-Za-z0-9._-]*[A-Za-z0-9_-])/gi;
+const SEP = String.raw`(?:\/|\\\/|%2F)`;
+const WIN_SEP = String.raw`(?:\\\\|\\|\/)`;
+const SLASH = String.raw`(?:\/|\\\/)`;
+/** `\\wsl$\<distro>\home\` and `\\wsl.localhost\<distro>\home\` (also JSON-escaped, or with `/`). */
+const WSL_UNC = String.raw`(?:\\{2,4}|\/\/)wsl(?:\$|\.localhost)${WIN_SEP}[\w.-]{1,64}${WIN_SEP}home${WIN_SEP}`;
+/**
+ * Home directories: `/Users/<x>`, `/home/<x>`, `/export/home/<x>`, a WSL distro's
+ * `\\wsl$\<distro>\home\<x>` seen from Windows; Windows `C:\Users\<x>` (and
+ * `Documents and Settings`), its WSL form `/mnt/c/Users/<x>`, its Git Bash form `/c/Users/<x>`
+ * and its Cygwin form `/cygdrive/c/Users/<x>` (docs/plans/PRODUCTION_READINESS_PLAN.md §R18).
+ * Group `win` marks the Windows forms, whose folder names can contain spaces (see
+ * `windowsUserTail`).
+ */
+const HOME_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])(?:${WSL_UNC}|${SEP}(?:Users|home|export${SEP}home)${SEP}|(?<win>[A-Za-z]:${WIN_SEP}(?:Users|Documents and Settings)${WIN_SEP}|(?:${SLASH}mnt|${SLASH}cygdrive)?${SLASH}[A-Za-z]${SLASH}Users${SLASH}))(?<user>[\p{L}\p{N}][\p{L}\p{N}._-]{0,63})(?![\p{L}\p{N}._-]*[\p{L}\p{N}_-])`,
+  "giu",
+);
+
+/**
+ * More words of a Windows user folder name with spaces (`C:\Users\Jane Doe\…`), up to three,
+ * when a path separator, a closing quote or a prompt's `>` follows (`PS C:\Users\Jane Doe> dir`).
+ */
+const WIN_USER_TAIL_RE = /^(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){1,3}(?=[\\/"'`>])/u;
+/** One more word, then the end of the line or a `,`, `;` or `:` (`… is C:\Users\jane doe.`). */
+const WIN_USER_WORD_END_RE = /^ ([\p{L}\p{N}][\p{L}\p{N}'’-]*)(?=[ \t]*(?:[,;:.]|\r?\n|\\[nr]|$))/u;
+/** Capitalised words after a capitalised folder name in prose (`C:\Users\Jane Doe and then`). */
+const WIN_USER_TITLE_RE =
+  /^(?: \p{Lu}[\p{Ll}\p{M}'’-]+(?:-\p{Lu}[\p{Ll}\p{M}'’-]+)?){1,2}(?![\p{L}\p{N}_])/u;
+/** Capitalised words that start the sentence after a path rather than continue a name. */
+const NOT_NAME_TAIL = new Set(
+  "i a an the and or but so then and when if to in on at of for with from into is was are be has had have it its this that there these those we you he she they my your our his her their not no yes also now please here again too first instead only".split(
+    " ",
+  ),
+);
+
+/**
+ * The rest of a Windows user folder name with spaces after its first word, or "". Terminated
+ * forms (a separator, quote or `>` after up to three words) are taken as they are; at the end
+ * of a line or before `,;:.` one more word is taken unless it starts a sentence; in running prose
+ * only capitalised words after a capitalised first word are (a folder name is at most its own
+ * segment, so `C:\Users\jane and then I ran` keeps `and then I ran`).
+ */
+function windowsUserTail(text: string, end: number, first: string): string {
+  if (text[end] !== " ") return "";
+  const rest = text.slice(end, end + 200);
+  const tail = WIN_USER_TAIL_RE.exec(rest);
+  if (tail) return tail[0];
+  const word = WIN_USER_WORD_END_RE.exec(rest);
+  if (word && !NOT_NAME_TAIL.has(word[1]!.toLowerCase())) return word[0];
+  if (!/^\p{Lu}/u.test(first)) return "";
+  const title = WIN_USER_TITLE_RE.exec(rest);
+  if (!title) return "";
+  let out = "";
+  for (const w of title[0].split(" ").slice(1)) {
+    if (NOT_NAME_TAIL.has(w.toLowerCase())) break;
+    out += ` ${w}`;
+  }
+  return out;
+}
+
 export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "shared",
   "linuxbrew",
@@ -29,6 +87,7 @@ export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "somebody",
   "foo",
   "default",
+  "default user",
   "public",
   "all users",
   "<user>",
@@ -39,10 +98,16 @@ export const NON_USER_HOMES: ReadonlySet<string> = new Set([
 export function detectHomePaths(text: string, hints: CompiledHints, out: Detection[]): void {
   if (!/Users|home|Documents and Settings/i.test(text)) return;
   for (const m of text.matchAll(HOME_RE)) {
-    const user = m[1]!.replace(/\.+$/, "");
+    const raw = m.groups!.user!;
+    let user = raw.replace(/\.+$/, "");
+    let end = m.index + m[0].length - (raw.length - user.length);
+    if (m.groups!.win && user === raw && !NON_USER_HOMES.has(user.toLowerCase())) {
+      const tail = windowsUserTail(text, end, user);
+      user += tail;
+      end += tail.length;
+    }
     const lower = user.toLowerCase();
     if (NON_USER_HOMES.has(lower)) continue;
-    const end = m.index + m[0].length - (m[1]!.length - user.length);
     out.push({
       category: "path",
       rule: "home-path",
@@ -53,6 +118,22 @@ export function detectHomePaths(text: string, hints: CompiledHints, out: Detecti
       priority: PRIORITY.homePath,
       rewrite: "~",
     });
+  }
+}
+
+const WSL_USER_RE =
+  /(?<![\p{L}\p{N}_])\/mnt\/([a-z])\/Users\/([\p{L}\p{N}][\p{L}\p{N}._-]{0,63}(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){0,3})(?=\/)/giu;
+
+/**
+ * Windows home folders a WSL session reached through `/mnt/<drive>/Users/<x>/…`, as home
+ * directories to add to the hints (§R18): the Windows user is the uploader too.
+ */
+export function wslWindowsHomes(text: string, into: Set<string>): void {
+  if (!text.includes("/mnt/")) return;
+  for (const m of text.matchAll(WSL_USER_RE)) {
+    const user = m[2]!.replace(/\.+$/, "");
+    if (NON_USER_HOMES.has(user.toLowerCase())) continue;
+    into.add(`/mnt/${m[1]!.toLowerCase()}/Users/${user}`);
   }
 }
 

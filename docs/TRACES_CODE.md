@@ -29,7 +29,7 @@ traces.host stops serving versions that are too old. When that happens, Traces C
 3. Traces Code shows a link and a code. Open the link, sign in to traces.host with GitHub, check the code and approve. The code is valid for 15 minutes.
 4. Pick a model and ask for what you want done. Traces Code reads your code, runs commands and edits files, like OpenCode.
 
-Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and doesn't expire. You can revoke it at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
+Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and expires after a period traces.host sets (currently 90 days); after that, run `/connect` again to sign in. You can revoke it sooner at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
 
 ### Using it next to OpenCode
 
@@ -142,7 +142,7 @@ Then Traces Code walks you through the rest with a few questions:
 1. **Sign in.** If the CLI isn't signed in yet, you get a link and a code to sign in to traces.host. Sign in to the same account you use in Traces Code; uploads from another account work but don't earn credit, and the review warns you about it.
 2. **Name detector.** If your redaction settings use the name detector and it isn't downloaded yet, you're asked before it downloads.
 3. **Review.** The CLI redacts the session and you see what it replaced and any risk flags. Choose **Private draft** or **Publish now**. The first time, you also accept the disclaimer. A session where a likely secret survived redaction is blocked and never uploaded.
-4. **Publish.** Publishing asks you to confirm CC0-1.0, and to accept the Terms if you haven't accepted the current version. If the name detector didn't run on the session (it isn't downloaded, you declined it, or it can't run on your computer), you choose first: download it and redact again, publish without name detection, or upload a private draft instead.
+4. **Publish.** Publishing asks you to confirm CC0-1.0, and to accept the Terms if you haven't accepted the current version. If the name detector didn't run on the session (it isn't downloaded, you declined it, or it can't run on your computer), you choose first: download it and redact again, publish without name detection, or upload a private draft instead. If the session has more text than the name detector scans (about 2 MB), you choose between publishing anyway and a private draft.
 5. **Done.** A notice shows the link to the draft or the published page.
 
 Nothing is uploaded until you've answered. Closing a question cancels the upload. The CLI uses its own sign-in and its own redaction settings (`redact.toml`), so `/traces upload` and `traces upload` in a terminal redact the same way. If the CLI isn't on your `PATH`, set `TRACES_CLI_PATH` to it.

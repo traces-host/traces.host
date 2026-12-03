@@ -1,11 +1,16 @@
 // Railway infrastructure for traces.host: one file for every environment (staging, production).
 //
-//   railway config plan --environment staging    # preview, changes nothing
-//   railway config apply --environment staging   # create/update to match this file
+//   node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
+//   node scripts/railway-apply.mjs --environment staging             # apply the pinned plan
+//
+// Apply only through scripts/railway-apply.mjs (AGENTS.md §9), never a bare
+// `railway config apply`: it plans from a clean `origin/main`, refuses risky changes (a bucket,
+// database or volume created or destroyed) unless each is named with `--allow`, and applies
+// exactly the plan it checked.
 //
 // This file owns the whole environment: a resource left out of it is deleted on apply.
 // Secrets and per-environment values are preserve()d — set them once with
-// `railway variable set` and they stay on Railway, out of source. See docs/DEPLOY.md.
+// `railway variable set --stdin` and they stay on Railway, out of source. See docs/DEPLOY.md.
 import {
   bucket,
   defineRailway,
@@ -15,6 +20,7 @@ import {
   project,
   ref,
   service,
+  volume,
 } from "railway/iac";
 
 const REPO = "traces-host/traces.host";
@@ -63,21 +69,44 @@ const ERRORS_OAUTH_CLIENT_ID = "traces-errors";
 const RESTART = "ALWAYS";
 
 /**
- * When the off-site backup runs: a UTC cron expression, daily at a quiet hour. The owner sets it
- * together with the backup service's OFFSITE_* variables and the retention on the Privacy page
- * (docs/RUNBOOK.md); until then the `backup` service isn't declared.
+ * When the backup service starts a run (ops/backup, docs/RUNBOOK.md): a five-field cron
+ * expression in UTC. Owner value (2026-12-02): daily at 09:00 UTC.
  */
-export const BACKUP_CRON_SCHEDULE: string | undefined = undefined;
+export const BACKUP_CRON_SCHEDULE = "0 9 * * *";
 
 /**
- * Off-site backup job (ops/backup, docs/RUNBOOK.md): dumps Postgres and syncs the bucket to a
- * bucket outside Railway, then exits. Exported for scripts/check-railway.ts.
+ * Backup retention (owner values, 2026-12-02; ops/backup/run.sh has the same defaults). Daily
+ * dumps are kept `keepDaily` days, Sunday dumps `keepWeekly` weeks, and blobs the mirror saw
+ * deleted `deletedDays` days. The Privacy page states the last two (BACKUP_DUMP_RETENTION,
+ * BACKUP_DELETED_FILES_RETENTION); scripts/check-railway.ts fails when they disagree.
  */
-export function backupService(
-  db: ReturnType<typeof postgres>,
-  storage: ReturnType<typeof bucket>,
-  schedule: string,
-) {
+export const BACKUP_RETENTION = { keepDaily: "7", keepWeekly: "4", deletedDays: "30" } as const;
+
+/**
+ * The backup volume. 5000 MB is the most a volume can have on Railway's Hobby plan, which
+ * production is on; run.sh skips the blob mirror (and alerts) before it would pass 90%.
+ */
+export const BACKUP_VOLUME = "backup-volume";
+export const BACKUP_VOLUME_SIZE_MB = 5000;
+export const BACKUP_MOUNT_PATH = "/backups";
+
+/** What the backup service copies. */
+export interface BackupSources {
+  /** The app's database (`Postgres`). */
+  db: ReturnType<typeof postgres>;
+  /** The error tracker's database (`errors-postgres`). */
+  errorsDb: ReturnType<typeof postgres>;
+  /** The app bucket. */
+  storage: ReturnType<typeof bucket>;
+}
+
+/**
+ * Backup service (ops/backup, docs/RUNBOOK.md): a long-running container whose crond dumps both
+ * Postgres databases (each checked by a test restore) and mirrors the bucket onto its own volume
+ * on `schedule`, and keeps running so the owner can `railway ssh --service backup` to restore.
+ * Exported for scripts/check-railway.ts.
+ */
+export function backupService({ db, errorsDb, storage }: BackupSources, schedule: string) {
   return service("backup", {
     source: github(REPO, SOURCE),
     build: {
@@ -85,16 +114,34 @@ export function backupService(
       dockerfilePath: "ops/backup/Dockerfile",
       watchPatterns: ["/ops/backup/**"],
     },
-    // A failed run is recorded and retried at the next scheduled time, never in a loop.
-    deploy: { cronSchedule: schedule, restartPolicyType: "NEVER" },
+    // No healthcheck: Railway only probes one while a deploy goes live, so a "backups are
+    // stale" check would block deploying the fix for broken backups. Failed runs alert instead.
+    // One replica: two would run every backup twice into the same volume.
+    deploy: { restartPolicyType: RESTART },
+    replicas: 1,
+    volumeMounts: {
+      [BACKUP_MOUNT_PATH]: volume(BACKUP_VOLUME, { sizeMB: BACKUP_VOLUME_SIZE_MB }),
+    },
     env: {
+      BACKUP_CRON_SCHEDULE: schedule,
+      BACKUP_KEEP_DAILY: BACKUP_RETENTION.keepDaily,
+      BACKUP_KEEP_WEEKLY: BACKUP_RETENTION.keepWeekly,
+      BACKUP_DELETED_RETENTION_DAYS: BACKUP_RETENTION.deletedDays,
       DATABASE_URL: ref(db, "DATABASE_URL"),
+      // Error reports are backed up too, so the Privacy page's backup retention covers them
+      // (AGENTS.md §8).
+      ERRORS_DATABASE_URL: ref(errorsDb, "DATABASE_URL"),
       BUCKET: ref(storage, "BUCKET"),
       ACCESS_KEY_ID: ref(storage, "ACCESS_KEY_ID"),
       SECRET_ACCESS_KEY: ref(storage, "SECRET_ACCESS_KEY"),
       REGION: ref(storage, "REGION"),
       ENDPOINT: ref(storage, "ENDPOINT"),
-      // The off-site bucket (S3-compatible, outside Railway, versioned or object-locked).
+      // Failed runs are reported to the error tracker as service `backup` once the owner adds a
+      // `backup:<key>` entry to the tracker's ERRORS_INGEST_KEYS and sets this key to match.
+      ERRORS_INGEST_URL,
+      ERRORS_INGEST_KEY: preserve(),
+      // Optional second copy outside Railway (S3-compatible, versioned or object-locked); unset
+      // → skipped. Set them only after the Privacy page names the provider (docs/RUNBOOK.md).
       OFFSITE_BUCKET: preserve(),
       OFFSITE_ENDPOINT: preserve(),
       OFFSITE_ACCESS_KEY_ID: preserve(),
@@ -102,6 +149,13 @@ export function backupService(
       OFFSITE_REGION: preserve(),
       OFFSITE_PROVIDER: preserve(),
       OFFSITE_FORCE_PATH_STYLE: preserve(),
+      // Owner values (docs/RUNBOOK.md): unset alert webhook → failures only reach the tracker
+      // (if keyed) and the logs; unset heartbeat → nothing notices runs that stop; unset delete
+      // limit → 5%. BACKUP_FORCE_SYNC is left out on purpose: it is a one-off override, set by
+      // hand for one run and removed.
+      BACKUP_ALERT_WEBHOOK_URL: preserve(),
+      BACKUP_HEARTBEAT_URL: preserve(),
+      BACKUP_MAX_DELETE_PERCENT: preserve(),
     },
   });
 }
@@ -258,13 +312,16 @@ export default defineRailway(() => {
       // Same value as web's.
       ERRORS_OAUTH_CLIENT_SECRET: preserve(),
       ERRORS_SESSION_SECRET: preserve(),
-      // `service:key,…` for web, web-client, worker and gateway.
+      // `service:key,…` for web, web-client, worker, gateway and backup.
       ERRORS_INGEST_KEYS: preserve(),
       // Owner values: unset alert webhook → no alerts; unset retention → keep every event;
       // unset session lifetime → sign-in stays off (the UI says so).
       ERRORS_ALERT_WEBHOOK_URL: preserve(),
       ERRORS_EVENT_RETENTION_DAYS: preserve(),
       ERRORS_SESSION_TTL_HOURS: preserve(),
+      // Owner value (2026-12-02): at most 20 alerts per service per hour, so a failure loop
+      // can't flood the alert channel.
+      ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "20",
     },
   });
 
@@ -277,7 +334,7 @@ export default defineRailway(() => {
       gateway,
       errorsDb,
       errors,
-      ...(BACKUP_CRON_SCHEDULE ? [backupService(db, storage, BACKUP_CRON_SCHEDULE)] : []),
+      backupService({ db, errorsDb, storage }, BACKUP_CRON_SCHEDULE),
     ],
   });
 });

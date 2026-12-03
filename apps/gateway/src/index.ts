@@ -10,6 +10,7 @@ import {
   createLogger,
   dbProfileOptions,
   errorReporterFromEnv,
+  installProcessErrorHandlers,
   safeError,
   serviceConfig,
   systemClock,
@@ -31,6 +32,12 @@ const HARD_EXIT_MS = 73_000;
 // First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
 const reporter = errorReporterFromEnv(process.env, {
   onDrop: (count, reason) => console.warn(`error reports dropped: ${count} (${reason})`),
+});
+// Errors nothing caught: logged scrubbed at fatal (so reported), flushed, then exit 1, as Node
+// would have exited anyway (packages/core-server/src/errors/process.ts).
+installProcessErrorHandlers({
+  logger: createLogger({ name: "gateway", onError: reporter.captureLog }),
+  reporter,
 });
 
 async function main(): Promise<void> {

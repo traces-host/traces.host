@@ -137,3 +137,51 @@ export function commentSpans(text: string, maxSpans = 2000): { start: number; en
   if (blockStart >= 0) out.push({ start: blockStart, end: blockEnd });
   return out;
 }
+
+const PROSE_WORDS_RE = /(?:[\p{L}][\p{L}'’-]+[,.;:!?]?\s+){3,}[\p{L}][\p{L}'’-]+/u;
+const CODE_CHAR_RE = /[{}()[\];=<>$\\|`#*^~_]/g;
+/** Base64, hex and digit runs: nothing NER could name, and slow to send. */
+const BLOB_RE = /[A-Za-z0-9+/]{40,}={0,2}|\b[0-9a-fA-F]{16,}\b|\d[\d,.: -]{14,}\d/;
+const MAX_PROSE_CHUNK = 2000;
+
+function proseLine(line: string): boolean {
+  const t = line.trim();
+  if (t.length < 20 || t.length > 4000) return false;
+  if (COMMENT_LINE_RE.test(line)) return false; // already sent with the comments
+  if (!PROSE_WORDS_RE.test(t)) return false;
+  if (BLOB_RE.test(t)) return false;
+  const code = t.match(CODE_CHAR_RE)?.length ?? 0;
+  if (code / t.length > 0.04) return false;
+  const visible = t.replace(/\s/g, "");
+  const letters = visible.match(/\p{L}/gu)?.length ?? 0;
+  return letters / visible.length >= 0.6;
+}
+
+/**
+ * Prose-like chunks of tool output worth sending to NER with the budget left after natural
+ * text and comments (docs/plans/PRODUCTION_READINESS_PLAN.md §R16): runs of lines made mostly
+ * of words. Code, tables, JSON, base64 and long hex or number runs are skipped.
+ */
+export function proseSpans(text: string, maxSpans = 2000): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let pos = 0;
+  let blockStart = -1;
+  let blockEnd = -1;
+  const flush = () => {
+    if (blockStart >= 0) out.push({ start: blockStart, end: blockEnd });
+    blockStart = -1;
+  };
+  while (pos <= text.length && out.length < maxSpans) {
+    let nl = text.indexOf("\n", pos);
+    if (nl < 0) nl = text.length;
+    if (proseLine(text.slice(pos, nl))) {
+      if (blockStart >= 0 && nl - blockStart > MAX_PROSE_CHUNK) flush();
+      if (blockStart < 0) blockStart = pos;
+      blockEnd = nl;
+    } else flush();
+    if (nl >= text.length) break;
+    pos = nl + 1;
+  }
+  if (out.length < maxSpans) flush();
+  return out;
+}

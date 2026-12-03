@@ -4,6 +4,7 @@
  */
 import type {
   CollectionDetail,
+  CollectionInvitation,
   CollectionRole,
   CollectionStats,
   CollectionSummary,
@@ -181,6 +182,20 @@ export function toCollectionSummary(
     downloadCount: c.downloadCount,
     role: extras.role ?? null,
     updatedAt: c.updatedAt.toISOString(),
+  };
+}
+
+/** A pending invitation to contribute (docs/plans/BETA_READINESS_PLAN.md W4). */
+export function toCollectionInvitation(r: {
+  collection: CollectionRow;
+  owner: AuthorFields;
+  invitedBy: AuthorFields | null;
+  invitedAt: Date;
+}): CollectionInvitation {
+  return {
+    collection: toCollectionSummary(r.collection, r.owner),
+    invitedBy: r.invitedBy ? toPublicUser(r.invitedBy) : null,
+    invitedAt: r.invitedAt.toISOString(),
   };
 }
 

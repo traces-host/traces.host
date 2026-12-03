@@ -145,6 +145,7 @@ Each argument can be:
 | `--agent <agent>` | Only match sessions from this agent when resolving ids. |
 | `--no-ner` | Skip the local name detector for this run. This is also how you publish without it. |
 | `--download-ner` | Download the name detector if it's missing, without asking, even with `--yes` or `--json`. |
+| `--allow-partial-ner` | Publish a trace even though it has more text than the name detector scans (about 2 MB), so part of it was checked by rules only. |
 | `--strength <low\|high>` | Use this redaction strength for this run. |
 
 ### Unchanged sessions
@@ -310,6 +311,8 @@ Runs that can't ask (with `--yes` or `--json`, or without a terminal) never down
 - pass `--download-ner` (or run the command in a terminal, which asks again even if you declined before), or
 - pass `--no-ner`, or set `ner = false`, to publish without name detection on purpose.
 
+A trace with more text than the name detector scans (about 2 MB, flagged `ner_budget_exceeded`) is held back the same way: the rest of the trace was checked by rules only. Upload it as a draft and review it, or pass `--allow-partial-ner` to publish it anyway. When you publish several sessions at once, a session held back for either reason is reported (`refused` in `--json`) and the others still upload; the command then exits with status 1.
+
 The same rule applies in the picker (Publish is unavailable, with the reason) and in Traces Code (`/traces publish` asks what to do). Publishing a draft that was redacted without NER from the website asks you to confirm you checked it for names.
 
 Older versions of the CLI had a `ner_model` setting instead. `ner_model = "small"` is read as `strength = "low"` and `ner_model = "large"` as `strength = "high"`. The next time the CLI saves the file, it writes `strength`.
@@ -351,7 +354,7 @@ The CLI also reads these environment variables:
 | `TRACES_CONFIG_DIR` | Where `redact.toml` and the fallback credentials file live. Default `~/.config/traces` (or `$XDG_CONFIG_HOME/traces`). |
 | `TRACES_STATE_DIR` | Where upload history lives. Default `~/.local/state/traces` (or `$XDG_STATE_HOME/traces`). |
 | `TRACES_CACHE_DIR` | Where NER models and cached session summaries live. Default `~/.cache/traces` (or `$XDG_CACHE_HOME/traces`). |
-| `TRACES_MAX_SESSION_MB` | The largest session file the CLI will read, in MB. Larger sessions fail with a clear error instead of running out of memory; compressed Codex rollouts are read up to the limit, with a warning. The default, and the maximum, is about 512 MB, the most Node.js can hold as one string. |
+| `TRACES_MAX_SESSION_MB` | The largest session file the CLI will read, in MB. Larger sessions fail with a clear error instead of running out of memory (`traces list` shows the error in place of the title); compressed Codex rollouts are read up to the limit, with a warning. The default, and the maximum, is about 512 MB, the most Node.js can hold as one string. |
 | `NO_COLOR`, `FORCE_COLOR` | Turn colored output off or on. |
 
 `XDG_*` variables are only used when they hold an absolute path.
@@ -394,6 +397,8 @@ Through it, a program can check the sign-in and start one, find a session, redac
 **"The interactive picker needs a terminal."** You ran `traces` from a script or a pipe. Use `traces list` to find sessions and `traces upload <session…> --yes` to upload them.
 
 **"Not publishing …: … name detector … isn't downloaded".** Publishing needs the name detector. Pass `--download-ner`, upload a draft instead, or pass `--no-ner` to publish without it. See [Redaction strength](#redaction-strength).
+
+**"Not publishing …: it has more text than name detection scans".** The session is longer than the name detector reads (about 2 MB of text), so the rest was checked by rules only. Upload it as a draft and check it for names on traces.host, or pass `--allow-partial-ner` to publish it anyway.
 
 **"--publish needs --yes when not running interactively."** There's no terminal to ask for confirmation. Add `--yes` if you really mean to publish.
 
