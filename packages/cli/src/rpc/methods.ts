@@ -17,6 +17,7 @@ import {
   DISCLAIMER_TEXT,
   describeResult,
   type NerStatus,
+  nerPartial,
   nerRequiredForPublish,
   type PreparedTrace,
   type RedactionContext,
@@ -49,6 +50,7 @@ const Prepare = Redaction.extend({
   session: z.string().min(1).max(4096),
   agent: Agent.optional(),
   title: z.string().max(300).optional(),
+  allowPartialNer: z.boolean().optional(),
 }).strict();
 const ConsentStatus = z.object({ publish: z.boolean() }).strict();
 const AcceptTerms = z.object({ version: z.string().min(1).max(40).nullable() }).strict();
@@ -217,6 +219,8 @@ export function createRpcMethods(opts: RpcMethodsOptions): {
       if (call.signal.aborted) throw new DOMException("Cancelled", "AbortError");
       call.notify("$/progress", { id: call.id, phase: "redact" });
       const trace = await traces.prepare(ref, loaded.context, { title: p.title });
+      // Accepting partial name detection is per request, not part of the cached context.
+      trace.allowPartialNer = p.allowPartialNer === true;
       const previous = await traces.lastUpload(trace.keyHash);
       const prepareId = randomUUID();
       const timer = setTimeout(() => release(prepareId), PREPARED_TTL_MS);
@@ -246,6 +250,7 @@ export function createRpcMethods(opts: RpcMethodsOptions): {
           status: loaded.ner,
           backend: trace.report.ner.backend,
           optOut: trace.nerOptOut,
+          partial: nerPartial(trace),
         },
         nerRequiredForPublish: nerRequiredForPublish(trace),
         warnings: [...loaded.warnings, ...trace.warnings.slice(0, 5)],

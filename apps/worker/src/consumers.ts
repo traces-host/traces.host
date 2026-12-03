@@ -33,13 +33,22 @@ export const SCHEDULES: { name: JobName; cron: string; data: object }[] = [
   { name: JOB_NAMES.opsCanary, cron: "*/10 * * * *", data: {} },
 ];
 
-/** Per-queue local concurrency: processing is CPU bound (gunzip, validation, indexing), exports are IO heavy. */
-export function concurrencyFor(name: JobName, base: number): number {
+/**
+ * Jobs one replica runs at once on the memory-heavy queues (docs/plans/BETA_READINESS_PLAN.md
+ * §C5): each large trace can hold over 1 GB while it is processed or exported.
+ */
+export interface WorkerConcurrency {
+  process: number;
+  export: number;
+}
+
+/** Per-queue local concurrency: processing and exports are configured; the rest are fixed. */
+export function concurrencyFor(name: JobName, base: WorkerConcurrency): number {
   switch (name) {
     case "trace.process":
-      return base;
+      return base.process;
     case "export.build":
-      return Math.max(1, Math.floor(base / 2));
+      return base.export;
     case "github.refresh":
       return 2;
     default:
@@ -47,10 +56,23 @@ export function concurrencyFor(name: JobName, base: number): number {
   }
 }
 
+/**
+ * Handlers one replica can run at once across every queue. The worker's DB pool is sized from
+ * it, so a handler never waits for a connection (docs/plans/BETA_READINESS_PLAN.md §C14).
+ */
+export function totalConcurrency(base: WorkerConcurrency): number {
+  return Object.values(JOB_NAMES).reduce((sum, name) => sum + concurrencyFor(name, base), 0);
+}
+
+/** Query pool size for the worker: every handler at once, plus headroom for the startup tasks. */
+export function workerPoolSize(base: WorkerConcurrency): number {
+  return totalConcurrency(base) + 2;
+}
+
 export async function registerConsumers(
   boss: BossLike,
   runner: JobRunner,
-  opts: { concurrency: number; logger: Logger },
+  opts: { concurrency: WorkerConcurrency; logger: Logger },
 ): Promise<void> {
   for (const name of Object.values(JOB_NAMES)) {
     const policy = JOB_POLICIES[name];

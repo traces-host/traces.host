@@ -148,6 +148,11 @@ export interface PreparedTrace {
   nerOptOut: boolean;
   /** The redaction strength this run used (names the models in "NER required" messages). */
   nerStrength: Strength;
+  /**
+   * The user accepted publishing a trace whose text didn't all fit in the NER budget
+   * (`--allow-partial-ner`, RPC `allowPartialNer`). See `nerRequiredForPublish`.
+   */
+  allowPartialNer?: boolean;
 }
 
 export interface RedactionContextOptions {
@@ -160,6 +165,11 @@ export interface RedactionContextOptions {
   nerOptOut?: boolean;
   /** The strength this run uses (default: the config's). */
   strength?: Strength;
+  /**
+   * Publishing a trace flagged `ner_budget_exceeded` is allowed (`--allow-partial-ner`, RPC
+   * `allowPartialNer`). Default false.
+   */
+  allowPartialNer?: boolean;
   /** Test hook. */
   collect?: CollectHints;
 }
@@ -172,6 +182,7 @@ export class RedactionContext {
   readonly nerStatus: NerStatus;
   readonly nerOptOut: boolean;
   readonly strength: Strength;
+  readonly allowPartialNer: boolean;
   private readonly collect: CollectHints;
 
   constructor(
@@ -183,6 +194,7 @@ export class RedactionContext {
     this.nerStatus = ner ? "loaded" : (opts.nerStatus ?? "disabled");
     this.nerOptOut = !ner && (opts.nerOptOut ?? false);
     this.strength = opts.strength ?? config.strength;
+    this.allowPartialNer = opts.allowPartialNer ?? false;
     this.collect = opts.collect ?? collectIdentityHints;
   }
 
@@ -258,6 +270,7 @@ export async function prepareTrace(
     nerStatus: ctx.nerStatus,
     nerOptOut: ctx.nerOptOut,
     nerStrength: ctx.strength,
+    allowPartialNer: ctx.allowPartialNer,
   };
 }
 
@@ -314,17 +327,25 @@ export function redactionFingerprint(input: RedactionFingerprintInput): string {
   );
 }
 
+/** The trace had more text than NER scans (`ner_budget_exceeded`): part was checked by rules only. */
+export function nerPartial(p: Pick<PreparedTrace, "report">): boolean {
+  return p.report.riskFlags.some((f) => f.code === "ner_budget_exceeded");
+}
+
 /**
  * Publishing this trace needs name detection it didn't get: NER didn't load (missing, declined,
- * unavailable) or failed while redacting, and the user didn't turn it off on purpose. Drafts are
- * always allowed: they are reviewed on traces.host before anyone else can see them.
+ * unavailable) or failed while redacting, and the user didn't turn it off on purpose; or the
+ * trace had more text than NER scans and the user didn't accept that (`allowPartialNer`,
+ * docs/plans/PRODUCTION_READINESS_PLAN.md §R20). Drafts are always allowed: they are reviewed on
+ * traces.host before anyone else can see them.
  */
 export function nerRequiredForPublish(
-  p: Pick<PreparedTrace, "nerStatus" | "nerOptOut" | "report">,
+  p: Pick<PreparedTrace, "nerStatus" | "nerOptOut" | "report" | "allowPartialNer">,
 ): boolean {
   if (p.nerOptOut) return false;
   if (p.nerStatus !== "loaded") return true;
-  return p.report.riskFlags.some((f) => f.code === "ner_failed");
+  if (p.report.riskFlags.some((f) => f.code === "ner_failed")) return true;
+  return !p.allowPartialNer && nerPartial(p);
 }
 
 export interface NerLoadOptions {

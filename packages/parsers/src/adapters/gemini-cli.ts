@@ -27,7 +27,7 @@ import {
 } from "../util/fs.js";
 import { type KindTable, toolArguments, toolKind } from "../util/tools.js";
 import { Warnings } from "../util/warnings.js";
-import { type AdapterImpl, addExtra, firstPromptLine } from "./common.js";
+import { type AdapterImpl, addExtra, firstPromptLine, otherRoots } from "./common.js";
 
 /** Gemini CLI tool name → normalized kind. */
 export const GEMINI_TOOL_KINDS: KindTable = {
@@ -403,11 +403,15 @@ async function parse(ref: SessionRef): Promise<ParseResult> {
   const dirs = Array.isArray(conv.metadata.directories)
     ? conv.metadata.directories.filter((d): d is string => typeof d === "string")
     : [];
+  const projectRoot = ref.projectPath ?? dirs[0] ?? null;
   return {
     trace,
     warnings: w.list(),
     sessionKey: `gemini-cli:${ref.sessionId}`,
-    projectRoot: ref.projectPath ?? dirs[0] ?? null,
+    projectRoot,
+    // Directories added to the workspace (`/directory add`, `--include-directories`) are the
+    // user's too (docs/plans/PRODUCTION_READINESS_PLAN.md §R21).
+    extraRoots: otherRoots(dirs, projectRoot),
   };
 }
 

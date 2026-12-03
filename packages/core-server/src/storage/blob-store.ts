@@ -36,6 +36,11 @@ export interface PresignGetOptions {
   contentType?: string;
 }
 
+export interface FailedBlobDelete {
+  key: string;
+  error: string;
+}
+
 export interface ListedBlob {
   key: string;
   size: number;
@@ -61,7 +66,13 @@ export interface BlobStore {
   head(key: string): Promise<BlobHead | null>;
   /** Idempotent: deleting a missing key is not an error. */
   delete(key: string): Promise<void>;
+  /** Throws when any key could not be deleted (missing keys are not failures). */
   deleteMany(keys: string[]): Promise<void>;
+  /**
+   * Deletes what it can and never throws: returns the keys that could not be deleted, each with
+   * the reason (docs/plans/BETA_READINESS_PLAN.md §C4). Missing keys are not failures.
+   */
+  deleteManyBestEffort(keys: string[]): Promise<{ failed: FailedBlobDelete[] }>;
   /** Lists keys under a prefix (all pages). */
   list(prefix: string): Promise<ListedBlob[]>;
   presignPut(key: string, opts: PresignPutOptions): Promise<PresignedPut>;

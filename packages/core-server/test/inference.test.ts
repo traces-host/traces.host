@@ -5,7 +5,9 @@ import {
   buildCatalog,
   costMicros,
   effectiveLimits,
+  inferenceBlocker,
   isNewAccount,
+  isPriced,
   normalizeBaseUrl,
   windowState,
 } from "../src/services/inference.js";
@@ -183,6 +185,8 @@ describe("admin service", () => {
       name: "Other",
       isDefault: true,
       enabled: true,
+      priceInput: 1,
+      priceOutput: 2,
     });
     const models = await t.services.inferenceAdmin.listModels(admin);
     expect(models.filter((m) => m.isDefault).map((m) => m.id)).toEqual(["other"]);
@@ -194,6 +198,8 @@ describe("admin service", () => {
       id: "unrouted",
       name: "Unrouted",
       enabled: true,
+      priceInput: 1,
+      priceOutput: 2,
     });
     await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, ...ENABLEABLE });
     let catalog = buildCatalog(await t.services.inference.loadSnapshot());
@@ -209,6 +215,50 @@ describe("admin service", () => {
     await t.services.inferenceAdmin.updateProvider(admin, provider.id, { enabled: false });
     catalog = buildCatalog(await t.services.inference.loadSnapshot());
     expect(catalog.models).toEqual([]);
+  });
+
+  it("refuses to enable a model or a route without input and output prices (G16)", async () => {
+    const { provider } = await setupModel();
+    const a = t.services.inferenceAdmin;
+    await expect(
+      a.createModel(admin, { id: "free", name: "Free", enabled: true, priceInput: 1 }),
+    ).rejects.toThrow(/non-zero input and output price/);
+    // Disabled and unpriced is fine (set it up first, price it, then enable it).
+    await a.createModel(admin, { id: "free", name: "Free" });
+    await expect(a.updateModel(admin, "free", { enabled: true })).rejects.toThrow(
+      /non-zero input and output price/,
+    );
+    await expect(
+      a.upsertRoute(admin, { modelId: "free", providerId: provider.id, upstreamModel: "f" }),
+    ).rejects.toThrow(/prices before enabling a route/);
+    await a.upsertRoute(admin, {
+      modelId: "free",
+      providerId: provider.id,
+      upstreamModel: "f",
+      enabled: false,
+    });
+    // An enabled model's price can't drop to 0 either.
+    await expect(a.updateModel(admin, "claude-x", { priceOutput: 0 })).rejects.toThrow(
+      /non-zero input and output price/,
+    );
+    await a.updateModel(admin, "free", { enabled: true, priceInput: 1, priceOutput: 2 });
+    await a.upsertRoute(admin, { modelId: "free", providerId: provider.id, upstreamModel: "f" });
+    await expect(a.updateModel(admin, "missing", { enabled: true })).rejects.toThrow(/Model/);
+  });
+
+  it("leaves a zero-priced model out of the catalog even if a row says enabled (G16)", async () => {
+    await setupModel();
+    await t.services.inferenceAdmin.updateSettings(admin, { enabled: true, ...ENABLEABLE });
+    // A row written before the check existed.
+    await t.db
+      .update(schema.inferenceModels)
+      .set({ priceInput: 0 })
+      .where(eq(schema.inferenceModels.id, "claude-x"));
+    const catalog = buildCatalog(await t.services.inference.loadSnapshot());
+    expect(catalog.models).toEqual([]);
+    expect(catalog.defaultModel).toBeNull();
+    expect(isPriced({ priceInput: 1, priceOutput: 0 })).toBe(false);
+    expect(isPriced({ priceInput: 0.01, priceOutput: 0.02 })).toBe(true);
   });
 
   it("sets per-user limits by username", async () => {
@@ -311,6 +361,22 @@ describe("spend caps and new accounts (G3)", () => {
     await a.updateSettings(admin, { globalLimitDayUsd: 100, globalLimitHourUsd: null });
     // Switching off never needs them.
     await a.updateSettings(admin, { enabled: false, defaultLimit5hUsd: null });
+  });
+
+  it("says why settings can't serve inference (G17)", () => {
+    const set = {
+      enabled: true,
+      defaultLimit5hMicros: 1,
+      defaultLimitWeekMicros: 5,
+      globalLimitHourMicros: null,
+      globalLimitDayMicros: 10,
+    };
+    expect(inferenceBlocker(set)).toBeNull();
+    expect(inferenceBlocker({ ...set, enabled: false })).toBe("disabled");
+    expect(inferenceBlocker({ ...set, defaultLimitWeekMicros: null })).toBe(
+      "missing_default_limits",
+    );
+    expect(inferenceBlocker({ ...set, globalLimitDayMicros: null })).toBe("missing_global_cap");
   });
 
   it("validates and stores the new settings, with today's defaults", async () => {

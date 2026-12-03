@@ -29,6 +29,13 @@ import { cardViewFromRow, selectTraceCards } from "../search/service.js";
 import { blobKeys, type ConvertedVariant } from "../storage/blob-store.js";
 import { gzipJson } from "../util/gzip.js";
 import { createSemaphore } from "../util/semaphore.js";
+import {
+  discardBlobs,
+  enqueueBlobDeletes,
+  flushBlobDeletes,
+  NO_PENDING_BLOB_DELETES,
+  type PendingBlobDeletes,
+} from "./blob-outbox.js";
 import { clawbackForTrace, earnForTrace } from "./credit.js";
 import { type MergeResult, mergeManualRedactions } from "./manual-redactions.js";
 import type { RateLimitService } from "./rate-limit.js";
@@ -43,7 +50,6 @@ import {
   writeRevisionBlob,
 } from "./revisions.js";
 import {
-  deleteBlobsQuietly,
   invalidateExportsForTraces,
   isAdmin,
   loadActiveUser,
@@ -120,10 +126,33 @@ const MANUAL_PLACEHOLDER = "[REDACTED_MANUAL]";
  */
 const largeSyncParses = createSemaphore(1);
 
+/**
+ * Download conversions run one at a time per process, and concurrent misses for the same cached
+ * variant (trace id, revision and format/options, i.e. the converted blob key) share one
+ * conversion, so a burst of anonymous downloads can't parse the same trace many times at once.
+ */
+const conversions = createSemaphore(1);
+const conversionsInFlight = new Map<string, Promise<void>>();
+
+/** Joins the conversion already running for `key`, or starts it (behind `conversions`). */
+function convertOnce(key: string, convert: () => Promise<void>): Promise<void> {
+  const running = conversionsInFlight.get(key);
+  if (running) return running;
+  const flight = conversions.run(convert);
+  conversionsInFlight.set(key, flight);
+  const done = () => {
+    if (conversionsInFlight.get(key) === flight) conversionsInFlight.delete(key);
+  };
+  flight.then(done, done);
+  return flight;
+}
+
 /** A trace revision's stored content, opened only when the caller needs the bytes. */
 export interface ContentHandle {
   revision: number;
   contentSha256: string | null;
+  /** Size of the decompressed JSON (0 when unknown), to decide whether parsing it is cheap. */
+  sizeBytes: number;
   open(): Promise<StoredBlob>;
 }
 
@@ -237,6 +266,7 @@ export function createTraceService(
       trace,
       revision: trace.revision,
       contentSha256: trace.contentSha256,
+      sizeBytes: trace.sizeBytes,
       open: () => openStoredBlob(ctx, trace),
     };
   }
@@ -247,6 +277,7 @@ export function createTraceService(
     return {
       revision: row.revision,
       contentSha256: row.contentSha256,
+      sizeBytes: row.sizeBytes,
       open: () => openStoredBlob(ctx, row),
     };
   }
@@ -265,7 +296,8 @@ export function createTraceService(
    *
    * A conversion that isn't cached yet parses the trace in this process: above
    * `limits.maxSyncParseBytes` it answers 409 (reason `too_large`), and `beforeConvert` runs first
-   * otherwise (the web route rate-limits there).
+   * otherwise (the web route rate-limits there). Conversions run one at a time per process, and
+   * concurrent misses for the same variant share one conversion (see `convertOnce`).
    */
   async function download(
     id: string,
@@ -299,14 +331,22 @@ export function createTraceService(
             { reason: "too_large", maxSyncParseBytes: config.limits.maxSyncParseBytes },
           );
         }
-        await opts.beforeConvert?.();
-        const out = materializeTrace(await readCanonical(t), {
-          seed: t.id,
-          format,
-          includeReasoning,
-          replacements,
+        // A request that joins a conversion already running doesn't pay the caller's hook (it
+        // costs no extra parse); the hook runs before a request starts one.
+        if (!conversionsInFlight.has(key)) await opts.beforeConvert?.();
+        const target = key;
+        await convertOnce(target, async () => {
+          // An earlier conversion (here or on another replica) may have finished while this one
+          // waited for the gate.
+          if (await ctx.blobs.head(target)) return;
+          const out = materializeTrace(await readCanonical(t), {
+            seed: t.id,
+            format,
+            includeReasoning,
+            replacements,
+          });
+          await ctx.blobs.put(target, gzipJson(out).gz, { contentType: "application/gzip" });
         });
-        await ctx.blobs.put(key, gzipJson(out).gz, { contentType: "application/gzip" });
       }
     }
     const ttl = config.limits.downloadUrlTtlSec;
@@ -432,7 +472,7 @@ export function createTraceService(
     const written: string[] = [];
     // Assigned inside the transaction callback (TS cannot see that).
     let mergeResult = "stored" as MergeResult;
-    let invalidated: string[] = [];
+    let queued: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     let keep: number[] = [revision];
     try {
       const stored = await writeRevisionBlob(ctx, id, revision, canonical);
@@ -490,12 +530,36 @@ export function createTraceService(
           { title: canonical.title, tags, description },
           config.limits,
         );
-        invalidated = await invalidateExportsForTraces(tx, [id], now);
+        const invalidated = await invalidateExportsForTraces(tx, [id], now);
         if (redactStrings.length > 0)
           mergeResult = await mergeManualRedactions(tx, config.secretBox, id, redactStrings, now);
+        // Every other revision's blobs go now: manual redactions exist to remove leaked content.
+        // The deletion is queued in this transaction so a failed delete is retried (§C4).
+        const replaced = await tx
+          .update(traceRevisions)
+          .set({ blobDeletedAt: now })
+          .where(
+            and(
+              eq(traceRevisions.traceId, id),
+              notInArray(traceRevisions.revision, keep),
+              isNull(traceRevisions.blobDeletedAt),
+            ),
+          )
+          .returning({ revision: traceRevisions.revision, blobKey: traceRevisions.blobKey });
+        queued = await enqueueBlobDeletes(
+          tx,
+          [
+            t.blobKey,
+            ...blobKeys.traceConvertedAll(id, t.revision),
+            pendingRow?.blobKey,
+            ...replaced.flatMap((r) => [r.blobKey, ...blobKeys.traceConvertedAll(id, r.revision)]),
+            ...invalidated,
+          ],
+          { reason: redactStrings.length > 0 ? "manual_redaction" : "revision_replaced", now },
+        );
       });
     } catch (err) {
-      await deleteBlobsQuietly(ctx, written);
+      await discardBlobs(ctx, written, "write_discarded");
       throw err;
     }
     if (mergeResult === "no_secret_box") {
@@ -509,26 +573,7 @@ export function createTraceService(
         "stored manual redactions could not be decrypted; the new strings were applied but not remembered",
       );
     }
-    // Superseded blobs go immediately: manual redactions exist to remove leaked content.
-    await deleteBlobsQuietly(
-      ctx,
-      [
-        t.blobKey ?? "",
-        ...blobKeys.traceConvertedAll(id, t.revision),
-        pendingRow?.blobKey ?? "",
-        ...invalidated,
-      ].filter(Boolean),
-    );
-    await db
-      .update(traceRevisions)
-      .set({ blobDeletedAt: now })
-      .where(
-        and(
-          eq(traceRevisions.traceId, id),
-          notInArray(traceRevisions.revision, keep),
-          isNull(traceRevisions.blobDeletedAt),
-        ),
-      );
+    await flushBlobDeletes(ctx, queued);
     return loadView(id, viewer);
   }
 
@@ -636,9 +681,9 @@ export function createTraceService(
       });
       // A new live revision of a published trace earns credit for its new tokens (§9).
       if (locked.status === "published") await earnForTrace(tx, id, now);
-      return keys;
+      return enqueueBlobDeletes(tx, keys, { reason: "export_invalidated", now });
     });
-    await deleteBlobsQuietly(ctx, invalidated);
+    await flushBlobDeletes(ctx, invalidated);
   }
 
   /** Drops the pending revision (its blob is deleted); the live revision is unchanged. */
@@ -708,7 +753,7 @@ export function createTraceService(
     if (t.status !== "published") throw conflict(`Cannot unpublish a trace that is ${t.status}`);
     const byOwner = viewer?.userId === t.userId;
     const now = clock.now();
-    let invalidated: string[] = [];
+    let invalidated: PendingBlobDeletes = NO_PENDING_BLOB_DELETES;
     await db.transaction(async (tx) => {
       const changed = await tx
         .update(traces)
@@ -716,7 +761,10 @@ export function createTraceService(
         .where(and(eq(traces.id, id), eq(traces.status, "published")))
         .returning({ userId: traces.userId, sourceKeyHash: traces.sourceKeyHash });
       await deps.ranking.syncTraceStanding(tx, id, "trace_status");
-      invalidated = await invalidateExportsForTraces(tx, [id], now);
+      invalidated = await enqueueBlobDeletes(tx, await invalidateExportsForTraces(tx, [id], now), {
+        reason: "export_invalidated",
+        now,
+      });
       const row = changed[0];
       if (row && byOwner)
         await clawbackForTrace(tx, { traceId: id, ...row, kind: "unpublish" }, now);
@@ -733,7 +781,7 @@ export function createTraceService(
           now,
         );
     });
-    await deleteBlobsQuietly(ctx, invalidated);
+    await flushBlobDeletes(ctx, invalidated);
     return loadView(id, viewer);
   }
 
@@ -811,12 +859,7 @@ export function createTraceService(
     opts: { ownerDelete?: boolean; adminId?: string } = {},
   ): Promise<void> {
     const now = clock.now();
-    const pending = await db
-      .select({ blobKey: uploads.blobKey })
-      .from(uploads)
-      .where(eq(uploads.traceId, id));
-    const keys: string[] = pending.map((p) => p.blobKey);
-    await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
       const [locked] = await tx
         .select({
           userId: traces.userId,
@@ -850,18 +893,28 @@ export function createTraceService(
           now,
         );
       await deps.ranking.releaseTraceStanding(tx, id);
-      keys.push(...(await invalidateExportsForTraces(tx, [id], now)));
+      const invalidated = await invalidateExportsForTraces(tx, [id], now);
+      // Upload rows go with the trace (cascade), so their files are queued here too.
+      const pendingUploads = await tx
+        .select({ blobKey: uploads.blobKey })
+        .from(uploads)
+        .where(eq(uploads.traceId, id));
       await tx.execute(sql`
         update collections set item_count = item_count - 1, updated_at = ${now.toISOString()}::timestamptz
         where id in (select collection_id from collection_items where trace_id = ${id})`);
       await tx.delete(traces).where(eq(traces.id, id));
+      // Every revision and converted copy lives under traces/<id>/.
+      return enqueueBlobDeletes(
+        tx,
+        [
+          ...pendingUploads.map((u) => u.blobKey),
+          ...invalidated,
+          { key: blobKeys.tracePrefix(id), isPrefix: true },
+        ],
+        { reason: "trace_deleted", now },
+      );
     });
-    try {
-      keys.push(...(await ctx.blobs.list(blobKeys.tracePrefix(id))).map((b) => b.key));
-    } catch (err) {
-      ctx.logger?.error({ err, traceId: id }, "listing trace blobs failed");
-    }
-    await deleteBlobsQuietly(ctx, keys);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /** A user's traces (newest first). Non-owners only see published ones. */

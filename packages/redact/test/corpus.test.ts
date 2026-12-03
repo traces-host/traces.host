@@ -76,9 +76,10 @@ describe("recall corpus", async () => {
 
 /**
  * Categories the pipeline applied to an item's tool call: its arguments (keys and numbers
- * included), tool name and model.
+ * included), tool name, model and result.
  */
 async function pipelineFindings(it: FpItem): Promise<string[]> {
+  const name = it.toolName ?? (it.result !== undefined ? "Bash" : "Task");
   const t = buildTrace({
     agent: "claude-code",
     agentVersion: "2.3.1",
@@ -93,12 +94,23 @@ async function pipelineFindings(it: FpItem): Promise<string[]> {
           {
             type: "tool_call",
             id: "c1",
-            name: it.toolName ?? "Task",
-            kind: it.toolName ? "mcp" : "other",
+            name,
+            kind: it.toolName ? "mcp" : it.result !== undefined ? "shell" : "other",
             arguments: it.args ?? {},
           },
         ],
       },
+      ...(it.result !== undefined
+        ? [
+            {
+              role: "tool" as const,
+              tool_call_id: "c1",
+              name,
+              is_error: false,
+              content: [{ type: "text" as const, text: it.result }],
+            },
+          ]
+        : []),
     ],
   });
   const r = await redactTrace(t, { hints: emptyHints(), mode: "client" });
@@ -115,7 +127,7 @@ describe("false-positive corpus", () => {
       const findings = scanText(it.text)
         .filter((f) => !(it.allow ?? []).includes(f.category))
         .map((f) => f.rule);
-      if (it.args || it.toolName || it.model)
+      if (it.args || it.toolName || it.model || it.result !== undefined)
         for (const c of await pipelineFindings(it))
           if (!(it.allow ?? []).includes(c)) findings.push(`call:${c}`);
       if (findings.length) {

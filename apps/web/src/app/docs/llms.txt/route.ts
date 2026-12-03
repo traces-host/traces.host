@@ -1,5 +1,6 @@
 import { DOCS } from "@/lib/docs";
 import { buildLlmsTxt } from "@/lib/llms-txt";
+import { publicAppUrl } from "@/server/app-url";
 import { readDoc } from "@/server/docs";
 
 /**
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<Response> {
   const pages = await Promise.all(DOCS.map(async (doc) => ({ doc, source: await readDoc(doc) })));
-  const appUrl = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = publicAppUrl();
   return new Response(buildLlmsTxt(pages, appUrl), {
     headers: {
       "content-type": "text/plain; charset=utf-8",

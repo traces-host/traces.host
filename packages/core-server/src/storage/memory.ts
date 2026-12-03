@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import type {
   BlobHead,
   BlobStore,
+  FailedBlobDelete,
   ListedBlob,
   PresignedPut,
   PresignGetOptions,
@@ -62,12 +63,34 @@ export class MemoryBlobStore implements BlobStore {
       : null;
   }
 
-  async delete(key: string): Promise<void> {
+  /** Tests set this to make deletes of matching keys fail (the object stays). */
+  failDeletes: ((key: string) => boolean) | null = null;
+
+  #deleteOne(key: string): void {
+    if (this.failDeletes?.(key)) throw new Error(`simulated delete failure: ${key}`);
     this.objects.delete(key);
   }
 
+  async delete(key: string): Promise<void> {
+    this.#deleteOne(key);
+  }
+
   async deleteMany(keys: string[]): Promise<void> {
-    for (const k of keys) this.objects.delete(k);
+    const { failed } = await this.deleteManyBestEffort(keys);
+    if (failed.length > 0)
+      throw new Error(`Failed to delete ${failed.length} objects (first: ${failed[0]?.key})`);
+  }
+
+  async deleteManyBestEffort(keys: string[]): Promise<{ failed: FailedBlobDelete[] }> {
+    const failed: FailedBlobDelete[] = [];
+    for (const key of new Set(keys)) {
+      try {
+        this.#deleteOne(key);
+      } catch (err) {
+        failed.push({ key, error: (err as Error).message });
+      }
+    }
+    return { failed };
   }
 
   async list(prefix: string): Promise<ListedBlob[]> {

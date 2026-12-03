@@ -14,14 +14,6 @@ export function json(status: number, body: unknown): Response {
   });
 }
 
-/** Raw JSON bytes (an Anthropic passthrough body) with gateway-owned headers. */
-export function jsonBytes(status: number, body: Uint8Array): Response {
-  return new Response(body as Uint8Array<ArrayBuffer>, {
-    status,
-    headers: { "content-type": "application/json", "cache-control": NO_STORE },
-  });
-}
-
 export function sse(body: ReadableStream<Uint8Array>): Response {
   return new Response(body, {
     status: 200,

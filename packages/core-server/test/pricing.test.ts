@@ -13,7 +13,7 @@ import {
   type TestContext,
   uploadTrace,
 } from "../src/testing.js";
-import { gzipJson, sha256Hex } from "../src/util/gzip.js";
+import { encodeJsonGz, sha256Hex } from "../src/util/gzip.js";
 
 let t: TestContext;
 beforeEach(async () => {
@@ -53,11 +53,11 @@ async function rewriteStoredBlob(traceId: string, edit: (tr: Trace) => Trace) {
   const r = await row(traceId);
   const owner = { userId: r.userId, role: "user" as const };
   const current = await t.services.traces.getContent(traceId, owner);
-  const { gz, json, jsonBytes } = gzipJson(edit(current));
+  const { gz, sha256, jsonBytes } = await encodeJsonGz(edit(current));
   await t.blobs.put(r.blobKey!, gz);
   await t.db
     .update(schema.traces)
-    .set({ contentSha256: sha256Hex(json), sizeBytes: jsonBytes, compressedBytes: gz.length })
+    .set({ contentSha256: sha256, sizeBytes: jsonBytes, compressedBytes: gz.length })
     .where(eq(schema.traces.id, traceId));
 }
 

@@ -9,7 +9,12 @@ export type AuthVia = "session_token" | "oauth_token" | "api_key";
 
 export interface AuthedUser {
   user: UserRow;
-  /** What services expect (role already includes ADMIN_GITHUB_IDS). */
+  /**
+   * What services expect. The role includes ADMIN_GITHUB_IDS, but only a browser session carries
+   * it: an API key or OAuth token always acts as `"user"`, so a leaked CLI credential cannot
+   * moderate or read removed and private content (docs/plans/PRODUCTION_READINESS_PLAN.md W10).
+   * The account's real role, for display only, is `effectiveRole(user)`.
+   */
   viewer: { userId: string; role: "user" | "admin" };
   via: AuthVia;
   clerkUserId: string;
@@ -110,9 +115,11 @@ async function authenticate(): Promise<AuthedUser | null> {
   const id = await clerkIdentity();
   if (!id) return null;
   const user = await resolveLocalUser(id.clerkUserId);
+  // Admin powers need a browser session; bearer credentials act as ordinary users (W10).
+  const role = id.via === "session_token" ? effectiveRole(user) : "user";
   return {
     user,
-    viewer: { userId: user.id, role: effectiveRole(user) },
+    viewer: { userId: user.id, role },
     via: id.via,
     clerkUserId: id.clerkUserId,
   };
@@ -160,8 +167,13 @@ export async function requireSessionUser(
   return a;
 }
 
+/**
+ * Admin pages and actions: a browser session with the admin role. API keys and OAuth tokens are
+ * refused even for admins, so a leaked CLI credential cannot moderate
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md W10).
+ */
 export async function requireAdminUser(): Promise<AuthedUser> {
-  const a = await requireUser();
+  const a = await requireSessionUser();
   if (a.viewer.role !== "admin") throw forbidden("Admin only");
   return a;
 }

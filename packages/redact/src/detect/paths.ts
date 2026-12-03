@@ -11,8 +11,27 @@ import { BOT_EMAILS } from "./pii.js";
 // Home paths of any user -> ~
 // ---------------------------------------------------------------------------
 
-const HOME_RE =
-  /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home|export(?:\/|\\\/|%2F)home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)(?:Users|Documents and Settings)(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?![A-Za-z0-9._-]*[A-Za-z0-9_-])/gi;
+const SEP = String.raw`(?:\/|\\\/|%2F)`;
+const WIN_SEP = String.raw`(?:\\\\|\\|\/)`;
+const SLASH = String.raw`(?:\/|\\\/)`;
+/**
+ * Home directories: `/Users/<x>`, `/home/<x>`, `/export/home/<x>`; Windows `C:\Users\<x>` (and
+ * `Documents and Settings`), its WSL form `/mnt/c/Users/<x>` and its Git Bash form `/c/Users/<x>`
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R18). Group `win` marks the Windows forms, whose
+ * folder names can contain spaces (see `windowsUserTail`).
+ */
+const HOME_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_])(?:${SEP}(?:Users|home|export${SEP}home)${SEP}|(?<win>[A-Za-z]:${WIN_SEP}(?:Users|Documents and Settings)${WIN_SEP}|(?:${SLASH}mnt)?${SLASH}[A-Za-z]${SLASH}Users${SLASH}))(?<user>[\p{L}\p{N}][\p{L}\p{N}._-]{0,63})(?![\p{L}\p{N}._-]*[\p{L}\p{N}_-])`,
+  "giu",
+);
+
+/**
+ * The rest of a Windows user folder name with spaces (`C:\Users\Jane Doe\…`): up to three more
+ * words, kept only when a path separator or a closing quote follows, so a sentence after a
+ * bare `C:\Users\jane` isn't swallowed.
+ */
+const WIN_USER_TAIL_RE = /^(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){1,3}(?=[\\/"'`])/u;
+
 export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "shared",
   "linuxbrew",
@@ -29,6 +48,7 @@ export const NON_USER_HOMES: ReadonlySet<string> = new Set([
   "somebody",
   "foo",
   "default",
+  "default user",
   "public",
   "all users",
   "<user>",
@@ -39,10 +59,18 @@ export const NON_USER_HOMES: ReadonlySet<string> = new Set([
 export function detectHomePaths(text: string, hints: CompiledHints, out: Detection[]): void {
   if (!/Users|home|Documents and Settings/i.test(text)) return;
   for (const m of text.matchAll(HOME_RE)) {
-    const user = m[1]!.replace(/\.+$/, "");
+    const raw = m.groups!.user!;
+    let user = raw.replace(/\.+$/, "");
+    let end = m.index + m[0].length - (raw.length - user.length);
+    if (m.groups!.win && user === raw && text[end] === " ") {
+      const tail = WIN_USER_TAIL_RE.exec(text.slice(end, end + 200));
+      if (tail) {
+        user += tail[0];
+        end += tail[0].length;
+      }
+    }
     const lower = user.toLowerCase();
     if (NON_USER_HOMES.has(lower)) continue;
-    const end = m.index + m[0].length - (m[1]!.length - user.length);
     out.push({
       category: "path",
       rule: "home-path",
@@ -53,6 +81,22 @@ export function detectHomePaths(text: string, hints: CompiledHints, out: Detecti
       priority: PRIORITY.homePath,
       rewrite: "~",
     });
+  }
+}
+
+const WSL_USER_RE =
+  /(?<![\p{L}\p{N}_])\/mnt\/([a-z])\/Users\/([\p{L}\p{N}][\p{L}\p{N}._-]{0,63}(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){0,3})(?=\/)/giu;
+
+/**
+ * Windows home folders a WSL session reached through `/mnt/<drive>/Users/<x>/…`, as home
+ * directories to add to the hints (§R18): the Windows user is the uploader too.
+ */
+export function wslWindowsHomes(text: string, into: Set<string>): void {
+  if (!text.includes("/mnt/")) return;
+  for (const m of text.matchAll(WSL_USER_RE)) {
+    const user = m[2]!.replace(/\.+$/, "");
+    if (NON_USER_HOMES.has(user.toLowerCase())) continue;
+    into.add(`/mnt/${m[1]!.toLowerCase()}/Users/${user}`);
   }
 }
 

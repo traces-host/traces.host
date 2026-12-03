@@ -614,6 +614,107 @@ describe("stored content and large traces (W1)", () => {
     expect(hooks).toBe(1);
   });
 
+  /** Holds every put of a converted download until released, counting puts and overlaps. */
+  function holdConversionPuts() {
+    const original = t.blobs.put.bind(t.blobs);
+    const state = { puts: [] as string[], active: 0, maxActive: 0, release: () => {} };
+    let open = () => {};
+    let gate = new Promise<void>((r) => {
+      open = r;
+    });
+    state.release = () => {
+      open();
+      gate = new Promise<void>((r) => {
+        open = r;
+      });
+    };
+    t.blobs.put = async (key, body, opts) => {
+      if (!key.includes(".openai-chat")) return original(key, body, opts);
+      state.puts.push(key);
+      state.active++;
+      state.maxActive = Math.max(state.maxActive, state.active);
+      try {
+        await gate;
+        return await original(key, body, opts);
+      } finally {
+        state.active--;
+      }
+    };
+    return state;
+  }
+
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(cond()).toBe(true);
+  }
+
+  it("runs one conversion for concurrent downloads of the same variant", async () => {
+    const owner = await createUser(t, "owner");
+    const { traceId: id } = await uploadTrace(t, owner.id, makeTrace(), { publish: true });
+    const held = holdConversionPuts();
+    let hooks = 0;
+    const beforeConvert = async () => {
+      hooks++;
+    };
+    const downloads = Array.from({ length: 8 }, () =>
+      t.services.traces.download(id, null, "openai-chat", { beforeConvert }),
+    );
+    await until(() => held.puts.length === 1);
+    // Every request has joined the one conversion; none starts its own.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(held.puts).toHaveLength(1);
+    held.release();
+    const links = await Promise.all(downloads);
+
+    expect(held.puts).toHaveLength(1);
+    expect(hooks).toBe(1);
+    const row = await traceRow(id);
+    const key = blobKeys.traceConverted(id, row.revision, "openai-chat-surrogates");
+    expect(held.puts[0]).toBe(key);
+    expect(new Set(links.map((l) => l.url)).size).toBe(1);
+    const bytes = await t.blobs.getBytes(key);
+    expect(JSON.parse(gunzipSync(bytes).toString("utf8"))).toBeTruthy();
+    expect(row.downloadCount).toBe(8);
+
+    // A later miss of another variant converts again; a hit doesn't.
+    const other = t.services.traces.download(id, null, "openai-chat", { includeReasoning: false });
+    await until(() => held.puts.length === 2);
+    held.release();
+    await other;
+    await t.services.traces.download(id, null, "openai-chat");
+    expect(held.puts).toHaveLength(2);
+  });
+
+  it("runs conversions of different traces one at a time", async () => {
+    const owner = await createUser(t, "owner");
+    const a = (
+      await uploadTrace(t, owner.id, makeTrace({ reply: "a" }), { key: "a", publish: true })
+    ).traceId;
+    const b = (
+      await uploadTrace(t, owner.id, makeTrace({ reply: "b" }), { key: "b", publish: true })
+    ).traceId;
+    const held = holdConversionPuts();
+    const da = t.services.traces.download(a, null, "openai-chat");
+    await until(() => held.puts.length === 1);
+    let bStarted = false;
+    const db = t.services.traces.download(b, null, "openai-chat", {
+      beforeConvert: async () => {
+        bStarted = true;
+      },
+    });
+    // b's conversion is due to start, but waits for a's to finish.
+    await until(() => bStarted);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(held.puts).toHaveLength(1);
+    held.release();
+    await da;
+    await until(() => held.puts.length === 2);
+    held.release();
+    await db;
+    expect(held.maxActive).toBe(1);
+    expect(held.puts[1]).toContain(`traces/${b}/`);
+  });
+
   it("still applies edits and pending publishes above maxSyncParseBytes, one at a time", async () => {
     const owner = await createUser(t, "owner");
     const a = (await uploadTrace(t, owner.id, makeTrace({ reply: "alpha secret" }), { key: "a" }))
@@ -639,7 +740,7 @@ describe("stored content and large traces (W1)", () => {
     expect(JSON.stringify(await t.services.traces.getContent(b, null))).toContain("pending one");
   });
 
-  it("rate-limits canonical rewrites per user once traceRewrite is set", async () => {
+  it("rate-limits canonical rewrites per user and not tag edits", async () => {
     const limits = RATE_LIMITS as { traceRewrite: BucketSpec | null };
     const before = limits.traceRewrite;
     limits.traceRewrite = { capacity: 1, refillPerSec: 1 / 3600 };
@@ -659,13 +760,28 @@ describe("stored content and large traces (W1)", () => {
     }
   });
 
-  it("does not limit rewrites while traceRewrite is unset", async () => {
-    expect(RATE_LIMITS.traceRewrite).toBeNull();
+  it("limits canonical rewrites to the owner's 60 an hour per user", async () => {
+    // docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values.
+    expect(RATE_LIMITS.traceRewrite).toEqual({ capacity: 60, refillPerSec: 60 / 3600 });
     const owner = await createUser(t, "owner");
     const { traceId: id } = await uploadTrace(t, owner.id, makeTrace());
-    for (const title of ["One", "Two", "Three"])
-      await t.services.traces.update(id, as(owner), { title });
-    const keys = (await t.db.select().from(schema.rateLimits)).map((r) => r.key);
-    expect(keys.filter((k) => k.startsWith("trace-rewrite:"))).toEqual([]);
+    await t.services.traces.update(id, as(owner), { title: "One" });
+    const key = `trace-rewrite:${owner.id}`;
+    const bucket = () =>
+      t.db.select().from(schema.rateLimits).where(eq(schema.rateLimits.key, key));
+    expect((await bucket())[0]!.tokens).toBeCloseTo(59);
+    // Spend the rest of the burst without running 59 more rewrites.
+    await t.db.update(schema.rateLimits).set({ tokens: 0 }).where(eq(schema.rateLimits.key, key));
+    const limited = await t.services.traces.update(id, as(owner), { title: "Two" }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(limited).toMatchObject({ code: "rate_limited" });
+    const retryAfterMs = (limited as { details: { retryAfterMs: number } }).details.retryAfterMs;
+    expect(retryAfterMs).toBeGreaterThanOrEqual(60_000);
+    expect(retryAfterMs).toBeLessThanOrEqual(60_001);
+    // One token refills a minute later.
+    t.clock.advance(60_000);
+    await t.services.traces.update(id, as(owner), { title: "Two" });
   });
 });

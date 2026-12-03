@@ -13,7 +13,12 @@ import type { ApiClient } from "../api/client.js";
 import { NetworkError, TracesError } from "../api/errors.js";
 import { sha256Hex } from "../util/hash.js";
 import { debug } from "../util/log.js";
-import { nerRequiredForPublish, type PreparedTrace, strengthInfo } from "./redaction.js";
+import {
+  nerPartial,
+  nerRequiredForPublish,
+  type PreparedTrace,
+  strengthInfo,
+} from "./redaction.js";
 import type { LocalState, StateStore, UploadRecord } from "./state.js";
 
 const gzip = promisify(gzipCb);
@@ -62,38 +67,60 @@ export class BlockedTraceError extends TracesError {
   }
 }
 
+/** Why publishing needs name detection: `partial` means it ran but didn't cover the trace. */
+type NerRequiredStatus = PreparedTrace["nerStatus"] | "failed" | "partial";
+
+function nerRequiredMessage(
+  p: Pick<PreparedTrace, "sessionKey" | "nerStatus" | "nerStrength" | "report">,
+): { message: string; status: NerRequiredStatus } {
+  const loaded = p.nerStatus === "loaded";
+  const failed = loaded && p.report.riskFlags.some((f) => f.code === "ner_failed");
+  if (loaded && !failed && nerPartial(p))
+    return {
+      status: "partial",
+      message:
+        `Not publishing ${p.sessionKey}: it has more text than name detection scans (about 2 MB), so part of it ` +
+        "was checked by rules only and names of people and organizations may remain there. Upload it as a " +
+        "private draft and review it on traces.host, or pass --allow-partial-ner to publish it anyway.",
+    };
+  const info = strengthInfo(p.nerStrength);
+  const models = info.models.map((m) => `${m.name} (~${m.approxMb} MB)`).join(" and ");
+  const what =
+    p.nerStatus === "unavailable"
+      ? "local name detection can't run on this computer (see `traces doctor`)"
+      : loaded
+        ? "name detection failed while redacting it"
+        : p.nerStatus === "declined"
+          ? `you declined downloading the ${info.strength}-strength name detector, ${models}`
+          : p.nerStatus === "disabled"
+            ? "name detection was skipped"
+            : `the ${info.strength}-strength name detector, ${models}, isn't downloaded`;
+  const fix =
+    p.nerStatus === "unavailable" || loaded
+      ? "Upload it as a private draft and review it on traces.host, or pass --no-ner to publish without name detection."
+      : "Pass --download-ner (or run the command in a terminal) to download it, upload a private draft instead, " +
+        "or pass --no-ner to publish without name detection.";
+  return {
+    status: loaded ? "failed" : p.nerStatus,
+    message: `Not publishing ${p.sessionKey}: ${what}, so names of people and organizations may remain. ${fix}`,
+  };
+}
+
 /**
  * Publishing was refused because name detection (NER) didn't run on the trace and the user didn't
- * turn it off on purpose (decision 4 in docs/plans/BETA_READINESS_PLAN.md). Drafts are allowed.
+ * turn it off on purpose (decision 4 in docs/plans/BETA_READINESS_PLAN.md), or because the trace
+ * had more text than NER scans and the user didn't accept that
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R20). Drafts are allowed.
  */
 export class NerRequiredForPublishError extends TracesError {
   override name = "NerRequiredForPublishError";
   readonly sessionKey: string;
-  readonly nerStatus: PreparedTrace["nerStatus"] | "failed";
+  readonly nerStatus: NerRequiredStatus;
   constructor(p: Pick<PreparedTrace, "sessionKey" | "nerStatus" | "nerStrength" | "report">) {
-    const failed = p.nerStatus === "loaded";
-    const info = strengthInfo(p.nerStrength);
-    const models = info.models.map((m) => `${m.name} (~${m.approxMb} MB)`).join(" and ");
-    const what =
-      p.nerStatus === "unavailable"
-        ? "local name detection can't run on this computer (see `traces doctor`)"
-        : failed
-          ? "name detection failed while redacting it"
-          : p.nerStatus === "declined"
-            ? `you declined downloading the ${info.strength}-strength name detector, ${models}`
-            : p.nerStatus === "disabled"
-              ? "name detection was skipped"
-              : `the ${info.strength}-strength name detector, ${models}, isn't downloaded`;
-    const fix =
-      p.nerStatus === "unavailable" || failed
-        ? "Upload it as a private draft and review it on traces.host, or pass --no-ner to publish without name detection."
-        : "Pass --download-ner (or run the command in a terminal) to download it, upload a private draft instead, " +
-          "or pass --no-ner to publish without name detection.";
-    super(
-      `Not publishing ${p.sessionKey}: ${what}, so names of people and organizations may remain. ${fix}`,
-    );
+    const { message, status } = nerRequiredMessage(p);
+    super(message);
     this.sessionKey = p.sessionKey;
-    this.nerStatus = failed ? "failed" : p.nerStatus;
+    this.nerStatus = status;
   }
 }
 

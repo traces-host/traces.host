@@ -135,6 +135,28 @@ describe("manual redaction", () => {
     await t.services.traces.update(tr.traceId, as(u), { tags: ["mail"] });
     expect((await traceRow(tr.traceId)).headerPrompt).not.toContain("Jane Doe");
   });
+
+  it("deletes the unredacted revision even when the first delete fails", async () => {
+    const u = await createUser(t, "redactor");
+    const tr = await uploadTrace(t, u.id, makeTrace({ prompt: "Email Jane Doe the report" }));
+    const leaky = (await traceRow(tr.traceId)).blobKey!;
+    t.blobs.failDeletes = (k) => k === leaky;
+
+    await t.services.traces.update(tr.traceId, as(u), { redactStrings: ["Jane Doe"] });
+    expect((await traceRow(tr.traceId)).blobKey).not.toBe(leaky);
+    expect(t.blobs.keys()).toContain(leaky);
+    const queued = await t.db.select().from(schema.pendingBlobDeletes);
+    expect(queued.find((r) => r.key === leaky)).toMatchObject({
+      reason: "manual_redaction",
+      attempts: 1,
+    });
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(3 * 60_000);
+    expect((await t.services.cleanup.run()).blobDeletesRetried).toBe(1);
+    expect(t.blobs.keys()).not.toContain(leaky);
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
+  });
 });
 
 describe("deleting a banned account", () => {
@@ -242,6 +264,38 @@ describe("moderator-removed traces", () => {
     ).rejects.toMatchObject({ code: "forbidden" });
     // Deleting again is a no-op.
     await t.services.traces.delete(traceId, as(owner));
+  });
+
+  it("keeps retrying a purge whose blob deletion fails until the content is gone", async () => {
+    const { owner, traceId } = await removedTrace("flaky");
+    const before = blobsOf(traceId);
+    expect(before.length).toBeGreaterThan(0);
+    t.blobs.failDeletes = (k) => k.startsWith(`traces/${traceId}/`);
+
+    // The purge commits (the row no longer points at any content) and owes the deletion.
+    await t.services.traces.delete(traceId, as(owner));
+    expect((await traceRow(traceId)).contentPurgedAt).not.toBeNull();
+    expect(blobsOf(traceId)).toEqual(before);
+    const [queued] = await t.db.select().from(schema.pendingBlobDeletes);
+    expect(queued).toMatchObject({
+      key: `traces/${traceId}/`,
+      isPrefix: true,
+      reason: "content_purged",
+      attempts: 1,
+    });
+    expect(queued!.lastError).toContain("not deleted");
+
+    // Still failing: cleanup retries, backs off, and the other steps run.
+    t.clock.advance(3 * 60_000);
+    const failing = await t.services.cleanup.run();
+    expect(failing).toMatchObject({ blobDeletesRetried: 0, blobDeletesFailed: 1, failedSteps: [] });
+    expect((await t.db.select().from(schema.pendingBlobDeletes))[0]?.attempts).toBe(2);
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(5 * 60_000);
+    expect(await t.services.cleanup.run()).toMatchObject({ blobDeletesRetried: 1 });
+    expect(blobsOf(traceId)).toHaveLength(0);
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
   });
 
   it("respects legal holds and purges after the retention period", async () => {
