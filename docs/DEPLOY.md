@@ -143,6 +143,8 @@ Railway, and apply leaves it alone.
 | `ERRORS_SESSION_SECRET`             | errors  | for tracker sign-in                        |
 | `ERRORS_SESSION_TTL_HOURS`          | errors  | for tracker sign-in (owner value)          |
 | `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
+| `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | errors | no; unset → no cap on alerts per service per hour (owner value) |
+| `ERRORS_ALERT_MUTED_SERVICES`       | errors  | no; unset → every service alerts (owner value, e.g. `web-client`) |
 | `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
 | `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | yes, once the `backup` service is declared ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
 
@@ -336,7 +338,9 @@ own Postgres. Until it is configured, the other services keep working and report
 4. **Owner values** on `errors`: `ERRORS_SESSION_TTL_HOURS` (sign-in stays off until it is set),
    `ERRORS_EVENT_RETENTION_DAYS` (unset keeps every event; update the Privacy page's retention
    table when you pick one) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
-   unset means no alerts).
+   unset means no alerts). Optionally `ERRORS_ALERT_MUTED_SERVICES` and
+   `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`, which keep a flood of browser errors from getting the
+   webhook rate-limited ([apps/errors/README.md](../apps/errors/README.md#alert-limits)).
 
 5. **Check it.** `curl https://<errors domain>/healthz` returns `{"ok":true}`. Open the domain,
    sign in as an admin (`users.role = 'admin'` or a GitHub id in `ADMIN_GITHUB_IDS`); a non-admin

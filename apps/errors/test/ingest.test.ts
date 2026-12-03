@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { code } from "../src/alerts.js";
+import { errorsConfig } from "../src/config.js";
 import { alertsSent, events, issues } from "../src/db/schema.js";
 import { fingerprint, normalizeFile, normalizeMessage } from "../src/fingerprint.js";
 import { errorEvent, type Harness, harness, KEYS, WEBHOOK } from "./helpers.js";
@@ -244,6 +245,118 @@ describe("grouping", () => {
       expect(line.startsWith("`") && line.endsWith("`")).toBe(true);
       expect(line.slice(1, -1)).not.toContain("`");
     }
+  });
+});
+
+describe("alert limits", () => {
+  /** Distinct fingerprints, so each event is a new issue. */
+  const fresh = (i: number) => errorEvent({ fn: `fn${i}` });
+  const texts = (hh: Harness) => hh.calls.map((c) => JSON.parse(c.body).text as string);
+
+  it("alerts for every new issue while unset (today's behaviour)", async () => {
+    h = await harness();
+    await h.ingest(Array.from({ length: 12 }, (_, i) => fresh(i)));
+    await h.app.idle();
+    expect(h.calls).toHaveLength(12);
+    expect(h.app.sendAlertSummaries()).toBe(0);
+  });
+
+  it("caps alerts per service per hour, then sends one summary of what it skipped", async () => {
+    h = await harness({ ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "3" });
+    await h.ingest([fresh(1), fresh(2), fresh(3), fresh(4), fresh(5)]);
+    // Another service has its own window.
+    await h.ingest([fresh(1), fresh(2)], KEYS.worker);
+    await h.app.idle();
+    expect(texts(h).filter((t) => t.includes("in web"))).toHaveLength(3);
+    expect(texts(h).filter((t) => t.includes("in worker"))).toHaveLength(2);
+    // Issues still open for skipped alerts.
+    expect(await allIssues(h)).toHaveLength(7);
+
+    h.advance(30 * 60_000);
+    await h.ingest([fresh(6)]);
+    await h.app.idle();
+    expect(h.calls).toHaveLength(5);
+    expect(h.app.sendAlertSummaries()).toBe(0);
+
+    // The hour is over: the timer (or the next ingest) sends the summary, once.
+    h.advance(30 * 60_000);
+    expect(h.app.sendAlertSummaries()).toBe(1);
+    expect(h.app.sendAlertSummaries()).toBe(0);
+    await h.app.idle();
+    expect(h.calls).toHaveLength(6);
+    const summary = JSON.parse(h.calls[5]!.body);
+    expect(summary.text).toBe(
+      "Alert cap reached in web: 3 more alerts were skipped between 2026-12-02 12:00 UTC and " +
+        "2026-12-02 13:00 UTC (cap 3 per hour)\nhttps://errors.test/?service=web",
+    );
+    expect(summary.allowed_mentions).toEqual({ parse: [] });
+
+    // A new window: alerts go out again.
+    await h.ingest([fresh(7)]);
+    await h.app.idle();
+    expect(texts(h)[6]).toContain("New error in web");
+  });
+
+  it("sends the summary before new alerts when the next ingest closes the window", async () => {
+    h = await harness({ ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "1" });
+    await h.ingest([fresh(1), fresh(2)]);
+    await h.app.idle();
+    h.advance(60 * 60_000);
+    await h.ingest([fresh(3)]);
+    await h.app.idle();
+    expect(texts(h).map((t) => t.split(" ").slice(0, 3).join(" "))).toEqual([
+      "New error in",
+      "Alert cap reached",
+      "New error in",
+    ]);
+    expect(texts(h)[1]).toContain(": 1 more alert was skipped");
+  });
+
+  it("counts regressions against the cap too", async () => {
+    h = await harness({ ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "1" });
+    await h.ingest([fresh(1)]);
+    const [issue] = await allIssues(h);
+    await h.db.update(issues).set({ status: "resolved" }).where(eq(issues.id, issue!.id));
+    await h.ingest([fresh(1)]);
+    await h.app.idle();
+    expect(h.calls).toHaveLength(1);
+    expect((await allIssues(h))[0]?.status).toBe("unresolved");
+  });
+
+  it("never alerts for muted services, and never summarises them", async () => {
+    h = await harness({
+      ERRORS_ALERT_MUTED_SERVICES: " web , web-client",
+      ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "1",
+    });
+    await h.ingest([fresh(1), fresh(2)]);
+    await h.ingest([fresh(1)], KEYS.worker);
+    await h.app.idle();
+    expect(texts(h)).toHaveLength(1);
+    expect(texts(h)[0]).toContain("New error in worker");
+    expect(await allIssues(h)).toHaveLength(3);
+    h.advance(60 * 60_000);
+    expect(h.app.sendAlertSummaries()).toBe(0);
+  });
+
+  it("validates both settings", () => {
+    const problems: string[] = [];
+    const config = errorsConfig(
+      {
+        ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "0",
+        ERRORS_ALERT_MUTED_SERVICES: "web-client,Bad Name,web-client",
+      },
+      problems,
+    );
+    expect(config.alertMaxPerServicePerHour).toBeNull();
+    expect(config.alertMutedServices).toEqual(["web-client"]);
+    expect(problems).toEqual([
+      "ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: must be a whole number between 1 and 1000000",
+      "ERRORS_ALERT_MUTED_SERVICES: each entry is a service name in [a-z0-9-]",
+    ]);
+    expect(errorsConfig({ ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR: "20" })).toMatchObject({
+      alertMaxPerServicePerHour: 20,
+      alertMutedServices: [],
+    });
   });
 });
 

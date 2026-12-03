@@ -51,6 +51,21 @@ export function alertText(
   return lines.join("\n");
 }
 
+/** The one alert sent after a window that hit `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`. */
+export function suppressedText(
+  w: { service: string; suppressed: number; cap: number; from: Date; to: Date },
+  publicUrl: string | null,
+): string {
+  const time = (d: Date) => `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const n = w.suppressed;
+  const lines = [
+    `Alert cap reached in ${plain(w.service)}: ${n} more alert${n === 1 ? " was" : "s were"} ` +
+      `skipped between ${time(w.from)} and ${time(w.to)} (cap ${w.cap} per hour)`,
+  ];
+  if (publicUrl) lines.push(`${publicUrl}/?service=${encodeURIComponent(w.service)}`);
+  return lines.join("\n");
+}
+
 /** Posts one alert. Resolves true when the webhook accepted it; never throws. */
 export async function postAlert(
   doFetch: typeof fetch,
