@@ -217,10 +217,10 @@ describe("anonymous reports", () => {
       source,
     );
     await m.resolveReport(done.report.id, as(admin), "actioned");
-    t.clock.advance(400 * 86_400_000);
+    t.clock.advance(30 * 86_400_000);
     expect((await t.services.cleanup.run()).anonymousReportContacts).toBe(1);
     const rows = new Map((await t.db.select().from(schema.reports)).map((r) => [r.id, r]));
-    // No retention period set: an open report keeps its contact until it is resolved.
+    // Within the retention period: an open report keeps its contact until it is resolved.
     expect(rows.get(open.report.id)).toMatchObject({
       reporterContact: "a@example.com",
       reporterIpHash: source.ipHash,
@@ -231,9 +231,10 @@ describe("anonymous reports", () => {
 });
 
 describe("anonymous report contact retention", () => {
-  it("deletes an open report's contact after the owner-set period", async () => {
-    const c = await createTestContext({ limits: { anonymousReportContactRetentionDays: 30 } });
+  it("deletes an open report's contact after 90 days by default, not before", async () => {
+    const c = await createTestContext();
     try {
+      expect(c.ctx.config.limits.anonymousReportContactRetentionDays).toBe(90);
       const owner = await createUser(c, "owner");
       const tr = await uploadTrace(c, owner.id, makeTrace(), { publish: true });
       const r = await c.services.moderation.createAnonymousReport(
@@ -241,9 +242,9 @@ describe("anonymous report contact retention", () => {
         { reason: "pii_leak", contact: "a@example.com" },
         { ipHash: "c".repeat(64) },
       );
-      c.clock.advance(29 * 86_400_000);
+      c.clock.advance(90 * 86_400_000 - 60_000);
       expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(0);
-      c.clock.advance(2 * 86_400_000);
+      c.clock.advance(2 * 60_000);
       expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(1);
       const [row] = await c.db
         .select()
@@ -252,6 +253,25 @@ describe("anonymous report contact retention", () => {
       // The IP hash stays while the report is open (it groups repeat reports).
       expect(row).toMatchObject({ status: "open", reporterContact: null });
       expect(row?.reporterIpHash).toBe("c".repeat(64));
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("keeps an open report's contact until it is resolved when the period is null", async () => {
+    const c = await createTestContext({ limits: { anonymousReportContactRetentionDays: null } });
+    try {
+      const owner = await createUser(c, "owner");
+      const tr = await uploadTrace(c, owner.id, makeTrace(), { publish: true });
+      await c.services.moderation.createAnonymousReport(
+        tr.traceId,
+        { reason: "pii_leak", contact: "a@example.com" },
+        { ipHash: "c".repeat(64) },
+      );
+      c.clock.advance(400 * 86_400_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(0);
+      const [row] = await c.db.select().from(schema.reports);
+      expect(row).toMatchObject({ status: "open", reporterContact: "a@example.com" });
     } finally {
       await c.close();
     }

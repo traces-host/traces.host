@@ -860,24 +860,23 @@ describe("anonymous reports", () => {
     expect((await post(id, { reason: "pii_leak", formToken: tokenFor(id) })).status).toBe(404);
   });
 
-  it("limits anonymous reports per IP, in process and in Postgres", async () => {
+  it("limits anonymous reports to 10 per day per IP, in process and in Postgres", async () => {
+    expect(limits.reportAnon).toEqual({ capacity: 10, refillPerSec: 10 / 86_400 });
     const author = await createUser(t, "author");
-    const ids = await Promise.all([1, 2, 3].map(() => seedTrace(t, author.id, { publish: true })));
+    const ids: string[] = [];
+    for (let i = 0; i < 11; i++) ids.push(await seedTrace(t, author.id, { publish: true }));
+    const last = ids[10]!;
     signOut();
-    expect(limits.reportAnon).toBeNull();
-    limits.reportAnon = { capacity: 2, refillPerSec: 1 / 3600 };
-    for (const id of ids.slice(0, 2))
+    for (const id of ids.slice(0, 10))
       expect((await post(id, { reason: "spam", formToken: tokenFor(id) })).status).toBe(201);
-    const limited = await post(ids[2]!, { reason: "spam", formToken: tokenFor(ids[2]!) });
+    const limited = await post(last, { reason: "spam", formToken: tokenFor(last) });
     expect(limited.status).toBe(429);
     // A fresh process (empty local buckets) still hits the Postgres bucket.
     localIpBuckets.clear();
-    expect((await post(ids[2]!, { reason: "spam", formToken: tokenFor(ids[2]!) })).status).toBe(
-      429,
-    );
+    expect((await post(last, { reason: "spam", formToken: tokenFor(last) })).status).toBe(429);
     // Another IP is unaffected.
     expect(
-      (await post(ids[2]!, { reason: "spam", formToken: tokenFor(ids[2]!) }, "203.0.113.8")).status,
+      (await post(last, { reason: "spam", formToken: tokenFor(last) }, "203.0.113.8")).status,
     ).toBe(201);
   });
 

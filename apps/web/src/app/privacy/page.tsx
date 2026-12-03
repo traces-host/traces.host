@@ -44,11 +44,11 @@ const OFFSITE_BACKUP_RETENTION = null as string | null;
  * `limits.anonymousReportContactRetentionDays`; null = until the report is resolved).
  */
 const REPORT_CONTACT_RETENTION_DAYS = DEFAULT_LIMITS.anonymousReportContactRetentionDays;
-/** Cleanup runs hourly: "Deleted within an hour after the report is resolved[, or …]". */
+/** Cleanup runs hourly: "Deleted within an hour after the report is resolved[ or …]". */
 const REPORT_CONTACT_KEPT = `Deleted within an hour after the report is resolved${
   REPORT_CONTACT_RETENTION_DAYS === null
     ? ""
-    : `, or ${REPORT_CONTACT_RETENTION_DAYS} days after you sent it if it is still open by then`
+    : ` or ${REPORT_CONTACT_RETENTION_DAYS} days after you sent it, whichever comes first`
 }`;
 
 const SECTIONS = [

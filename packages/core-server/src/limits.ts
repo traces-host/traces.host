@@ -35,8 +35,9 @@ export interface Limits {
   maxSyncParseBytes: number;
   /**
    * Days an anonymous reporter's contact address is kept while the report is still open. Cleanup
-   * deletes it once the report is resolved in any case. Owner-set; `null` keeps it until the
-   * report is resolved. The Privacy page states this value (docs/plans/BETA_READINESS_PLAN.md W8).
+   * deletes it once the report is resolved in any case. Owner-set: 90, approved 2026-12-02;
+   * `null` would keep it until the report is resolved. The Privacy page states this value
+   * (docs/plans/BETA_READINESS_PLAN.md W8).
    */
   anonymousReportContactRetentionDays: number | null;
 }
@@ -57,5 +58,5 @@ export const DEFAULT_LIMITS: Limits = {
   headerPromptChars: 4_000,
   removedContentRetentionDays: 90,
   maxSyncParseBytes: 64 * 1024 * 1024,
-  anonymousReportContactRetentionDays: null,
+  anonymousReportContactRetentionDays: 90,
 };
