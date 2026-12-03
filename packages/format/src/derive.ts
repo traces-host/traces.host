@@ -211,15 +211,14 @@ const TOKEN_CHAR_RE = /[\p{L}\p{N}_+/=.@%:-]/u;
 /**
  * Cuts `text` to at most `max` characters, ending in "…", at a word boundary: a token (a
  * secret, an email) is kept whole or dropped, never cut in half, so redaction sees every kept
- * token in full (docs/plans/PRODUCTION_READINESS_PLAN.md §R19). Only a token longer than half
- * of `max` is cut where it stands.
+ * token in full (docs/plans/PRODUCTION_READINESS_PLAN.md §R19). A token that doesn't fit is
+ * dropped however long it is; a title that is one long token becomes "…".
  */
 export function truncateTitle(text: string, max: number): string {
   if (text.length <= max) return text;
   const head = text.slice(0, max - 1);
   let cut = head.length;
   while (cut > 0 && TOKEN_CHAR_RE.test(head[cut - 1]!) && TOKEN_CHAR_RE.test(text[cut]!)) cut--;
-  if (cut < max / 2) cut = head.length;
   return `${head.slice(0, cut).trimEnd()}…`;
 }
 
