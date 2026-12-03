@@ -13,12 +13,14 @@ CLI creates or updates an environment to match that file.
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
 | `errors-postgres` | Railway Postgres        | the error tracker's issues and events only                    |
 | `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
-| `backup`   | this repo, `ops/backup/Dockerfile`, cron | off-site copy of Postgres and the bucket ([RUNBOOK.md](RUNBOOK.md)); declared once `BACKUP_CRON_SCHEDULE` is set |
+| `backup`   | this repo, `ops/backup/Dockerfile` | long-running; its crond backs up both Postgres databases (with a restore check) and mirrors the bucket daily at 09:00 UTC onto the `backup-volume` volume at `/backups` ([RUNBOOK.md](RUNBOOK.md)) |
+| `backup-volume` | Railway volume, 5000 MB (Hobby's maximum) | the backups: `db/`, `errors-db/`, `blobs/`, `blobs-deleted/`. Protected by the apply guard like the databases and the bucket |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
 worker's `NER_ENABLED`/`NER_CACHE_DIR` variables: their next `plan` lists them as removals, which is
-expected (the volume only held the old server-side model cache).
+expected (the volume only held the old server-side model cache). The apply guard refuses those
+removals until you name them: `--allow=worker-models,NER_ENABLED,NER_CACHE_DIR`.
 
 Use two environments, **staging** and **production**. The same file describes both.
 
@@ -29,9 +31,23 @@ reverted on the next apply).
 **Apply only through [`scripts/railway-apply.mjs`](../scripts/railway-apply.mjs)**, never with a
 bare `railway config apply`. The script refuses unless the working tree is clean and `HEAD` is
 `origin/main` (so an uncommitted edit in some worktree can't be applied), pins the plan with
-`railway config plan --out`, refuses any plan that creates or destroys a bucket, database or
-volume unless each is named with `--allow=<name>`, and then applies exactly the pinned plan
-(`railway config apply --plan`):
+`railway config plan --out`, checks it, and then applies exactly the pinned plan
+(`railway config apply --plan`). The check fails closed: a change passes only when the script
+can tell it is harmless (setting a variable, an in-place update, or creating a service or group
+whose name isn't a declared bucket, database or volume). Everything else is refused unless each
+change is named with `--allow=<name>` (a resource's or a variable's name):
+
+- creating, deleting or replacing a bucket, database or volume, and deleting or replacing any
+  resource or variable;
+- any change the plan marks destructive;
+- any change whose wording the script doesn't recognise. If it can't even read a name from it,
+  no `--allow` clears it.
+
+It also refuses a plan file whose shape it doesn't know, one with `ok: false` or error
+diagnostics, one flagged destructive where it can't find the destructive change, and one whose
+`Plan: N to add, … to destroy` header counts more resources than it can see. Those mean the CLI's
+plan format changed: update the script and its fixtures (`scripts/test/fixtures`) rather than
+applying by hand.
 
 ```sh
 node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
@@ -111,11 +127,14 @@ backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
 | `MIN_AGENT_VERSION`                                                  | web, gateway         | `0.1.0` (one constant in the file)         |
 | `TRUSTED_PROXY_HOPS`                                                 | web                  | `1`                                        |
 | `WORKER_CONCURRENCY`                                                 | worker               | `2`                                        |
-| `ERRORS_INGEST_URL`                                                  | web, worker, gateway | `http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest` |
+| `ERRORS_INGEST_URL`                                                  | web, worker, gateway, backup | `http://${{errors.RAILWAY_PRIVATE_DOMAIN}}:8080/api/ingest` |
+| `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`                              | errors               | `20` (owner value)                         |
 | `ERRORS_OAUTH_CLIENT_ID`                                             | web, errors          | `traces-errors` (one constant in the file) |
 | `ERRORS_OAUTH_REDIRECT_URI`                                          | web                  | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback` |
 | `ERRORS_PUBLIC_URL`, `TRACES_URL`                                    | errors               | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}`, `https://${{web.RAILWAY_PUBLIC_DOMAIN}}` |
 | `DATABASE_URL`, `PORT`                                               | errors               | `${{errors-postgres.DATABASE_URL}}`, `8080` |
+| `DATABASE_URL`, `ERRORS_DATABASE_URL`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | backup | `${{Postgres.DATABASE_URL}}`, `${{errors-postgres.DATABASE_URL}}`, `${{traces-blobs.*}}` |
+| `BACKUP_CRON_SCHEDULE`, `BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`, `BACKUP_DELETED_RETENTION_DAYS` | backup | `0 9 * * *`, `7`, `4`, `30` (owner values; the Privacy page states the retention, and check-railway compares) |
 
 To change one of these, edit the file and apply it. Full lists with comments:
 [`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example),
@@ -136,15 +155,18 @@ Railway, and apply leaves it alone.
 | `GITHUB_TOKEN`                      | web, worker | no; raises the GitHub API rate limit   |
 | `SECRETS_ENCRYPTION_KEY`            | web, worker, gateway | yes for the gateway; web and the worker need it for inference admin and manual redactions. **Same value on all three.** |
 | `AGENT_TOKEN_SECRET`                | web, gateway | yes for the gateway; web answers 503 at token mint without it. **Same value on both.** |
-| `ERRORS_INGEST_KEY`                 | web, worker, gateway | no; unset → that service reports nothing. Its own key from `ERRORS_INGEST_KEYS` |
+| `ERRORS_INGEST_KEY`                 | web, worker, gateway, backup | no; unset → that service reports nothing (a failed backup then only alerts through `BACKUP_ALERT_WEBHOOK_URL` and the logs). Its own key from `ERRORS_INGEST_KEYS` |
 | `ERRORS_CLIENT_INGEST_KEY`          | web     | no; unset → browser errors are not forwarded (`web-client` key) |
 | `ERRORS_OAUTH_CLIENT_SECRET`        | web, errors | for tracker sign-in. **Same value on both.** Unset on web → `/oauth/*` answer 404 |
 | `ERRORS_INGEST_KEYS`                | errors  | yes for reporting (`service:key,…`)        |
 | `ERRORS_SESSION_SECRET`             | errors  | for tracker sign-in                        |
 | `ERRORS_SESSION_TTL_HOURS`          | errors  | for tracker sign-in (owner value)          |
 | `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
+| `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | errors | no; unset → no cap on alerts per service per hour (owner value) |
+| `ERRORS_ALERT_MUTED_SERVICES`       | errors  | no; unset → every service alerts (owner value, e.g. `web-client`) |
 | `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept. Owner value: 30, which the Privacy page states |
-| `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | yes, once the `backup` service is declared ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
+| `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | no; unset → no second copy outside Railway ([RUNBOOK.md](RUNBOOK.md#optional-off-site-copy)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
+| `BACKUP_ALERT_WEBHOOK_URL`, `BACKUP_HEARTBEAT_URL`, `BACKUP_MAX_DELETE_PERCENT` | backup | no; unset → no failure alert, no heartbeat, a 5% delete limit (owner values, [RUNBOOK.md](RUNBOOK.md#backup-settings)). `BACKUP_FORCE_SYNC` is not in the file: set it by hand for one run, then remove it |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 
@@ -196,13 +218,12 @@ the repo. Run from the repo root:
 
    ```sh
    node scripts/railway-apply.mjs --environment staging --dry-run
-   node scripts/railway-apply.mjs --environment staging --allow=Postgres,traces-blobs,errors-postgres
+   node scripts/railway-apply.mjs --environment staging --allow=Postgres,traces-blobs,errors-postgres,backup-volume
    ```
 
-   Expect `7 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`, `errors-postgres`,
-   `errors`) and nothing to destroy; name `errors-postgres` in `--allow` too. The services start
-   building as soon as they exist. The `backup` service is added once its schedule is set
-   ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)).
+   Expect `9 to add` (Postgres, `traces-blobs`, `web`, `worker`, `gateway`, `errors-postgres`,
+   `errors`, `backup` and its `backup-volume`) and nothing to destroy; name `errors-postgres`
+   and `backup-volume` in `--allow` too. The services start building as soon as they exist.
 
 3. Generate the public domains for `web` and `gateway` straight away. `APP_URL` and
    `GATEWAY_URL` are built from them, and web and the worker refuse to start while `APP_URL` is
@@ -315,7 +336,8 @@ and browser), the worker and the gateway, groups them into issues and alerts a w
 admins can open it: they sign in through traces.host, which acts as its OAuth server. It has its
 own Postgres. Until it is configured, the other services keep working and report nothing.
 
-1. **Deploy it.** `railway config apply` creates `errors` and `errors-postgres`. Generate its
+1. **Deploy it.** `node scripts/railway-apply.mjs --environment <env> --allow=errors-postgres`
+   creates `errors` and `errors-postgres` (the guard refuses a new database unless it is named). Generate its
    domain (first-time setup, step 3), or attach a custom one: add `domains: ["errors.traces.host"]`
    on `errors` for production (as for `web` under [Production](#production)), apply, add the DNS
    records Railway returns, and wait for the certificate. `ERRORS_PUBLIC_URL` and web's
@@ -325,7 +347,7 @@ own Postgres. Until it is configured, the other services keep working and report
 2. **Generate the secrets**, once per environment, and keep them out of shell history:
 
    ```sh
-   openssl rand -base64 32   # one ingest key each for web, web-client, worker, gateway
+   openssl rand -base64 32   # one ingest key each for web, web-client, worker, gateway, backup
    openssl rand -base64 48   # ERRORS_OAUTH_CLIENT_SECRET
    openssl rand -base64 48   # ERRORS_SESSION_SECRET
    ```
@@ -334,12 +356,13 @@ own Postgres. Until it is configured, the other services keep working and report
    gets its own:
 
    ```sh
-   # web:<k1>,web-client:<k2>,worker:<k3>,gateway:<k4>  (one line, no spaces)
+   # web:<k1>,web-client:<k2>,worker:<k3>,gateway:<k4>,backup:<k5>  (one line, no spaces)
    railway variable set ERRORS_INGEST_KEYS --stdin --service errors --environment staging
    railway variable set ERRORS_INGEST_KEY --stdin --service web --environment staging        # k1
    railway variable set ERRORS_CLIENT_INGEST_KEY --stdin --service web --environment staging # k2
    railway variable set ERRORS_INGEST_KEY --stdin --service worker --environment staging     # k3
    railway variable set ERRORS_INGEST_KEY --stdin --service gateway --environment staging    # k4
+   railway variable set ERRORS_INGEST_KEY --stdin --service backup --environment staging     # k5
    for s in web errors; do
      railway variable set ERRORS_OAUTH_CLIENT_SECRET --stdin --service $s --environment staging
    done
@@ -349,7 +372,9 @@ own Postgres. Until it is configured, the other services keep working and report
 4. **Owner values** on `errors`: `ERRORS_SESSION_TTL_HOURS` (sign-in stays off until it is set),
    `ERRORS_EVENT_RETENTION_DAYS` (30, which the Privacy page's retention table states; unset keeps
    every event, so change the page with the value) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
-   unset means no alerts).
+   unset means no alerts). Optionally `ERRORS_ALERT_MUTED_SERVICES` and
+   `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`, which keep a flood of browser errors from getting the
+   webhook rate-limited ([apps/errors/README.md](../apps/errors/README.md#alert-limits)).
 
 5. **Check it.** `curl https://<errors domain>/healthz` returns `{"ok":true}`. Open the domain,
    sign in as an admin (`users.role = 'admin'` or a GitHub id in `ADMIN_GITHUB_IDS`); a non-admin
@@ -415,7 +440,7 @@ The same steps with `--environment production`, plus:
   3. `node scripts/railway-apply.mjs --environment <env> --dry-run` should now show only the
      bucket variables changing and nothing to add. Apply it with the script, and check that
      `railway variables --service web` shows a non-empty `BUCKET`.
-  4. Restore the objects from the off-site copy ([RUNBOOK.md](RUNBOOK.md#restore-blobs)).
+  4. Restore the objects from the backup volume's mirror ([RUNBOOK.md](RUNBOOK.md#restore-blobs)).
 - **Traces fail with `Bucket not found` (`BucketNotFoundError`):** `BUCKET`/`ENDPOINT` point at
   a bucket that does not exist. See the previous item.
 

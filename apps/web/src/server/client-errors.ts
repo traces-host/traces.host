@@ -58,11 +58,31 @@ function sameOrigin(req: Request): boolean {
   return origin === new URL(req.url).origin || origin === new URL(webEnv().APP_URL).origin;
 }
 
-async function readCapped(req: Request): Promise<string | null> {
+/**
+ * The body as text, or null once it passes `max` bytes. Reads the stream chunk by chunk and stops
+ * at the cap, so a chunked body without Content-Length is never buffered whole.
+ */
+export async function readCapped(
+  req: Request,
+  max: number = MAX_CLIENT_REPORT_BYTES,
+): Promise<string | null> {
   const declared = Number(req.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_CLIENT_REPORT_BYTES) return null;
-  const text = await req.text();
-  return new TextEncoder().encode(text).length > MAX_CLIENT_REPORT_BYTES ? null : text;
+  if (Number.isFinite(declared) && declared > max) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** Builds the tracker event for a browser report (exported for tests). */

@@ -10,6 +10,8 @@ import {
   dbProfileOptions,
   defaultRedactDeps,
   errorReporterFromEnv,
+  exitAfterFlush,
+  installProcessErrorHandlers,
   loadConfig,
   PgBossJobQueue,
   S3BlobStore,
@@ -23,6 +25,12 @@ import { createWorkerHealth, parseHealthPort } from "./health.js";
 // First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
 const reporter = errorReporterFromEnv(process.env, {
   onDrop: (count, reason) => console.warn(`error reports dropped: ${count} (${reason})`),
+});
+// Errors nothing caught: logged scrubbed at fatal (so reported), flushed, then exit 1, as Node
+// would have exited anyway (packages/core-server/src/errors/process.ts).
+installProcessErrorHandlers({
+  logger: createLogger({ name: "worker", onError: reporter.captureLog }),
+  reporter,
 });
 
 async function main(): Promise<void> {
@@ -52,6 +60,8 @@ async function main(): Promise<void> {
     boss: queue.boss,
     ping: () => healthDb.db.execute("select 1"),
     logger: log,
+    // The watchdog's fatal line is reported; post it before exiting (bounded wait).
+    exit: exitAfterFlush(reporter),
   });
   const healthPort = parseHealthPort(process.env.PORT);
   if (healthPort === undefined) log.warn("PORT is unset: no /healthz listener");

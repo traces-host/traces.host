@@ -6,6 +6,7 @@ import {
   type BucketSpec,
   badRequest,
   parseClientHeader,
+  payloadTooLarge,
   rateLimited,
   type Services,
   toApiError,
@@ -149,15 +150,56 @@ function zodDetails(error: z.ZodError) {
   };
 }
 
+/**
+ * Most bytes `parseBody` reads by default. JSON request bodies are small (ids, titles, settings);
+ * routes whose schema allows more pass their own `maxBytes`.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+
+function bodyTooLarge(maxBytes: number) {
+  return payloadTooLarge(`Request body is larger than ${maxBytes} bytes`, { maxBytes });
+}
+
+/**
+ * Reads a request body as UTF-8 text, at most `maxBytes` of it: a larger `content-length` is
+ * refused before reading, and a body without one (chunked) is refused as soon as it passes the
+ * cap, so an anonymous endpoint never buffers more than that.
+ */
+export async function readBodyText(req: Request, maxBytes: number): Promise<string> {
+  const declared = Number(req.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) throw bodyTooLarge(maxBytes);
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw bodyTooLarge(maxBytes);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * Parses a JSON body against `schema`: 413 above `maxBytes` (default
+ * `DEFAULT_MAX_BODY_BYTES`), 400 when it isn't JSON or doesn't match.
+ */
 export async function parseBody<S extends z.ZodType>(
   req: Request,
   schema: S,
+  opts: { maxBytes?: number } = {},
 ): Promise<z.output<S>> {
   let raw: unknown;
   try {
-    const text = await req.text();
+    const text = await readBodyText(req, opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES);
     raw = text.length === 0 ? {} : JSON.parse(text);
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError) throw err;
     throw badRequest("Request body must be valid JSON");
   }
   const r = schema.safeParse(raw);
@@ -181,10 +223,14 @@ export function parseQuery<S extends z.ZodType>(
   return r.data;
 }
 
-/** Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. */
-export function clientIp(req: Request): string {
+/**
+ * Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. Takes a
+ * request, or the request headers in a server-rendered page (`await headers()` from next).
+ */
+export function clientIp(source: Request | Headers): string {
+  const headers = source instanceof Request ? source.headers : source;
   const hops = webEnv().TRUSTED_PROXY_HOPS;
-  const xff = req.headers.get("x-forwarded-for");
+  const xff = headers.get("x-forwarded-for");
   if (xff && hops > 0) {
     const parts = xff
       .split(",")
@@ -193,7 +239,7 @@ export function clientIp(req: Request): string {
     const ip = parts[Math.max(0, parts.length - hops)];
     if (ip) return ip;
   }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  return headers.get("x-real-ip")?.trim() || "unknown";
 }
 
 /**
@@ -242,12 +288,13 @@ export const localIpBuckets = new LocalTokenBuckets(10_000);
 
 /**
  * Like `limitByIp`, for hot anonymous reads: an in-process LRU token bucket instead of a
- * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2).
+ * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2). Pages that
+ * search pass their request headers (see `page-limits.ts`), sharing the API's buckets.
  */
-export function limitByIpLocal(req: Request, action: LocalIpAction, cost = 1): void {
+export function limitByIpLocal(source: Request | Headers, action: LocalIpAction, cost = 1): void {
   const spec: BucketSpec | null = IP_RATE_LIMITS[action];
   if (!spec || cost <= 0) return;
-  const r = localIpBuckets.consume(`${action}:${clientIp(req)}`, cost, spec);
+  const r = localIpBuckets.consume(`${action}:${clientIp(source)}`, cost, spec);
   if (!r.allowed) throw rateLimited(r.retryAfterMs);
 }
 
