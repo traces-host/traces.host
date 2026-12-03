@@ -740,7 +740,7 @@ describe("stored content and large traces (W1)", () => {
     expect(JSON.stringify(await t.services.traces.getContent(b, null))).toContain("pending one");
   });
 
-  it("rate-limits canonical rewrites per user once traceRewrite is set", async () => {
+  it("rate-limits canonical rewrites per user and not tag edits", async () => {
     const limits = RATE_LIMITS as { traceRewrite: BucketSpec | null };
     const before = limits.traceRewrite;
     limits.traceRewrite = { capacity: 1, refillPerSec: 1 / 3600 };
@@ -760,13 +760,28 @@ describe("stored content and large traces (W1)", () => {
     }
   });
 
-  it("does not limit rewrites while traceRewrite is unset", async () => {
-    expect(RATE_LIMITS.traceRewrite).toBeNull();
+  it("limits canonical rewrites to the owner's 60 an hour per user", async () => {
+    // docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values.
+    expect(RATE_LIMITS.traceRewrite).toEqual({ capacity: 60, refillPerSec: 60 / 3600 });
     const owner = await createUser(t, "owner");
     const { traceId: id } = await uploadTrace(t, owner.id, makeTrace());
-    for (const title of ["One", "Two", "Three"])
-      await t.services.traces.update(id, as(owner), { title });
-    const keys = (await t.db.select().from(schema.rateLimits)).map((r) => r.key);
-    expect(keys.filter((k) => k.startsWith("trace-rewrite:"))).toEqual([]);
+    await t.services.traces.update(id, as(owner), { title: "One" });
+    const key = `trace-rewrite:${owner.id}`;
+    const bucket = () =>
+      t.db.select().from(schema.rateLimits).where(eq(schema.rateLimits.key, key));
+    expect((await bucket())[0]!.tokens).toBeCloseTo(59);
+    // Spend the rest of the burst without running 59 more rewrites.
+    await t.db.update(schema.rateLimits).set({ tokens: 0 }).where(eq(schema.rateLimits.key, key));
+    const limited = await t.services.traces.update(id, as(owner), { title: "Two" }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(limited).toMatchObject({ code: "rate_limited" });
+    const retryAfterMs = (limited as { details: { retryAfterMs: number } }).details.retryAfterMs;
+    expect(retryAfterMs).toBeGreaterThanOrEqual(60_000);
+    expect(retryAfterMs).toBeLessThanOrEqual(60_001);
+    // One token refills a minute later.
+    t.clock.advance(60_000);
+    await t.services.traces.update(id, as(owner), { title: "Two" });
   });
 });

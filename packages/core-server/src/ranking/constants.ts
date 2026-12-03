@@ -58,8 +58,8 @@ export const SEARCH_RANKING = {
 } as const;
 
 /**
- * Token-bucket limits per user. A `null` limit is not configured yet and doesn't limit anything;
- * the owner sets the value (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ * Token-bucket limits per user. The values are the owner's (traceRewrite set 2026-12-02,
+ * docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values); a `null` limit wouldn't limit anything.
  */
 export const RATE_LIMITS = {
   upload: { capacity: 60, refillPerSec: 60 / 3600 },
@@ -70,6 +70,6 @@ export const RATE_LIMITS = {
   export: { capacity: 10, refillPerSec: 10 / 3600 },
   collectionCreate: { capacity: 30, refillPerSec: 30 / 3600 },
   collectionLike: { capacity: 200, refillPerSec: 200 / 86_400 },
-  /** Owner edits that rewrite the canonical (title change or manual redaction), W1. */
-  traceRewrite: null as BucketSpec | null,
+  /** Owner edits that rewrite the canonical (title change or manual redaction), W1: 60 an hour. */
+  traceRewrite: { capacity: 60, refillPerSec: 60 / 3600 } as BucketSpec | null,
 } as const;

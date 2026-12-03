@@ -366,8 +366,13 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | New collections | 30 per hour | |
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
+| Title changes and redactions (`PATCH /traces/:id`) | 60 per hour | |
+| Searches (`GET /traces`) | | 30 per minute |
+| Collection searches (`GET /collections/search`) | | 30 per minute |
+| Trace content (`GET /traces/:id/content`) | | 120 at once, then 2 per second; each full MiB of stored (compressed) trace sent counts as one more request |
+| Download conversions not made yet (`GET /traces/:id/download`) | | 20 per hour |
 
-Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Limits refill gradually rather than all at once: you can use the whole allowance in a burst, then it comes back a little at a time. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Searches and trace content are counted by each server separately, so with several servers running the effective limit can be higher. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

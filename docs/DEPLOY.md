@@ -164,7 +164,7 @@ Railway, and apply leaves it alone.
 | `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
 | `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | errors | no; unset → no cap on alerts per service per hour (owner value) |
 | `ERRORS_ALERT_MUTED_SERVICES`       | errors  | no; unset → every service alerts (owner value, e.g. `web-client`) |
-| `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
+| `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept. Owner value: 30, which the Privacy page states |
 | `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | no; unset → no second copy outside Railway ([RUNBOOK.md](RUNBOOK.md#optional-off-site-copy)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
 | `BACKUP_ALERT_WEBHOOK_URL`, `BACKUP_HEARTBEAT_URL`, `BACKUP_MAX_DELETE_PERCENT` | backup | no; unset → no failure alert, no heartbeat, a 5% delete limit (owner values, [RUNBOOK.md](RUNBOOK.md#backup-settings)). `BACKUP_FORCE_SYNC` is not in the file: set it by hand for one run, then remove it |
 
@@ -180,11 +180,24 @@ that redeploy is what picks them up.
 To add a new variable to the app: add it to the file (a literal, a reference or `preserve()`),
 then plan and apply. A variable that exists on Railway but not in the file is removed on apply.
 
-**Database timeouts (optional, per service).** `DB_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`,
-`DB_IDLE_IN_TX_TIMEOUT_MS` and `DB_QUEUE_TIMEOUT_SEC` set web's, the worker's and the gateway's
-session timeouts (`packages/core-server/src/db/profiles.ts`). Unset means no timeout. Set them as
-literals in each service's `env` in the file, so apply keeps them; `scripts/migrate.ts` ignores
-them. After a change, watch the logs for `57014` (statement cancelled) and `55P03` (lock timeout).
+**Database timeouts (per service).** Web's, the worker's and the gateway's session timeouts have
+defaults in code (`packages/core-server/src/db/profiles.ts`, the owner's values):
+
+| Service | Statement | Lock wait | Idle in transaction | Pool queue |
+|---|---|---|---|---|
+| web | 15 s | 5 s | 30 s | 10 s |
+| gateway | 5 s | 2 s | 15 s | 5 s |
+| worker | 10 min | 30 s | 5 min | 60 s |
+
+`DB_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_IDLE_IN_TX_TIMEOUT_MS` (milliseconds) and
+`DB_QUEUE_TIMEOUT_SEC` (seconds) override them for one service; `0` turns that timeout off. Set an
+override as a literal in the service's `env` in the file, so apply keeps it. `scripts/migrate.ts`
+and pg-boss's own connections ignore all of them. After a deploy that changes them, watch the logs
+for `57014` (statement cancelled) and `55P03` (lock timeout).
+
+**Parse cap (web).** `MAX_SYNC_PARSE_BYTES` (default 67108864, 64 MiB) is the largest canonical
+trace web parses inside a request: above it, uncached download conversions answer `409` and owner
+edits run one at a time.
 
 ## First-time setup
 
@@ -357,8 +370,8 @@ own Postgres. Until it is configured, the other services keep working and report
    ```
 
 4. **Owner values** on `errors`: `ERRORS_SESSION_TTL_HOURS` (sign-in stays off until it is set),
-   `ERRORS_EVENT_RETENTION_DAYS` (unset keeps every event; update the Privacy page's retention
-   table when you pick one) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
+   `ERRORS_EVENT_RETENTION_DAYS` (30, which the Privacy page's retention table states; unset keeps
+   every event, so change the page with the value) and `ERRORS_ALERT_WEBHOOK_URL` (a Discord or Slack incoming webhook;
    unset means no alerts). Optionally `ERRORS_ALERT_MUTED_SERVICES` and
    `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR`, which keep a flood of browser errors from getting the
    webhook rate-limited ([apps/errors/README.md](../apps/errors/README.md#alert-limits)).

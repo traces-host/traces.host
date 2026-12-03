@@ -1371,10 +1371,7 @@ export default function PrivacyPage() {
           ) : null}
           <tr>
             <td>Error reports in our error tracker</td>
-            <td>
-              Until our admins delete them. No fixed period is set yet; when one is, it will be
-              stated here
-            </td>
+            <td>30 days after we receive them, then deleted automatically</td>
           </tr>
           <tr>
             <td>Hosting platform logs</td>
