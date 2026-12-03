@@ -342,10 +342,14 @@ Before inviting users, outside the repo:
 3. Escrow `SECRETS_ENCRYPTION_KEY`, `AGENT_TOKEN_SECRET`, the Clerk keys and the tracker secrets
    (a restore can't open sealed data without them).
 3. Pick the DB timeouts, W1/W2 limits and tracker values above.
-4. Branch protection on `main` (required CI), Dependabot alerts, the `release` environment with
-   yourself as the only required reviewer and deployments limited to `main`, npm trusted
-   publishers bound to it.
-5. GitHub private vulnerability reporting; DMCA agent registration.
+4. ~~Branch protection, Dependabot, `release` environment, private vulnerability reporting~~
+   **Done 2026-12-02** (owner-approved, applied through the GitHub API and read back): `main`
+   requires a PR and the `check` and `build` jobs (admins may bypass); the `release` environment
+   requires the owner's review and deploys only from `main`; private vulnerability reporting,
+   secret scanning, push protection, Dependabot alerts and security fixes are on. **Still yours:**
+   npm trusted publishers for `@traces-host/cli`, `@traces-host/code` and the 12
+   `@traces-host/code-<target>` packages, bound to this repository and the `release` environment.
+5. DMCA designated agent registration (then fill `DMCA_AGENT` from #73).
 6. Check on staging, with Railway's edge in front, that `X-Forwarded-For` is appended (not passed
    through from the client); the IP limits depend on it (`http.ts:185-197`).
 7. Merge the CLI 0.4.0 release PR and approve the `release` environment; confirm npm `latest`.
