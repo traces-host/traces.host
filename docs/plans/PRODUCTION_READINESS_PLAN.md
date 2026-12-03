@@ -261,7 +261,7 @@ same files and can go in parallel.
 4. **I16** (after `t3/harden-backup-apply` merges).
 5. **C:** C4 (migration), C5, C13 + C14, I11.
 6. **G:** G14; G15 + G16 + G17 + G18; G4; G5 (migration); G7 — only if inference will be on.
-7. After the owner publishes CLI 0.4.0: **I17**, then the Traces Code release PR.
+7. After the owner publishes CLI 0.4.0: **I17** (#88), then a Traces Code release PR when the owner asks.
 
 Migrations (W8, W4, C4, G5) are additive and merge one at a time, rebased so the journal stays in
 order (AGENTS.md §6).
@@ -271,7 +271,8 @@ order (AGENTS.md §6).
 Stacks merge bottom-up; after merging a PR, retarget the next one in its stack to `main` (GitHub
 does it when the base branch is deleted). `main` is protected: each needs green `check` + `build`.
 Four PRs add migration `0011` (#67, #72, #80) or `0012` (#74): merge one, then ask the agent to
-rebase and `db:generate` the next.
+rebase and `db:generate` the next. A red `check` on a PR without #59 is usually the redaction
+idempotence flake #59 fixes; rerun the job, or rebase once #59 is in.
 
 | Step | PRs | Notes |
 |---|---|---|
@@ -282,9 +283,9 @@ rebase and `db:generate` the next.
 | 5 | #63 worker, #68 S3 + env checks | **#68 only after `CLERK_WEBHOOK_SIGNING_SECRET` is set** (Owner actions 2) |
 | 6 | #67 blob outbox (migration) | |
 | 7 | #72 → #73 → #74 → #79 reports, contact, invitations (migrations) | Rebase/regenerate after #67 |
-| 8 | #69 → #76 → #81 → follow-ups redaction, then the **CLI 0.4.0 release PR** | Merging the release PR starts the `release` workflow, which waits for the owner's approval; npm trusted publishing must be set up first |
-| 9 | After npm `latest` = 0.4.0: **I17** minimum versions PR, then `railway-apply` | Then the Traces Code release PR |
-| 10 | #70 → #77 → #78 → #80 → #82 gateway (migration) | Before switching inference on; rebase/regenerate migration after step 7 |
+| 8 | #69 → #76 → #81 → #84 → #86 redaction, then **#87 CLI 0.4.0 release** | #86 fixes the independent review's findings. Merging #87 starts the `release` workflow, which waits for the owner's approval; npm trusted publishing must be set up first |
+| 9 | After npm `latest` = 0.4.0: **#88** minimum versions (draft until then), then `node scripts/railway-apply.mjs` | Traces Code refuses CLIs below 0.4.0 from its next release; a Traces Code release PR is prepared when the owner asks for one |
+| 10 | #70 → #77 → #78 → #80 → #82 → #85 gateway (migration) | #85 fixes the independent review's findings. Before switching inference on; rebase/regenerate migration after step 7 |
 
 ## Decisions
 
