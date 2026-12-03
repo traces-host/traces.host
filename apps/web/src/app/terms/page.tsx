@@ -898,8 +898,9 @@ export default function TermsPage() {
       <h3>Collections, contributors and likes</h3>
       <p>
         You can create public or private collections of published traces and invite contributors,
-        who can add traces and notes. Each person is responsible for what they add. The contributor
-        list of a public collection is shown publicly. Signed-in users can like collections. Adding
+        who can add traces and notes once they accept the invitation. Each person is responsible for
+        what they add. The contributor list of a public collection is shown publicly; people who
+        have not accepted an invitation are not on it. Signed-in users can like collections. Adding
         a trace to a collection does not change its licence.
       </p>
       <h3>Our discretion</h3>

@@ -349,7 +349,8 @@ export default function PrivacyPage() {
           <tr>
             <td>
               Collections you create: name, title, description, README, tags, public or private
-              setting, members and contributors, items with who added them and any notes
+              setting, contributors and the invitations you sent (who, when, and when they were
+              accepted), items with who added them and any notes
             </td>
             <td>To let you curate and share sets of traces</td>
             <td>Contract</td>
