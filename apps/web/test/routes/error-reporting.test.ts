@@ -8,7 +8,7 @@ import { POST as clientError } from "@/app/api/errors/client/route";
 import { GET as ready } from "@/app/api/health/ready/route";
 import { resetClientErrorLimitsForTesting } from "@/server/client-errors";
 import { setErrorReportersForTesting } from "@/server/error-sink";
-import { CACHE_MS, resetReadinessForTesting } from "@/server/readiness";
+import { CACHE_MS, CHECK_TIMEOUT_MS, resetReadinessForTesting } from "@/server/readiness";
 import { BASE, call, setup, teardown } from "../helpers";
 import { type RecordingReporter, recordingReporter } from "../mocks/reporter";
 
@@ -46,6 +46,21 @@ describe("GET /api/health/ready", () => {
     expect((await call(ready, "/api/health/ready")).status).toBe(200);
     vi.setSystemTime(Date.now() + CACHE_MS);
     expect((await call(ready, "/api/health/ready")).status).toBe(503);
+  });
+
+  it("shares one round trip between concurrent probes, and times a hung check out", async () => {
+    t = await setup();
+    const blobs = t.ctx.blobs as MemoryBlobStore;
+    const ping = vi.spyOn(blobs, "ping").mockImplementation(() => new Promise<void>(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const probes = Promise.all([1, 2, 3].map(() => call(ready, "/api/health/ready")));
+    await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS);
+    const results = await probes;
+    expect(ping).toHaveBeenCalledTimes(1);
+    for (const r of results) {
+      expect(r.status).toBe(503);
+      expect(r.body).toEqual({ ok: false, database: "ok", bucket: "fail" });
+    }
   });
 
   it("is 503 when the services can't be built", async () => {
