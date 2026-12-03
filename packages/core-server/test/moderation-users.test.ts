@@ -131,6 +131,153 @@ describe("reports & moderation", () => {
   });
 });
 
+describe("anonymous reports", () => {
+  const source = { ipHash: "a".repeat(64) };
+
+  it("never quarantine, dedupe per connection and store the contact", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const r = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "secret_leak", details: "key in turn 2", contact: "leaked@example.com" },
+      source,
+    );
+    expect(r.quarantined).toBe(false);
+    expect(r.report).toMatchObject({
+      status: "open",
+      reporterId: null,
+      reporterContact: "leaked@example.com",
+      reporterIpHash: source.ipHash,
+    });
+    expect((await t.services.traces.get(tr.traceId, null)).trace.status).toBe("published");
+    // Same connection, trace and reason while pending: the first report comes back.
+    const dup = await m.createAnonymousReport(tr.traceId, { reason: "secret_leak" }, source);
+    expect(dup.report.id).toBe(r.report.id);
+    // Another connection files its own report.
+    const other = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "secret_leak" },
+      { ipHash: "b".repeat(64) },
+    );
+    expect(other.report.id).not.toBe(r.report.id);
+    expect(await t.db.select().from(schema.reports)).toHaveLength(2);
+  });
+
+  it("can't reach drafts or removed traces", async () => {
+    const m = t.services.moderation;
+    const draft = await uploadTrace(t, jmarlow.id, makeTrace());
+    await expect(
+      m.createAnonymousReport(draft.traceId, { reason: "pii_leak" }, source),
+    ).rejects.toMatchObject({ code: "not_found" });
+    const pub = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    await m.remove(pub.traceId, as(admin), "pii");
+    await expect(
+      m.createAnonymousReport(pub.traceId, { reason: "pii_leak" }, source),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("signed-in reports ignore a contact address", async () => {
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const u = await createUser(t, "someone");
+    const r = await t.services.moderation.createReport(tr.traceId, as(u), {
+      reason: "spam",
+      contact: "someone@example.com",
+    });
+    expect(r.report.reporterContact).toBeNull();
+    expect(r.report.reporterIpHash).toBeNull();
+  });
+
+  it("leak reports sort first in the pending queue only", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const u = await createUser(t, "u1");
+    await m.createReport(tr.traceId, as(u), { reason: "spam" });
+    t.clock.advance(1000);
+    await m.createAnonymousReport(tr.traceId, { reason: "pii_leak" }, source);
+    t.clock.advance(1000);
+    await m.createReport(tr.traceId, as(u), { reason: "low_quality" });
+    const pending = await m.listReports(as(admin));
+    expect(pending.map((r) => r.reason)).toEqual(["pii_leak", "low_quality", "spam"]);
+    for (const r of pending) await m.resolveReport(r.id, as(admin), "dismissed");
+    const resolved = await m.listReports(as(admin), { status: ["actioned", "dismissed"] });
+    expect(resolved.map((r) => r.reason)).toEqual(["low_quality", "pii_leak", "spam"]);
+  });
+
+  it("cleanup deletes the contact and IP hash once resolved", async () => {
+    const m = t.services.moderation;
+    const tr = await uploadTrace(t, jmarlow.id, makeTrace(), { publish: true });
+    const open = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "pii_leak", contact: "a@example.com" },
+      source,
+    );
+    const done = await m.createAnonymousReport(
+      tr.traceId,
+      { reason: "other", contact: "b@example.com" },
+      source,
+    );
+    await m.resolveReport(done.report.id, as(admin), "actioned");
+    t.clock.advance(30 * 86_400_000);
+    expect((await t.services.cleanup.run()).anonymousReportContacts).toBe(1);
+    const rows = new Map((await t.db.select().from(schema.reports)).map((r) => [r.id, r]));
+    // Within the retention period: an open report keeps its contact until it is resolved.
+    expect(rows.get(open.report.id)).toMatchObject({
+      reporterContact: "a@example.com",
+      reporterIpHash: source.ipHash,
+    });
+    expect(rows.get(done.report.id)).toMatchObject({ reporterContact: null, reporterIpHash: null });
+    expect((await t.services.cleanup.run()).anonymousReportContacts).toBe(0);
+  });
+});
+
+describe("anonymous report contact retention", () => {
+  it("deletes an open report's contact after 90 days by default, not before", async () => {
+    const c = await createTestContext();
+    try {
+      expect(c.ctx.config.limits.anonymousReportContactRetentionDays).toBe(90);
+      const owner = await createUser(c, "owner");
+      const tr = await uploadTrace(c, owner.id, makeTrace(), { publish: true });
+      const r = await c.services.moderation.createAnonymousReport(
+        tr.traceId,
+        { reason: "pii_leak", contact: "a@example.com" },
+        { ipHash: "c".repeat(64) },
+      );
+      c.clock.advance(90 * 86_400_000 - 60_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(0);
+      c.clock.advance(2 * 60_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(1);
+      const [row] = await c.db
+        .select()
+        .from(schema.reports)
+        .where(eq(schema.reports.id, r.report.id));
+      // The IP hash stays while the report is open (it groups repeat reports).
+      expect(row).toMatchObject({ status: "open", reporterContact: null });
+      expect(row?.reporterIpHash).toBe("c".repeat(64));
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("keeps an open report's contact until it is resolved when the period is null", async () => {
+    const c = await createTestContext({ limits: { anonymousReportContactRetentionDays: null } });
+    try {
+      const owner = await createUser(c, "owner");
+      const tr = await uploadTrace(c, owner.id, makeTrace(), { publish: true });
+      await c.services.moderation.createAnonymousReport(
+        tr.traceId,
+        { reason: "pii_leak", contact: "a@example.com" },
+        { ipHash: "c".repeat(64) },
+      );
+      c.clock.advance(400 * 86_400_000);
+      expect((await c.services.cleanup.run()).anonymousReportContacts).toBe(0);
+      const [row] = await c.db.select().from(schema.reports);
+      expect(row).toMatchObject({ status: "open", reporterContact: "a@example.com" });
+    } finally {
+      await c.close();
+    }
+  });
+});
+
 describe("admin views", () => {
   it("are admin-only", async () => {
     const m = t.services.moderation;
@@ -337,7 +484,7 @@ describe("users", () => {
       data: { id: "clerk_attacker", username: "victim", external_accounts: [] },
     });
     if (attacker.action !== "upserted") throw new Error();
-    expect(attacker.user.username).toMatch(/^user-[a-z0-9]+$/);
+    expect(attacker.user.username).toMatch(/^user_[a-z0-9]+$/);
     expect((await t.services.users.getByUsername("victim"))?.id).toBe(victim.id);
 
     // Renaming in Clerk later changes nothing either.
@@ -360,6 +507,99 @@ describe("users", () => {
     });
     if (noLogin.action !== "upserted") throw new Error();
     expect(noLogin.user.username).toBe("victim");
+  });
+
+  it("generates user_<id> names, which no GitHub account can claim", async () => {
+    const plain = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: { id: "clerk_plain", external_accounts: [] },
+    });
+    if (plain.action !== "upserted") throw new Error();
+    const name = plain.user.username;
+    expect(name).toBe(`user_${plain.user.id.slice(2).toLowerCase()}`);
+    expect((await t.services.users.getByUsername(name))?.id).toBe(plain.user.id);
+
+    // GitHub rejects underscores, so a login spelled like the name is ignored rather than trusted.
+    const lookalike = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_lookalike",
+        external_accounts: [{ provider: "oauth_github", provider_user_id: "77", username: name }],
+      },
+    });
+    if (lookalike.action !== "upserted") throw new Error();
+    expect(lookalike.user.username).not.toBe(name);
+    expect((await t.services.users.getByUsername(name))?.id).toBe(plain.user.id);
+  });
+
+  it("never moves aside a row holding its pre-W11 generated user-<id> name", async () => {
+    const legacy = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: { id: "clerk_legacy", external_accounts: [] },
+    });
+    if (legacy.action !== "upserted") throw new Error();
+    const legacyName = `user-${legacy.user.id.slice(2).toLowerCase()}`;
+    await t.db
+      .update(schema.users)
+      .set({ username: legacyName })
+      .where(eq(schema.users.id, legacy.user.id));
+
+    // A GitHub account literally named after it (any case) gets the usual suffix instead.
+    const claimer = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_claimer",
+        external_accounts: [
+          {
+            provider: "oauth_github",
+            provider_user_id: "31337",
+            username: legacyName.toUpperCase(),
+          },
+        ],
+      },
+    });
+    if (claimer.action !== "upserted") throw new Error();
+    const suffixed = `${legacyName.toUpperCase()}-${claimer.user.id.slice(2, 8)}`;
+    expect(claimer.user.username).toBe(suffixed);
+    expect((await userRow(legacy.user.id)).username).toBe(legacyName);
+    expect((await t.services.users.getByUsername(legacyName))?.id).toBe(legacy.user.id);
+
+    // Re-syncing is stable, and other rows holding the name are still moved aside as before.
+    const again = await t.services.users.upsertFromClerk({
+      type: "user.updated",
+      data: {
+        id: "clerk_claimer",
+        external_accounts: [
+          {
+            provider: "oauth_github",
+            provider_user_id: "31337",
+            username: legacyName.toUpperCase(),
+          },
+        ],
+      },
+    });
+    if (again.action !== "upserted") throw new Error();
+    expect(again.user.username).toBe(suffixed);
+
+    // A row that holds someone else's generated form is an ordinary stale name and moves aside.
+    const stale = await createUser(t, "stale");
+    const otherForm = `user-${jmarlow.id.slice(2).toLowerCase()}`;
+    await t.db
+      .update(schema.users)
+      .set({ username: otherForm })
+      .where(eq(schema.users.id, stale.id));
+    const owner = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_owner",
+        external_accounts: [
+          { provider: "oauth_github", provider_user_id: "4040", username: otherForm },
+        ],
+      },
+    });
+    if (owner.action !== "upserted") throw new Error();
+    expect(owner.user.username).toBe(otherForm);
+    expect((await userRow(stale.id)).username).toBe(`${otherForm}-${stale.id.slice(2, 8)}`);
   });
 
   it("GitHub API errors are retried (thrown); 404 just marks the check", async () => {
@@ -419,5 +659,46 @@ describe("users", () => {
     expect(
       (await t.services.collections.get(adaCol.collection.id, as(ada))).collection.itemCount,
     ).toBe(0);
+    // Every deletion was confirmed, so nothing is left owing.
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
+  });
+
+  it("an account deletion the bucket refuses is retried until the files are gone", async () => {
+    const first = await uploadTrace(t, jmarlow.id, makeTrace({ title: "one" }), { publish: true });
+    const second = await uploadTrace(t, jmarlow.id, makeTrace({ title: "two" }), {
+      key: "second",
+    });
+    const exp = await t.services.exports.createExport(as(jmarlow), { filter: {} });
+    await t.drain();
+    const owned = () =>
+      t.blobs
+        .keys()
+        .filter(
+          (k) => k.includes(first.traceId) || k.includes(second.traceId) || k.includes(exp.id),
+        );
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    t.blobs.failDeletes = () => true;
+
+    await t.services.users.deleteUser(jmarlow.id);
+    expect(await t.services.users.getById(jmarlow.id)).toBeNull();
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    const queued = await t.db.select().from(schema.pendingBlobDeletes);
+    expect(queued.every((r) => r.reason === "user_deleted" && r.attempts === 1)).toBe(true);
+    expect(queued.filter((r) => r.isPrefix).map((r) => r.key)).toEqual(
+      expect.arrayContaining([`traces/${first.traceId}/`, `traces/${second.traceId}/`]),
+    );
+    expect(queued.map((r) => r.key)).toContain(`exports/${exp.id}.zip`);
+
+    // A bucket outage: cleanup retries, backs off and still finishes its other steps.
+    t.clock.advance(3 * 60_000);
+    const failing = await t.services.cleanup.run();
+    expect(failing.blobDeletesFailed).toBe(queued.length);
+    expect(failing.failedSteps).toEqual([]);
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(5 * 60_000);
+    expect((await t.services.cleanup.run()).blobDeletesRetried).toBe(queued.length);
+    expect(owned()).toEqual([]);
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
   });
 });

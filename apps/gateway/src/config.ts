@@ -19,6 +19,15 @@ export interface GatewayConfig {
   /** Agents older than this get 426 `client_outdated`. */
   minAgentVersion: string;
   maxBodyBytes: number;
+  /** Time allowed to receive a request body (PRODUCTION_READINESS_PLAN.md G4). */
+  bodyTimeoutMs: number;
+  /**
+   * Inference requests one user may start per minute (a token bucket that refills evenly; the
+   * burst is one minute's worth). Null means unlimited (G4; the owner sets it).
+   */
+  userRequestsPerMinute: number | null;
+  /** How long a user's `/tc/1/usage` answer is cached (dropped when they record usage). */
+  usageCacheTtlMs: number;
   /** How long a runtime snapshot (models, routes, providers, keys) is served before reloading. */
   snapshotTtlMs: number;
   /** How long a user's limit state is cached (also dropped after each of their requests). */
@@ -40,6 +49,9 @@ export interface GatewayConfig {
 
 export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAgentVersion"> = {
   maxBodyBytes: MAX_INFER_BODY_BYTES,
+  bodyTimeoutMs: 60_000,
+  userRequestsPerMinute: null,
+  usageCacheTtlMs: 15_000,
   snapshotTtlMs: 15_000,
   userStateTtlMs: 30_000,
   upstreamHeadersTimeoutMs: 120_000,
@@ -98,6 +110,16 @@ export function loadGatewayEnv(env: Record<string, string | undefined> = process
     problems.push("PORT: must be an integer between 1 and 65535");
   }
 
+  // Unset keeps today's behaviour: no per-user request rate limit.
+  const rateRaw = env.GATEWAY_USER_REQUESTS_PER_MINUTE?.trim() || "";
+  const userRequestsPerMinute = rateRaw === "" ? null : Number(rateRaw);
+  if (
+    userRequestsPerMinute !== null &&
+    (!/^\d+$/.test(rateRaw) || userRequestsPerMinute < 1 || userRequestsPerMinute > 100_000)
+  ) {
+    problems.push("GATEWAY_USER_REQUESTS_PER_MINUTE: must be an integer between 1 and 100000");
+  }
+
   const logLevel = env.LOG_LEVEL?.trim() || "info";
   if (!LOG_LEVELS.has(logLevel)) {
     problems.push(`LOG_LEVEL: must be one of ${[...LOG_LEVELS].join(", ")}`);
@@ -113,6 +135,6 @@ export function loadGatewayEnv(env: Record<string, string | undefined> = process
     port,
     logLevel,
     secretBox,
-    gateway: gatewayConfig({ tokenSecret, minAgentVersion }),
+    gateway: gatewayConfig({ tokenSecret, minAgentVersion, userRequestsPerMinute }),
   };
 }

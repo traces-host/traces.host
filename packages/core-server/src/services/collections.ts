@@ -7,10 +7,12 @@ import {
   collectionNameFromTitle,
 } from "@traces-host/api-contract";
 import { and, asc, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
 import { escapeLike, queryRows } from "../db/helpers.js";
 import {
+  type CollectionMemberStatus,
   type CollectionRow,
   collectionItems,
   collectionLikes,
@@ -26,8 +28,8 @@ import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { newId } from "../ids.js";
 import type { AuthorFields, CollectionDetailView, CollectionStatsView } from "../mappers.js";
 import { cardViewFromRow, selectTraceCards } from "../search/service.js";
+import { enqueueBlobDeletes, flushBlobDeletes } from "./blob-outbox.js";
 import {
-  deleteBlobsQuietly,
   isAdmin,
   loadActiveUser,
   requireAdmin,
@@ -57,6 +59,21 @@ export interface CollectionAccess extends CollectionWithOwner {
 
 export interface CollectionListItem extends CollectionAccess {
   publishedCount: number | null;
+}
+
+/** A collection member (or, for the owner, a pending invitee). */
+export interface MemberView {
+  user: UserRow;
+  role: CollectionRole;
+  status: CollectionMemberStatus;
+  addedAt: Date;
+}
+
+/** A pending invitation to contribute, as the invitee sees it. */
+export interface InvitationView extends CollectionWithOwner {
+  /** Who sent it (the owner), or null if that account is gone. */
+  invitedBy: UserRow | null;
+  invitedAt: Date;
 }
 
 export type BulkSkipReason = "already_added" | "not_found" | "full";
@@ -177,7 +194,13 @@ export async function insertCollectionItems(
   return result;
 }
 
-/** The role `userId` has in a collection (owner, contributor) or null. */
+/**
+ * Members who accepted their invitation (docs/plans/BETA_READINESS_PLAN.md W4). An invited user
+ * isn't a contributor anywhere: not in roles, contributor lists, profiles or private access.
+ */
+const activeMember = eq(collectionMembers.status, "active");
+
+/** The role `userId` has in a collection (owner, contributor) or null. Invitations don't count. */
 export async function collectionRoleOf(
   exec: Executor,
   c: Pick<CollectionRow, "id" | "ownerId">,
@@ -188,7 +211,13 @@ export async function collectionRoleOf(
   const [m] = await exec
     .select({ role: collectionMembers.role })
     .from(collectionMembers)
-    .where(and(eq(collectionMembers.collectionId, c.id), eq(collectionMembers.userId, userId)));
+    .where(
+      and(
+        eq(collectionMembers.collectionId, c.id),
+        eq(collectionMembers.userId, userId),
+        activeMember,
+      ),
+    );
   return m ? m.role : null;
 }
 
@@ -448,7 +477,7 @@ export function createCollectionService(ctx: ServiceContext) {
       .select({ user: users })
       .from(collectionMembers)
       .innerJoin(users, eq(users.id, collectionMembers.userId))
-      .where(eq(collectionMembers.collectionId, id))
+      .where(and(eq(collectionMembers.collectionId, id), activeMember))
       .orderBy(asc(collectionMembers.createdAt));
     return rows.map((r) => r.user).filter((u) => !u.bannedAt);
   }
@@ -513,7 +542,7 @@ export function createCollectionService(ctx: ServiceContext) {
     if (!self) {
       conds.push(isNull(collections.hiddenAt));
       const memberOf = viewer
-        ? sql`exists (select 1 from ${collectionMembers} m where m.collection_id = ${collections.id} and m.user_id = ${viewer.userId})`
+        ? sql`exists (select 1 from ${collectionMembers} m where m.collection_id = ${collections.id} and m.user_id = ${viewer.userId} and m.status = 'active')`
         : sql`false`;
       conds.push(or(eq(collections.visibility, "public"), memberOf)!);
     }
@@ -533,7 +562,7 @@ export function createCollectionService(ctx: ServiceContext) {
   /** Public collections a user contributes to (all of them for the user themself). */
   async function listContributing(userId: string, viewer: Viewer): Promise<CollectionListItem[]> {
     const self = viewer?.userId === userId || isAdmin(viewer);
-    const conds: SQL[] = [eq(collectionMembers.userId, userId)];
+    const conds: SQL[] = [eq(collectionMembers.userId, userId), activeMember];
     if (!self) conds.push(eq(collections.visibility, "public"), isNull(collections.hiddenAt));
     const rows = await db
       .select({ collection: collections, owner: users })
@@ -631,15 +660,19 @@ export function createCollectionService(ctx: ServiceContext) {
   /** Deletes the collection and its exports (their manifests and zips copy its text). */
   async function remove(id: string, viewer: Viewer): Promise<void> {
     await loadOwned(id, viewer);
-    const blobKeys = await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
       const gone = await tx
         .delete(exportsTable)
         .where(eq(exportsTable.collectionId, id))
         .returning({ blobKey: exportsTable.blobKey });
       await tx.delete(collections).where(eq(collections.id, id));
-      return gone.flatMap((e) => (e.blobKey ? [e.blobKey] : []));
+      return enqueueBlobDeletes(
+        tx,
+        gone.map((e) => e.blobKey),
+        { reason: "export_deleted", now: clock.now() },
+      );
     });
-    await deleteBlobsQuietly(ctx, blobKeys);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /** Ids among `traceIds` that `userId` may add (published, or their own drafts). */
@@ -819,26 +852,32 @@ export function createCollectionService(ctx: ServiceContext) {
 
   // ------------------------------------------------------------ members
 
-  async function listMembers(
-    id: string,
-    viewer: Viewer,
-  ): Promise<{ user: UserRow; role: CollectionRole; addedAt: Date }[]> {
-    await loadAccess(id, viewer);
-    const rows = await db
-      .select({ user: users, role: collectionMembers.role, addedAt: collectionMembers.createdAt })
+  /**
+   * Contributors who accepted. The owner (and admins) also see pending invitations, with
+   * `status: "invited"`, so they can cancel them.
+   */
+  async function listMembers(id: string, viewer: Viewer): Promise<MemberView[]> {
+    const access = await loadAccess(id, viewer);
+    const manager = access.role === "owner" || isAdmin(viewer);
+    return db
+      .select({
+        user: users,
+        role: collectionMembers.role,
+        status: collectionMembers.status,
+        addedAt: collectionMembers.createdAt,
+      })
       .from(collectionMembers)
       .innerJoin(users, eq(users.id, collectionMembers.userId))
-      .where(eq(collectionMembers.collectionId, id))
+      .where(and(eq(collectionMembers.collectionId, id), manager ? undefined : activeMember))
       .orderBy(asc(collectionMembers.createdAt));
-    return rows;
   }
 
-  /** Owner adds a contributor by username (takes effect immediately). */
-  async function addMember(
-    id: string,
-    viewer: Viewer,
-    username: string,
-  ): Promise<{ user: UserRow; role: CollectionRole; addedAt: Date }> {
+  /**
+   * Owner invites a contributor by username. The user becomes a contributor only once they
+   * accept (docs/plans/BETA_READINESS_PLAN.md W4). Inviting a current member or a pending invitee
+   * again changes nothing.
+   */
+  async function addMember(id: string, viewer: Viewer, username: string): Promise<MemberView> {
     const access = await loadOwned(id, viewer);
     const [u] = await db
       .select()
@@ -853,26 +892,104 @@ export function createCollectionService(ctx: ServiceContext) {
         collectionId: id,
         userId: u.id,
         role: "contributor",
+        status: "invited",
         addedBy: viewer!.userId,
         createdAt: now,
       })
       .onConflictDoNothing();
     const [m] = await db
-      .select({ role: collectionMembers.role, addedAt: collectionMembers.createdAt })
+      .select({
+        role: collectionMembers.role,
+        status: collectionMembers.status,
+        addedAt: collectionMembers.createdAt,
+      })
       .from(collectionMembers)
       .where(and(eq(collectionMembers.collectionId, id), eq(collectionMembers.userId, u.id)));
-    return { user: u, role: m!.role, addedAt: m!.addedAt };
+    return { user: u, ...m! };
   }
 
-  /** Owner removes a contributor, or a contributor leaves. Their items stay. */
+  /**
+   * Owner removes a contributor or cancels an invitation; a user leaves a collection or declines
+   * an invitation (they may not be able to see a private collection yet). Their items stay.
+   */
   async function removeMember(id: string, viewer: Viewer, userId: string): Promise<void> {
     const v = requireViewer(viewer);
-    const access = await loadAccess(id, viewer);
-    if (access.role !== "owner" && v.userId !== userId)
-      throw forbidden("Only the owner can remove contributors");
+    if (v.userId !== userId) {
+      const access = await loadAccess(id, viewer);
+      if (access.role !== "owner") throw forbidden("Only the owner can remove contributors");
+    }
     await db
       .delete(collectionMembers)
       .where(and(eq(collectionMembers.collectionId, id), eq(collectionMembers.userId, userId)));
+  }
+
+  /** The viewer's pending invitations, newest first (collections of banned owners left out). */
+  async function listInvitations(viewer: Viewer): Promise<InvitationView[]> {
+    const v = requireViewer(viewer);
+    const inviter = alias(users, "inviter");
+    const rows = await db
+      .select({
+        collection: collections,
+        owner: users,
+        invitedBy: inviter,
+        invitedAt: collectionMembers.createdAt,
+      })
+      .from(collectionMembers)
+      .innerJoin(collections, eq(collections.id, collectionMembers.collectionId))
+      .innerJoin(users, eq(users.id, collections.ownerId))
+      .leftJoin(inviter, eq(inviter.id, collectionMembers.addedBy))
+      .where(
+        and(
+          eq(collectionMembers.userId, v.userId),
+          eq(collectionMembers.status, "invited"),
+          isNull(users.bannedAt),
+        ),
+      )
+      .orderBy(desc(collectionMembers.createdAt));
+    return rows;
+  }
+
+  /**
+   * Accepts an invitation: the viewer becomes a contributor. Accepting again is a no-op; without
+   * an invitation (never sent, cancelled or declined) it is 404.
+   */
+  async function acceptInvitation(id: string, viewer: Viewer): Promise<CollectionAccess> {
+    const v = requireViewer(viewer);
+    await loadActiveUser(db, v.userId);
+    const row = await loadWithOwner(id);
+    if (!row || (row.owner as Partial<UserRow>).bannedAt) throw notFound("Invitation");
+    const [m] = await db
+      .select({ status: collectionMembers.status })
+      .from(collectionMembers)
+      .where(and(eq(collectionMembers.collectionId, id), eq(collectionMembers.userId, v.userId)));
+    if (!m) throw notFound("Invitation");
+    if (m.status === "invited") {
+      await db
+        .update(collectionMembers)
+        .set({ status: "active", acceptedAt: clock.now() })
+        .where(
+          and(
+            eq(collectionMembers.collectionId, id),
+            eq(collectionMembers.userId, v.userId),
+            eq(collectionMembers.status, "invited"),
+          ),
+        );
+    }
+    return accessFor(row, viewer);
+  }
+
+  /** Declines a pending invitation. A no-op when there is none; it never removes a membership. */
+  async function declineInvitation(id: string, viewer: Viewer): Promise<void> {
+    const v = requireViewer(viewer);
+    await db
+      .delete(collectionMembers)
+      .where(
+        and(
+          eq(collectionMembers.collectionId, id),
+          eq(collectionMembers.userId, v.userId),
+          eq(collectionMembers.status, "invited"),
+        ),
+      );
   }
 
   // ------------------------------------------------------------ explore
@@ -1044,6 +1161,9 @@ export function createCollectionService(ctx: ServiceContext) {
     listMembers,
     addMember,
     removeMember,
+    listInvitations,
+    acceptInvitation,
+    declineInvitation,
     search,
     stats,
     recordDownload,

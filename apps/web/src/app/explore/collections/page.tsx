@@ -8,11 +8,13 @@ import { toCollectionSummary } from "@traces-host/core-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CollectionResults } from "@/components/explore/collection-results";
+import { SearchLimitedNotice } from "@/components/explore/search-limited";
 import { Button } from "@/components/ui/button";
 import { SearchIcon } from "@/components/ui/icons";
 import { Input, Label } from "@/components/ui/input";
 import { SegmentedNav } from "@/components/ui/segmented";
 import { getServices } from "@/server/context";
+import { limitPageSearch } from "@/server/page-limits";
 
 export const metadata: Metadata = {
   title: "Explore collections",
@@ -46,12 +48,17 @@ export default async function ExploreCollectionsPage({ searchParams }: Props) {
   }
   const parsed = CollectionSearchQuery.safeParse(params);
   const query = parsed.success ? parsed.data : CollectionSearchQuery.parse({});
-  const services = await getServices();
-  const r = await services.collections.search(query);
-  const result: CollectionSearchResponse = {
-    items: r.items.map((i) => toCollectionSummary(i.collection, i.owner, i)),
-    nextCursor: r.nextCursor,
-  };
+  // Same per-IP limit as GET /api/v1/collections/search, for searches the URL asks for.
+  const limited = Object.keys(params).length > 0 ? await limitPageSearch("collectionSearch") : null;
+  let result: CollectionSearchResponse = { items: [], nextCursor: null };
+  if (!limited) {
+    const services = await getServices();
+    const r = await services.collections.search(query);
+    result = {
+      items: r.items.map((i) => toCollectionSummary(i.collection, i.owner, i)),
+      nextCursor: r.nextCursor,
+    };
+  }
   const forward = { ...params, sort: query.sort };
 
   return (
@@ -106,7 +113,11 @@ export default async function ExploreCollectionsPage({ searchParams }: Props) {
           </span>
         ) : null}
       </div>
-      <CollectionResults key={href(forward, {})} initial={result} params={forward} />
+      {limited ? (
+        <SearchLimitedNotice retryAfterSec={limited.retryAfterSec} />
+      ) : (
+        <CollectionResults key={href(forward, {})} initial={result} params={forward} />
+      )}
     </div>
   );
 }

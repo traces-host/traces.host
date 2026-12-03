@@ -13,6 +13,8 @@ import { nodeListener } from "./node.js";
 
 /** How often the retention sweep runs (when ERRORS_EVENT_RETENTION_DAYS is set). */
 const RETENTION_INTERVAL_MS = 60 * 60_000;
+/** How often ended alert-cap windows are summarised when no ingest does it first. */
+const ALERT_SUMMARY_INTERVAL_MS = 60_000;
 
 async function main(): Promise<void> {
   const env = loadErrorsEnv();
@@ -42,6 +44,12 @@ async function main(): Promise<void> {
     void sweep();
   }
 
+  let summaries: ReturnType<typeof setInterval> | null = null;
+  if (env.config.alertMaxPerServicePerHour !== null) {
+    summaries = setInterval(() => app.sendAlertSummaries(), ALERT_SUMMARY_INTERVAL_MS);
+    summaries.unref();
+  }
+
   const server = createServer(nodeListener(app, log));
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
@@ -53,6 +61,8 @@ async function main(): Promise<void> {
         port: env.port,
         services: env.config.ingestKeys.map((k) => k.service),
         alerts: env.config.alertWebhookUrl !== null,
+        alertCapPerServicePerHour: env.config.alertMaxPerServicePerHour,
+        alertMutedServices: env.config.alertMutedServices,
         retentionDays: env.config.eventRetentionDays,
       },
       "error tracker started",
@@ -65,6 +75,7 @@ async function main(): Promise<void> {
     stopping = true;
     log.info({ signal }, "shutting down");
     if (retention) clearInterval(retention);
+    if (summaries) clearInterval(summaries);
     server.close();
     server.closeIdleConnections();
     try {

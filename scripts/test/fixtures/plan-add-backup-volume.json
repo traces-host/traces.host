@@ -1,0 +1,29 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": false,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "create",
+        "summary": "Create service backup"
+      },
+      {
+        "kind": "create",
+        "summary": "Create volume backup-volume"
+      },
+      {
+        "kind": "update",
+        "summary": "Set variable BACKUP_CRON_SCHEDULE on backup"
+      },
+      {
+        "kind": "update",
+        "summary": "Set variable ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR on errors"
+      }
+    ]
+  },
+  "diff": "Plan: 2 to add, 0 to change, 0 to destroy\n  + Create service backup\n  + Create volume backup-volume\n  ~ Set variable BACKUP_CRON_SCHEDULE on backup\n  ~ Set variable ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR on errors\n"
+}

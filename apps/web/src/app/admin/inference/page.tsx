@@ -4,6 +4,7 @@ import {
   CREDIT_RULES,
   type CreditFlagListItem,
   isAppError,
+  isPriced,
   type Viewer,
 } from "@traces-host/core-server";
 import type { Metadata } from "next";
@@ -242,7 +243,7 @@ export default async function AdminInferencePage({ searchParams }: Props) {
       <SettingsSection
         id="models"
         title="Models"
-        description="The catalog Traces Code shows. A model is offered when it is enabled and has an enabled route to an enabled provider."
+        description="The catalog Traces Code shows. A model is offered when it is enabled, has non-zero input and output prices, and has an enabled route to an enabled provider. Enabling a model or a route needs those prices first."
       >
         <div>
           <NewModelButton />
@@ -261,6 +262,9 @@ export default async function AdminInferencePage({ searchParams }: Props) {
                       ) : (
                         <Badge tone="outline">Disabled</Badge>
                       )}
+                      {m.enabled && !isPriced(m) ? (
+                        <Badge tone="warn">Unpriced: not served</Badge>
+                      ) : null}
                       {m.isDefault ? <Badge tone="accent">Default</Badge> : null}
                       {m.reasoning ? <Badge>Reasoning</Badge> : null}
                       {m.vision ? <Badge>Vision</Badge> : null}

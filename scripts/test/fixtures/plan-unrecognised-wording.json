@@ -1,0 +1,21 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": false,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "update",
+        "summary": "Set variable LOG_LEVEL on web"
+      },
+      {
+        "kind": "update",
+        "summary": "Migrate bucket traces-blobs to region eu-west"
+      }
+    ]
+  },
+  "diff": "Plan: 0 to add, 2 to change, 0 to destroy\n  ~ Set variable LOG_LEVEL on web\n  ~ Migrate bucket traces-blobs to region eu-west\n"
+}

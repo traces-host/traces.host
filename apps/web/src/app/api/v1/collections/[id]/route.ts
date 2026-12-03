@@ -16,7 +16,8 @@ export const GET = route<P>(async (_req, { params }) => {
 export const PATCH = route<P>(async (req, { params }) => {
   const { id } = await params;
   const { viewer } = await requireUser(req);
-  const body = await parseBody(req, UpdateCollectionRequest);
+  // The readme alone may be COLLECTION_README_MAX (50,000) characters.
+  const body = await parseBody(req, UpdateCollectionRequest, { maxBytes: 512 * 1024 });
   const services = await getServices();
   const r = await services.collections.update(id, viewer, body);
   return json(toCollectionSummary(r.collection, r.owner, r));
