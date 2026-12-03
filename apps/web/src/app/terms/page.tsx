@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
+  DMCA_AGENT,
   LEGAL_CONTACT_URL,
+  LEGAL_EMAIL,
   LEGAL_LAST_UPDATED,
   LEGAL_OPERATOR,
   LegalPage,
+  SECURITY_REPORT_URL,
 } from "@/components/legal-page";
 
 export const metadata: Metadata = {
@@ -828,7 +831,10 @@ export default function TermsPage() {
       </p>
       <p>
         If you believe you have found a security vulnerability, stop, do not access or keep other
-        users’ data, and report it privately using the route in <See id="contact" />.
+        users’ data, and report it privately through{" "}
+        <External href={SECURITY_REPORT_URL}>GitHub’s private vulnerability reporting</External> for
+        the traces.host repository, never in a public issue (see <See id="contact" />
+        ).
       </p>
 
       <Section id="using-traces" />
@@ -971,6 +977,31 @@ export default function TermsPage() {
         the procedure below. If a trace leaks your personal data or a secret, use the{" "}
         <em>Report</em> button instead, which is faster.
       </p>
+      {DMCA_AGENT ? (
+        <>
+          <h3>Designated agent</h3>
+          <p>
+            Our agent designated to receive notices of claimed infringement under
+            17&nbsp;U.S.C.&nbsp;§&nbsp;512(c) is:
+          </p>
+          <address className="not-italic">
+            {DMCA_AGENT.name}
+            <br />
+            {DMCA_AGENT.address}
+            <br />
+            <a href={`mailto:${DMCA_AGENT.email}`}>{DMCA_AGENT.email}</a>
+            {DMCA_AGENT.phone ? (
+              <>
+                <br />
+                {DMCA_AGENT.phone}
+              </>
+            ) : null}
+            <br />
+            US Copyright Office designation {DMCA_AGENT.registrationNumber}
+          </address>
+          <p>You may send a notice to the agent instead of using the route below.</p>
+        </>
+      ) : null}
       <h3>How to send a notice</h3>
       <p>
         <External href={LEGAL_CONTACT_URL}>Open a GitHub issue</External> titled “Copyright notice”
@@ -1489,30 +1520,54 @@ export default function TermsPage() {
         <li>
           <strong>Notices.</strong> We may give you notice through the Service, for example on the
           site, in Settings, in the CLI, or in reply to a GitHub issue you opened. You give us
-          notice using the route in <See id="contact" />. Electronic communications satisfy any
+          notice using the routes in <See id="contact" />. Electronic communications satisfy any
           requirement for notices to be in writing.
         </li>
       </ul>
 
       <Section id="contact" />
+      <p>Which route to use depends on what you need:</p>
+      <ul>
+        <li>
+          <strong>A security vulnerability</strong>: report it privately through{" "}
+          <External href={SECURITY_REPORT_URL}>GitHub’s private vulnerability reporting</External>{" "}
+          (“Report a vulnerability” on the repository’s Security tab; it needs a free GitHub
+          account). Only we can see these reports. Never report a vulnerability in a public issue.
+          The repository’s{" "}
+          <External href={`${REPO_URL}/blob/main/SECURITY.md`}>SECURITY.md</External> explains what
+          to include.
+        </li>
+        <li>
+          <strong>Leaked personal data or a secret in a trace</strong>: use the <em>Report</em>{" "}
+          button on that trace. It works without an account, and you may leave an email address so
+          that we can reach you about it.
+        </li>
+        <li>
+          <strong>Everything else</strong>: the{" "}
+          <External href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</External>.{" "}
+          <strong>Issues are public.</strong> For anything private, such as a privacy request, a
+          copyright notice or counter-notice, or a request about your own personal data, open an
+          issue that states only the type of request (for example “Privacy request” or “Copyright
+          notice”) and contains no personal or sensitive details. We will follow up so that you can
+          continue privately.
+          {LEGAL_EMAIL ? (
+            <>
+              {" "}
+              You can also email <a href={`mailto:${LEGAL_EMAIL}`}>{LEGAL_EMAIL}</a>.
+            </>
+          ) : null}
+        </li>
+      </ul>
       <p>
-        We can be reached only through the{" "}
-        <External href={LEGAL_CONTACT_URL}>traces.host issue tracker on GitHub</External>.{" "}
-        <strong>Issues are public.</strong>
-      </p>
-      <p>
-        For anything private, such as a privacy request, a copyright notice or counter-notice, a
-        request about your own personal data, or a security report, open an issue that states only
-        the type of request (for example “Privacy request”, “Copyright notice” or “Security report”)
-        and contains no personal or sensitive details. We will follow up so that you can continue
-        privately. For privacy matters, see also{" "}
-        <Link href="/privacy#contact">how to contact us</Link> in the Privacy notice.
+        For privacy matters, see also <Link href="/privacy#contact">how to contact us</Link> in the
+        Privacy notice.
       </p>
       <p>Many requests can be handled without contacting us:</p>
       <ul>
         <li>
-          use the <em>Report</em> button on a trace to report a leak of personal data or a secret,
-          which hides the trace immediately when the report comes from its owner;
+          use the <em>Report</em> button on a trace, with or without an account, to report a leak of
+          personal data or a secret, which hides the trace immediately when the report comes from
+          its owner;
         </li>
         <li>unpublish or delete your own traces from their pages;</li>
         <li>

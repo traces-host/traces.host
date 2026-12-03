@@ -49,6 +49,10 @@ Changelogs: [CLI](packages/cli/CHANGELOG.md), [Traces Code](apps/agent/CHANGELOG
 
 Users install Traces Code with `npm install -g @traces-host/code` and run `traces-code`.
 
+## Security
+
+Report vulnerabilities privately through GitHub's [private vulnerability reporting](https://github.com/traces-host/traces.host/security/advisories/new), never in a public issue. [SECURITY.md](SECURITY.md) has the scope and what to expect. Leaked personal data or a secret in a published trace goes through the **Report** button on that trace, which works without an account.
+
 ## License
 
 The source code is [MIT](LICENSE). Third-party code and data used in the project keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Published traces are CC0 1.0.
