@@ -21,7 +21,7 @@
     "tailwindcss": "4.3.5"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1179.0",
+    "@aws-sdk/client-s3": "3.1180.0",
     "@clerk/nextjs": "7.10.10",
     "@traces-host/agent-protocol": "workspace:*",
     "@traces-host/api-contract": "workspace:*",
@@ -31,7 +31,7 @@
     "next": "16.4.6",
     "pg-boss": "12.40.0",
     "pino": "10.4.0",
-    "postgres": "4.1.1",
+    "postgres": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
