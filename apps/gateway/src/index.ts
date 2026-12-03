@@ -10,6 +10,7 @@ import {
   createLogger,
   dbProfileOptions,
   errorReporterFromEnv,
+  installProcessErrorHandlers,
   safeError,
   serviceConfig,
   systemClock,
@@ -24,6 +25,12 @@ const DRAIN_TIMEOUT_MS = 60_000;
 // First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
 const reporter = errorReporterFromEnv(process.env, {
   onDrop: (count, reason) => console.warn(`error reports dropped: ${count} (${reason})`),
+});
+// Errors nothing caught: logged scrubbed at fatal (so reported), flushed, then exit 1, as Node
+// would have exited anyway (packages/core-server/src/errors/process.ts).
+installProcessErrorHandlers({
+  logger: createLogger({ name: "gateway", onError: reporter.captureLog }),
+  reporter,
 });
 
 async function main(): Promise<void> {
@@ -49,8 +56,9 @@ async function main(): Promise<void> {
   gateway.start();
 
   const server = createServer(createNodeListener(gateway.handle, log));
-  // Streams can be silent for a while (long thinking); the gateway enforces its own idle limits.
-  server.requestTimeout = 0;
+  // Bounds receiving the whole request (headers and body), not the response: long streams are
+  // unaffected, and the gateway gives the body itself 60 s (PRODUCTION_READINESS_PLAN.md G4).
+  server.requestTimeout = 120_000;
   server.keepAliveTimeout = 65_000;
   server.listen(env.port, "::", () => {
     log.info({ port: env.port, minAgentVersion: env.gateway.minAgentVersion }, "gateway started");

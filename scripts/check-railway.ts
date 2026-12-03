@@ -29,6 +29,8 @@ export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** What each service must declare. Services not listed still get every generic check. */
 interface Expectation {
   healthcheckPath?: string;
+  /** No healthcheck on purpose (the reason is in .railway/railway.ts). */
+  noHealthcheck?: true;
   /** Exact replica count; processes that keep state in memory must stay at one. */
   numReplicas?: number;
 }
@@ -39,6 +41,9 @@ export const EXPECTED_SERVICES: Record<string, Expectation> = {
   worker: { healthcheckPath: "/healthz", numReplicas: 1 },
   // The per-user in-flight cap is per process (apps/gateway/src/gateway.ts).
   gateway: { healthcheckPath: "/healthz", numReplicas: 1 },
+  // Production has no other backups (Railway's need a Pro workspace). Railway probes a
+  // healthcheck only while a deploy goes live, so a staleness check would block deploying fixes.
+  backup: { noHealthcheck: true, numReplicas: 1 },
 };
 
 /**
@@ -52,14 +57,55 @@ export const BUILD_OUTPUTS: Record<string, string[]> = {
   errors: ["apps/errors/dist/index.js"],
 };
 
-/** The off-site backup cron job (ops/backup, docs/RUNBOOK.md), declared once its schedule is set. */
+/**
+ * Data stores every environment must declare. One left out of `.railway/railway.ts` is deleted on
+ * the next apply, with everything in it.
+ */
+export const EXPECTED_DATABASES = {
+  /** The app's tables and queue. */
+  app: "Postgres",
+  /** The error tracker's issues and events. */
+  errors: "errors-postgres",
+} as const;
+export const EXPECTED_BUCKETS = { app: "traces-blobs" } as const;
+
+/** The backup service (ops/backup, docs/RUNBOOK.md). */
 export const BACKUP_SERVICE = "backup";
-const BACKUP_SECRETS = [
+/** Its volume, where run.sh writes (BACKUP_DIR's default). */
+export const BACKUP_VOLUME = { name: "backup-volume", mountPath: "/backups" } as const;
+/** The largest volume Railway's Hobby plan allows; raise it with the plan. */
+export const BACKUP_VOLUME_MAX_MB = 5000;
+/** Values the owner sets on Railway (docs/RUNBOOK.md); never literals in the file. */
+const BACKUP_PRESERVED = [
   "OFFSITE_BUCKET",
   "OFFSITE_ENDPOINT",
   "OFFSITE_ACCESS_KEY_ID",
   "OFFSITE_SECRET_ACCESS_KEY",
+  "BACKUP_ALERT_WEBHOOK_URL",
+  "BACKUP_HEARTBEAT_URL",
+  "BACKUP_MAX_DELETE_PERCENT",
+  "ERRORS_INGEST_KEY",
 ];
+/** Retention literals, which the Privacy page must state (AGENTS.md §8). */
+const BACKUP_RETENTION_VARS = [
+  "BACKUP_KEEP_DAILY",
+  "BACKUP_KEEP_WEEKLY",
+  "BACKUP_DELETED_RETENTION_DAYS",
+] as const;
+/** Variables of the backup job that reference a data store: `[resource address, output]`. */
+const BACKUP_REFERENCES: Record<string, readonly [string, string]> = {
+  DATABASE_URL: [`database.${EXPECTED_DATABASES.app}`, "DATABASE_URL"],
+  ERRORS_DATABASE_URL: [`database.${EXPECTED_DATABASES.errors}`, "DATABASE_URL"],
+  BUCKET: [`bucket.${EXPECTED_BUCKETS.app}`, "BUCKET"],
+  ACCESS_KEY_ID: [`bucket.${EXPECTED_BUCKETS.app}`, "ACCESS_KEY_ID"],
+  SECRET_ACCESS_KEY: [`bucket.${EXPECTED_BUCKETS.app}`, "SECRET_ACCESS_KEY"],
+  ENDPOINT: [`bucket.${EXPECTED_BUCKETS.app}`, "ENDPOINT"],
+};
+/**
+ * One-off overrides set by hand for a single run and then removed. Declared in the file, one
+ * would outlive that run (preserve()) or switch a safety check off for good (a literal).
+ */
+const BACKUP_MANUAL_ONLY = ["BACKUP_FORCE_SYNC"];
 /** Five cron fields; Railway schedules in UTC. */
 const CRON_RE = /^\s*([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s*$/;
 
@@ -89,7 +135,7 @@ export interface RepoFacts {
   agentVersion: string;
   /** `.github/workflows/ci.yml`, which must run every Railway build command. */
   ciWorkflow: string;
-  /** `apps/web/src/app/privacy/page.tsx`, which must state the off-site backup retention. */
+  /** `apps/web/src/app/privacy/page.tsx`, which must state the backup retention. */
   privacyPage: string;
   /** Whether a repo-relative path exists. */
   exists: (path: string) => boolean;
@@ -154,6 +200,14 @@ export function checkProject(
     seen.add(r.address);
   }
 
+  const declared = new Set(resources(def).map((r) => `${r.type} ${r.name}`));
+  for (const name of Object.values(EXPECTED_DATABASES)) {
+    if (!declared.has(`database ${name}`)) problems.push(`database ${name}: missing`);
+  }
+  for (const name of Object.values(EXPECTED_BUCKETS)) {
+    if (!declared.has(`bucket ${name}`)) problems.push(`bucket ${name}: missing`);
+  }
+
   for (const [name, expected] of Object.entries(EXPECTED_SERVICES)) {
     const svc = byName.get(name);
     if (!svc) {
@@ -192,8 +246,14 @@ export function checkProject(
     } else if (!cron && restart !== "ALWAYS") {
       problems.push(`${where}: restart policy is ${restart}, expected ALWAYS`);
     }
-    const expectedPath = EXPECTED_SERVICES[svc.name]?.healthcheckPath;
-    if (!cron && !expectedPath && svc.source?.type === "github" && !svc.deploy?.healthcheckPath) {
+    const expected = EXPECTED_SERVICES[svc.name];
+    if (
+      !cron &&
+      !expected?.healthcheckPath &&
+      !expected?.noHealthcheck &&
+      svc.source?.type === "github" &&
+      !svc.deploy?.healthcheckPath
+    ) {
       problems.push(`${where}: long-running service without a healthcheck`);
     }
 
@@ -280,9 +340,35 @@ export function checkProject(
 function checkBackup(svc: ServiceNode, facts: RepoFacts): string[] {
   const problems: string[] = [];
   const where = `service ${svc.name}`;
-  const cron = svc.deploy?.cronSchedule;
-  if (!cron || !CRON_RE.test(cron)) {
-    problems.push(`${where}: cronSchedule "${cron ?? ""}" is not a five-field cron expression`);
+  // Long-running, so the owner can `railway ssh` in to restore; its crond schedules the runs.
+  if (svc.deploy?.cronSchedule) {
+    problems.push(`${where}: must be long-running, not a Railway cron job (cronSchedule is set)`);
+  }
+  if (svc.deploy?.healthcheckPath) {
+    problems.push(`${where}: has a healthcheck; it would block deploys while backups are stale`);
+  }
+  const schedule = literal(svc.variables?.BACKUP_CRON_SCHEDULE);
+  if (!schedule || !CRON_RE.test(schedule)) {
+    problems.push(
+      `${where}: BACKUP_CRON_SCHEDULE "${schedule ?? ""}" is not a five-field cron expression`,
+    );
+  }
+  const attachments = Object.values(svc.volumeAttachments ?? {});
+  const attached = attachments.find((a) => a.mountPath === BACKUP_VOLUME.mountPath);
+  if (!attached) {
+    problems.push(`${where}: no volume mounted at ${BACKUP_VOLUME.mountPath}`);
+  } else {
+    if (attached.volume !== `volume.${BACKUP_VOLUME.name}`) {
+      problems.push(
+        `${where}: ${BACKUP_VOLUME.mountPath} mounts ${attached.volume}, expected volume.${BACKUP_VOLUME.name} (a rename creates a new, empty volume)`,
+      );
+    }
+    const size = attached.volumeConfig?.sizeMB;
+    if (typeof size !== "number" || size <= 0 || size > BACKUP_VOLUME_MAX_MB) {
+      problems.push(
+        `${where}: volume size is ${size ?? "unset"} MB, expected 1 to ${BACKUP_VOLUME_MAX_MB}`,
+      );
+    }
   }
   if (svc.build?.builder !== "DOCKERFILE") {
     problems.push(`${where}: builder is ${svc.build?.builder ?? "unset"}, expected DOCKERFILE`);
@@ -294,21 +380,70 @@ function checkBackup(svc: ServiceNode, facts: RepoFacts): string[] {
   if (!svc.build?.watchPatterns?.includes("/ops/backup/**")) {
     problems.push(`${where}: watchPatterns must include /ops/backup/**`);
   }
-  for (const key of BACKUP_SECRETS) {
+  for (const key of BACKUP_PRESERVED) {
     if (svc.variables?.[key]?.type !== "preserve") {
       problems.push(`${where}: ${key} must be preserve()`);
     }
   }
-  for (const key of ["DATABASE_URL", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "ENDPOINT"]) {
-    if (svc.variables?.[key]?.type !== "reference") {
-      problems.push(`${where}: ${key} must reference the database or bucket`);
+  // Both databases and the bucket, each by reference so rotated credentials propagate.
+  for (const [key, [resource, output]] of Object.entries(BACKUP_REFERENCES)) {
+    const value = svc.variables?.[key];
+    if (value?.type !== "reference" || value.resource !== resource || value.output !== output) {
+      problems.push(`${where}: ${key} must reference ${output} of ${resource}`);
     }
   }
-  // Running backups the Privacy page doesn't mention would make it wrong (AGENTS.md §8).
-  for (const name of ["OFFSITE_BACKUP_PROVIDER", "OFFSITE_BACKUP_RETENTION"]) {
-    const value = new RegExp(`const ${name}\\s*=\\s*("[^"]+"|null)`).exec(facts.privacyPage)?.[1];
-    if (!value || value === "null") {
-      problems.push(`${where}: set ${name} in apps/web/src/app/privacy/page.tsx`);
+  const ingest = literal(svc.variables?.ERRORS_INGEST_URL);
+  if (!ingest?.includes("errors.RAILWAY_PRIVATE_DOMAIN") || !ingest.endsWith("/api/ingest")) {
+    problems.push(`${where}: ERRORS_INGEST_URL must be the tracker's private ingest URL`);
+  }
+  for (const key of BACKUP_MANUAL_ONLY) {
+    if (svc.variables?.[key]) {
+      problems.push(`${where}: ${key} is a one-off override; set it by hand, not in the file`);
+    }
+  }
+  problems.push(...checkBackupRetention(svc, facts));
+  return problems;
+}
+
+/**
+ * The retention literals must be whole numbers, and the Privacy page must state the longest any
+ * dump is kept (BACKUP_KEEP_WEEKLY weeks; daily dumps must not outlive it) and how long deleted
+ * files are kept (AGENTS.md §8).
+ */
+function checkBackupRetention(svc: ServiceNode, facts: RepoFacts): string[] {
+  const problems: string[] = [];
+  const where = `service ${svc.name}`;
+  const values: Partial<Record<(typeof BACKUP_RETENTION_VARS)[number], number>> = {};
+  for (const key of BACKUP_RETENTION_VARS) {
+    const value = literal(svc.variables?.[key]);
+    if (value === undefined || !/^[1-9]\d*$/.test(value)) {
+      problems.push(`${where}: ${key} must be a literal whole number of at least 1`);
+    } else {
+      values[key] = Number(value);
+    }
+  }
+  const { BACKUP_KEEP_DAILY: daily, BACKUP_KEEP_WEEKLY: weekly } = values;
+  const deleted = values.BACKUP_DELETED_RETENTION_DAYS;
+  if (daily !== undefined && weekly !== undefined && daily > weekly * 7) {
+    problems.push(
+      `${where}: BACKUP_KEEP_DAILY (${daily} days) outlives BACKUP_KEEP_WEEKLY (${weekly} weeks), which the Privacy page states as the longest`,
+    );
+  }
+  const page = (name: string) =>
+    new RegExp(`const ${name}\\s*=\\s*"([^"]+)"`).exec(facts.privacyPage)?.[1];
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  const expected: Array<[string, number | undefined, string]> = [
+    ["BACKUP_DUMP_RETENTION", weekly, "week"],
+    ["BACKUP_DELETED_FILES_RETENTION", deleted, "day"],
+  ];
+  for (const [name, n, unit] of expected) {
+    if (n === undefined) continue;
+    const want = plural(n, unit);
+    const got = page(name);
+    if (got !== want) {
+      problems.push(
+        `${where}: ${name} in apps/web/src/app/privacy/page.tsx is ${got === undefined ? "unset" : `"${got}"`}, expected "${want}"`,
+      );
     }
   }
   return problems;

@@ -78,6 +78,40 @@ export function costMicros(t: TokenCounts, p: ModelPrices): number {
 
 export { isNewAccount };
 
+/**
+ * A model can be served only with non-zero input and output prices: at price 0 every request
+ * costs $0, so no window, credit balance or global cap ever sees it
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md G16).
+ */
+export function isPriced(p: Pick<ModelPrices, "priceInput" | "priceOutput">): boolean {
+  return p.priceInput > 0 && p.priceOutput > 0;
+}
+
+/**
+ * Why the settings don't allow serving inference, or null when they do: switched off, or switched
+ * on without both default limits and a global cap (G3). `updateSettings` refuses the second case,
+ * but a row enabled before that check existed would skip it, so the gateway asks too (G17).
+ */
+export function inferenceBlocker(
+  s: Pick<
+    InferenceSettingsRow,
+    | "enabled"
+    | "defaultLimit5hMicros"
+    | "defaultLimitWeekMicros"
+    | "globalLimitHourMicros"
+    | "globalLimitDayMicros"
+  >,
+): "disabled" | "missing_default_limits" | "missing_global_cap" | null {
+  if (!s.enabled) return "disabled";
+  if (s.defaultLimit5hMicros === null || s.defaultLimitWeekMicros === null) {
+    return "missing_default_limits";
+  }
+  if (s.globalLimitHourMicros === null && s.globalLimitDayMicros === null) {
+    return "missing_global_cap";
+  }
+  return null;
+}
+
 export interface EffectiveLimits {
   "5h": number | null;
   week: number | null;
@@ -247,12 +281,16 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
   updatedBy: null,
 });
 
-/** The public catalog the agent sees (enabled models that have at least one enabled route). */
+/**
+ * The public catalog the agent sees: enabled, priced models (G16) that have at least one enabled
+ * route.
+ */
 export function buildCatalog(snap: InferenceSnapshot): Catalog {
   const models = [...snap.models.values()]
     .filter(
       (m) =>
         m.enabled &&
+        isPriced(m) &&
         (snap.routes.get(m.id) ?? []).some(
           (r) => r.enabled && snap.providers.get(r.providerId)?.enabled,
         ),
@@ -760,12 +798,21 @@ function assertEnableable(
     | "globalLimitDayMicros"
   >,
 ): void {
-  if (!s.enabled) return;
-  if (s.defaultLimit5hMicros === null || s.defaultLimitWeekMicros === null) {
+  const blocker = inferenceBlocker(s);
+  if (blocker === "missing_default_limits") {
     throw badRequest("Set the default 5-hour and weekly limits before enabling inference");
   }
-  if (s.globalLimitHourMicros === null && s.globalLimitDayMicros === null) {
+  if (blocker === "missing_global_cap") {
     throw badRequest("Set an hourly or daily global spend cap before enabling inference");
+  }
+}
+
+/** Refuses an enabled model without input and output prices (G16). */
+function assertPricedIfEnabled(
+  m: Pick<InferenceModelRow, "enabled" | "priceInput" | "priceOutput">,
+): void {
+  if (m.enabled && !isPriced(m)) {
+    throw badRequest("Set a non-zero input and output price before enabling this model");
   }
 }
 
@@ -1180,6 +1227,11 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     if (!MODEL_ID_RE.test(input.id))
       throw badRequest("Model id must be lowercase letters, digits, '.', '_' or '-' (max 64)");
     const values = modelValues(input);
+    assertPricedIfEnabled({
+      enabled: values.enabled ?? false,
+      priceInput: values.priceInput ?? 0,
+      priceOutput: values.priceOutput ?? 0,
+    });
     const now = clock.now();
     return db.transaction(async (tx) => {
       const [exists] = await tx
@@ -1207,6 +1259,16 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     const admin = requireAdmin(viewer);
     const values = modelValues(patch);
     return db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          enabled: inferenceModels.enabled,
+          priceInput: inferenceModels.priceInput,
+          priceOutput: inferenceModels.priceOutput,
+        })
+        .from(inferenceModels)
+        .where(eq(inferenceModels.id, id));
+      if (!current) throw notFound("Model");
+      assertPricedIfEnabled({ ...current, ...values });
       if (values.isDefault)
         await tx
           .update(inferenceModels)
@@ -1252,10 +1314,17 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     };
     return db.transaction(async (tx) => {
       const [m] = await tx
-        .select({ id: inferenceModels.id })
+        .select({
+          id: inferenceModels.id,
+          priceInput: inferenceModels.priceInput,
+          priceOutput: inferenceModels.priceOutput,
+        })
         .from(inferenceModels)
         .where(eq(inferenceModels.id, input.modelId));
       if (!m) throw notFound("Model");
+      if (values.enabled && !isPriced(m)) {
+        throw badRequest("Set the model's input and output prices before enabling a route to it");
+      }
       const [p] = await tx
         .select({ id: inferenceProviders.id })
         .from(inferenceProviders)

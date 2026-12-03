@@ -484,7 +484,7 @@ describe("users", () => {
       data: { id: "clerk_attacker", username: "victim", external_accounts: [] },
     });
     if (attacker.action !== "upserted") throw new Error();
-    expect(attacker.user.username).toMatch(/^user-[a-z0-9]+$/);
+    expect(attacker.user.username).toMatch(/^user_[a-z0-9]+$/);
     expect((await t.services.users.getByUsername("victim"))?.id).toBe(victim.id);
 
     // Renaming in Clerk later changes nothing either.
@@ -507,6 +507,99 @@ describe("users", () => {
     });
     if (noLogin.action !== "upserted") throw new Error();
     expect(noLogin.user.username).toBe("victim");
+  });
+
+  it("generates user_<id> names, which no GitHub account can claim", async () => {
+    const plain = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: { id: "clerk_plain", external_accounts: [] },
+    });
+    if (plain.action !== "upserted") throw new Error();
+    const name = plain.user.username;
+    expect(name).toBe(`user_${plain.user.id.slice(2).toLowerCase()}`);
+    expect((await t.services.users.getByUsername(name))?.id).toBe(plain.user.id);
+
+    // GitHub rejects underscores, so a login spelled like the name is ignored rather than trusted.
+    const lookalike = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_lookalike",
+        external_accounts: [{ provider: "oauth_github", provider_user_id: "77", username: name }],
+      },
+    });
+    if (lookalike.action !== "upserted") throw new Error();
+    expect(lookalike.user.username).not.toBe(name);
+    expect((await t.services.users.getByUsername(name))?.id).toBe(plain.user.id);
+  });
+
+  it("never moves aside a row holding its pre-W11 generated user-<id> name", async () => {
+    const legacy = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: { id: "clerk_legacy", external_accounts: [] },
+    });
+    if (legacy.action !== "upserted") throw new Error();
+    const legacyName = `user-${legacy.user.id.slice(2).toLowerCase()}`;
+    await t.db
+      .update(schema.users)
+      .set({ username: legacyName })
+      .where(eq(schema.users.id, legacy.user.id));
+
+    // A GitHub account literally named after it (any case) gets the usual suffix instead.
+    const claimer = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_claimer",
+        external_accounts: [
+          {
+            provider: "oauth_github",
+            provider_user_id: "31337",
+            username: legacyName.toUpperCase(),
+          },
+        ],
+      },
+    });
+    if (claimer.action !== "upserted") throw new Error();
+    const suffixed = `${legacyName.toUpperCase()}-${claimer.user.id.slice(2, 8)}`;
+    expect(claimer.user.username).toBe(suffixed);
+    expect((await userRow(legacy.user.id)).username).toBe(legacyName);
+    expect((await t.services.users.getByUsername(legacyName))?.id).toBe(legacy.user.id);
+
+    // Re-syncing is stable, and other rows holding the name are still moved aside as before.
+    const again = await t.services.users.upsertFromClerk({
+      type: "user.updated",
+      data: {
+        id: "clerk_claimer",
+        external_accounts: [
+          {
+            provider: "oauth_github",
+            provider_user_id: "31337",
+            username: legacyName.toUpperCase(),
+          },
+        ],
+      },
+    });
+    if (again.action !== "upserted") throw new Error();
+    expect(again.user.username).toBe(suffixed);
+
+    // A row that holds someone else's generated form is an ordinary stale name and moves aside.
+    const stale = await createUser(t, "stale");
+    const otherForm = `user-${jmarlow.id.slice(2).toLowerCase()}`;
+    await t.db
+      .update(schema.users)
+      .set({ username: otherForm })
+      .where(eq(schema.users.id, stale.id));
+    const owner = await t.services.users.upsertFromClerk({
+      type: "user.created",
+      data: {
+        id: "clerk_owner",
+        external_accounts: [
+          { provider: "oauth_github", provider_user_id: "4040", username: otherForm },
+        ],
+      },
+    });
+    if (owner.action !== "upserted") throw new Error();
+    expect(owner.user.username).toBe(otherForm);
+    expect((await userRow(stale.id)).username).toBe(`${otherForm}-${stale.id.slice(2, 8)}`);
   });
 
   it("GitHub API errors are retried (thrown); 404 just marks the check", async () => {
@@ -566,5 +659,46 @@ describe("users", () => {
     expect(
       (await t.services.collections.get(adaCol.collection.id, as(ada))).collection.itemCount,
     ).toBe(0);
+    // Every deletion was confirmed, so nothing is left owing.
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
+  });
+
+  it("an account deletion the bucket refuses is retried until the files are gone", async () => {
+    const first = await uploadTrace(t, jmarlow.id, makeTrace({ title: "one" }), { publish: true });
+    const second = await uploadTrace(t, jmarlow.id, makeTrace({ title: "two" }), {
+      key: "second",
+    });
+    const exp = await t.services.exports.createExport(as(jmarlow), { filter: {} });
+    await t.drain();
+    const owned = () =>
+      t.blobs
+        .keys()
+        .filter(
+          (k) => k.includes(first.traceId) || k.includes(second.traceId) || k.includes(exp.id),
+        );
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    t.blobs.failDeletes = () => true;
+
+    await t.services.users.deleteUser(jmarlow.id);
+    expect(await t.services.users.getById(jmarlow.id)).toBeNull();
+    expect(owned().length).toBeGreaterThanOrEqual(3);
+    const queued = await t.db.select().from(schema.pendingBlobDeletes);
+    expect(queued.every((r) => r.reason === "user_deleted" && r.attempts === 1)).toBe(true);
+    expect(queued.filter((r) => r.isPrefix).map((r) => r.key)).toEqual(
+      expect.arrayContaining([`traces/${first.traceId}/`, `traces/${second.traceId}/`]),
+    );
+    expect(queued.map((r) => r.key)).toContain(`exports/${exp.id}.zip`);
+
+    // A bucket outage: cleanup retries, backs off and still finishes its other steps.
+    t.clock.advance(3 * 60_000);
+    const failing = await t.services.cleanup.run();
+    expect(failing.blobDeletesFailed).toBe(queued.length);
+    expect(failing.failedSteps).toEqual([]);
+
+    t.blobs.failDeletes = null;
+    t.clock.advance(5 * 60_000);
+    expect((await t.services.cleanup.run()).blobDeletesRetried).toBe(queued.length);
+    expect(owned()).toEqual([]);
+    expect(await t.db.select().from(schema.pendingBlobDeletes)).toHaveLength(0);
   });
 });

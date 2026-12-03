@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceContext } from "../context.js";
 import {
@@ -22,7 +22,8 @@ import { JOB_NAMES } from "../queue/jobs.js";
 import { canUserVote } from "../ranking/eligibility.js";
 import type { RankingService } from "../ranking/service.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { deleteBlobsQuietly, invalidateExportsForTraces, writeAudit } from "./shared.js";
+import { enqueueBlobDeletes, flushBlobDeletes } from "./blob-outbox.js";
+import { invalidateExportsForTraces, writeAudit } from "./shared.js";
 
 // ---- Clerk webhook payloads (only the fields we use; everything else passes through) ----
 
@@ -61,6 +62,19 @@ export type ClerkSyncResult =
 
 const GITHUB_PROVIDERS = new Set(["oauth_github", "github"]);
 const USERNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+/**
+ * Fallback name for an account without a GitHub username. The underscore keeps it out of reach of
+ * GitHub, whose usernames allow only letters, digits and single hyphens
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md W11).
+ */
+const generatedUsername = (id: string) => `user_${id.slice(2).toLowerCase()}`;
+
+/**
+ * A row still holding the hyphenated name generated before W11 (`user-<its id>`). A GitHub account
+ * can carry that exact name, so it must never move such a row aside.
+ */
+const holdsLegacyGeneratedName = sql`${users.username} = 'user-' || lower(substr(${users.id}, 3))`;
 
 function githubAccount(data: z.infer<typeof ClerkUserData>) {
   const acct = (data.external_accounts ?? []).find(
@@ -125,11 +139,21 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
 
     const user = await db.transaction(async (tx) => {
       const id = existing?.id ?? newId("user");
-      const finalUsername = username ?? `user-${id.slice(2).toLowerCase()}`;
+      let finalUsername = username ?? generatedUsername(id);
       // GitHub usernames are unique at any moment, so another row holding this GitHub name is
       // stale (a renamed account). Only a name GitHub vouches for moves another row aside, and
-      // never one of the same GitHub account.
+      // never one of the same GitHub account, nor one still holding its pre-W11 generated name:
+      // the GitHub user takes the usual `-<suffix>` instead.
       if (fromGithub) {
+        const legacyHolder = await tx.query.users.findFirst({
+          columns: { id: true },
+          where: and(
+            sql`lower(${users.username}) = lower(${finalUsername})`,
+            ne(users.id, id),
+            holdsLegacyGeneratedName,
+          ),
+        });
+        if (legacyHolder) finalUsername = `${fromGithub}-${id.slice(2, 8)}`;
         await tx
           .update(users)
           .set({
@@ -140,6 +164,7 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
             and(
               sql`lower(${users.username}) = lower(${finalUsername})`,
               ne(users.id, id),
+              not(holdsLegacyGeneratedName),
               gh?.githubId
                 ? or(isNull(users.githubId), ne(users.githubId, gh.githubId))
                 : undefined,
@@ -240,13 +265,9 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
       .from(traces)
       .where(eq(traces.userId, userId));
     const traceIds = ownTraces.map((t) => t.id);
-    const pendingUploads = await db
-      .select({ blobKey: uploads.blobKey })
-      .from(uploads)
-      .where(eq(uploads.userId, userId));
-    const blobKeysToDelete: string[] = pendingUploads.map((u) => u.blobKey);
 
-    await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
+      const blobKeysToDelete: string[] = [];
       const votes = await tx
         .delete(traceVotes)
         .where(eq(traceVotes.userId, userId))
@@ -300,19 +321,29 @@ export function createUserService(ctx: ServiceContext, deps: { ranking: RankingS
         .update(auditLog)
         .set({ details: sql`${auditLog.details} - 'githubId' - 'voterId'` })
         .where(and(eq(auditLog.targetType, "user"), eq(auditLog.targetId, userId)));
+      // Read just before the delete, which cascades to the account's uploads and traces.
+      const pendingUploads = await tx
+        .select({ blobKey: uploads.blobKey })
+        .from(uploads)
+        .where(eq(uploads.userId, userId));
+      const doomed = await tx
+        .select({ id: traces.id })
+        .from(traces)
+        .where(eq(traces.userId, userId));
       await tx.delete(users).where(eq(users.id, userId));
+      // Every revision and converted copy lives under traces/<id>/. The deletions are owed from
+      // the moment the account is gone and retried until the bucket confirms them (§C4).
+      return enqueueBlobDeletes(
+        tx,
+        [
+          ...blobKeysToDelete,
+          ...pendingUploads.map((u) => u.blobKey),
+          ...doomed.map((t) => ({ key: blobKeys.tracePrefix(t.id), isPrefix: true })),
+        ],
+        { reason: "user_deleted", now },
+      );
     });
-
-    // Blobs after commit: every revision and converted copy lives under traces/<id>/.
-    for (const id of traceIds) {
-      try {
-        const listed = await ctx.blobs.list(blobKeys.tracePrefix(id));
-        blobKeysToDelete.push(...listed.map((b) => b.key));
-      } catch (err) {
-        ctx.logger?.error({ err, traceId: id }, "listing trace blobs failed");
-      }
-    }
-    await deleteBlobsQuietly(ctx, blobKeysToDelete);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /**

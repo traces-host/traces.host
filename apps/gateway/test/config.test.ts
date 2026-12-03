@@ -28,9 +28,12 @@ describe("loadGatewayEnv", () => {
       MIN_AGENT_VERSION: "0.3.1",
       PORT: "9000",
       LOG_LEVEL: "debug",
+      GATEWAY_USER_REQUESTS_PER_MINUTE: "30",
     });
     expect(env).toMatchObject({ port: 9000, logLevel: "debug" });
     expect(env.gateway.minAgentVersion).toBe("0.3.1");
+    expect(env.gateway.userRequestsPerMinute).toBe(30);
+    expect(DEFAULT_GATEWAY_CONFIG.userRequestsPerMinute).toBeNull();
   });
 
   it("lists every invalid variable at once", () => {
@@ -41,9 +44,10 @@ describe("loadGatewayEnv", () => {
         MIN_AGENT_VERSION: "1.0",
         PORT: "http",
         LOG_LEVEL: "loud",
+        GATEWAY_USER_REQUESTS_PER_MINUTE: "0",
       }),
     ).toThrow(
-      /DATABASE_URL[\s\S]*AGENT_TOKEN_SECRET[\s\S]*SECRETS_ENCRYPTION_KEY[\s\S]*MIN_AGENT_VERSION[\s\S]*PORT[\s\S]*LOG_LEVEL/,
+      /DATABASE_URL[\s\S]*AGENT_TOKEN_SECRET[\s\S]*SECRETS_ENCRYPTION_KEY[\s\S]*MIN_AGENT_VERSION[\s\S]*PORT[\s\S]*GATEWAY_USER_REQUESTS_PER_MINUTE[\s\S]*LOG_LEVEL/,
     );
   });
 });

@@ -12,7 +12,7 @@ import { type TraceRow, type TraceStatusValue, traceRevisions, traces } from "..
 import type { RankingService } from "../ranking/service.js";
 import { firstPrompt, reindexTrace } from "../search/indexing.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { gzipJson, sha256Hex } from "../util/gzip.js";
+import { encodeJsonGz } from "../util/gzip.js";
 import { invalidateExportsForTraces } from "./shared.js";
 import { clientRiskFlags, extractTraceColumns } from "./trace-content.js";
 
@@ -47,7 +47,7 @@ export async function writeRevisionBlob(
   revision: number,
   canonical: Trace,
 ): Promise<StoredRevision> {
-  const { gz, json, jsonBytes } = gzipJson(canonical);
+  const { gz, sha256, jsonBytes } = await encodeJsonGz(canonical);
   // A unique key per write. Two writers that pick the same revision number (a redelivered
   // processing job, two uploads of one trace, an upload racing an edit) must not share a key:
   // the loser's put would overwrite the winner's live blob, and its cleanup would delete it.
@@ -56,7 +56,7 @@ export async function writeRevisionBlob(
   return {
     revision,
     blobKey,
-    contentSha256: sha256Hex(json),
+    contentSha256: sha256,
     sizeBytes: jsonBytes,
     compressedBytes: gz.length,
   };

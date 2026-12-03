@@ -1,6 +1,6 @@
 {
-  "id": "7955fcf1-074d-4cac-87bc-2f82d5069615",
-  "prevId": "faeef4c2-a22f-4495-ba4f-8e2f49565516",
+  "id": "172672b1-ac46-4f8f-b548-e95dabf7af69",
+  "prevId": "ae476e14-9ef8-4016-9ed3-0af33138d4d2",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -572,13 +572,6 @@
           "notNull": true,
           "default": "'contributor'"
         },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
-        },
         "added_by": {
           "name": "added_by",
           "type": "text",
@@ -591,12 +584,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -672,10 +659,6 @@
         "collection_members_role_ck": {
           "name": "collection_members_role_ck",
           "value": "\"collection_members\".\"role\" in ('contributor')"
-        },
-        "collection_members_status_ck": {
-          "name": "collection_members_status_ck",
-          "value": "\"collection_members\".\"status\" in ('invited', 'active')"
         }
       },
       "isRLSEnabled": false
@@ -3053,6 +3036,87 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pending_blob_deletes": {
+      "name": "pending_blob_deletes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_prefix": {
+          "name": "is_prefix",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pending_blob_deletes_next_attempt_idx": {
+          "name": "pending_blob_deletes_next_attempt_idx",
+          "columns": [
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

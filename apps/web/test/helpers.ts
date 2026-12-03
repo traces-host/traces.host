@@ -11,6 +11,7 @@ import {
   uploadTrace,
 } from "@traces-host/core-server/testing";
 import { setServicesForTesting } from "@/server/context";
+import { localIpBuckets } from "@/server/http";
 import { signInAs, type TokenType } from "./mocks/clerk-server";
 
 export const BASE = "https://traces.test";
@@ -61,6 +62,8 @@ export async function setup(
 ): Promise<TestContext> {
   const t = await createTestContext(opts);
   setServicesForTesting(t.services);
+  // Each test gets full per-IP buckets, like the fresh database behind the Postgres limiter.
+  localIpBuckets.clear();
   return t;
 }
 

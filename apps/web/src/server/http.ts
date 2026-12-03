@@ -6,6 +6,7 @@ import {
   type BucketSpec,
   badRequest,
   parseClientHeader,
+  payloadTooLarge,
   rateLimited,
   type Services,
   toApiError,
@@ -149,15 +150,56 @@ function zodDetails(error: z.ZodError) {
   };
 }
 
+/**
+ * Most bytes `parseBody` reads by default. JSON request bodies are small (ids, titles, settings);
+ * routes whose schema allows more pass their own `maxBytes`.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+
+function bodyTooLarge(maxBytes: number) {
+  return payloadTooLarge(`Request body is larger than ${maxBytes} bytes`, { maxBytes });
+}
+
+/**
+ * Reads a request body as UTF-8 text, at most `maxBytes` of it: a larger `content-length` is
+ * refused before reading, and a body without one (chunked) is refused as soon as it passes the
+ * cap, so an anonymous endpoint never buffers more than that.
+ */
+export async function readBodyText(req: Request, maxBytes: number): Promise<string> {
+  const declared = Number(req.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) throw bodyTooLarge(maxBytes);
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw bodyTooLarge(maxBytes);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * Parses a JSON body against `schema`: 413 above `maxBytes` (default
+ * `DEFAULT_MAX_BODY_BYTES`), 400 when it isn't JSON or doesn't match.
+ */
 export async function parseBody<S extends z.ZodType>(
   req: Request,
   schema: S,
+  opts: { maxBytes?: number } = {},
 ): Promise<z.output<S>> {
   let raw: unknown;
   try {
-    const text = await req.text();
+    const text = await readBodyText(req, opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES);
     raw = text.length === 0 ? {} : JSON.parse(text);
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError) throw err;
     throw badRequest("Request body must be valid JSON");
   }
   const r = schema.safeParse(raw);
@@ -181,10 +223,14 @@ export function parseQuery<S extends z.ZodType>(
   return r.data;
 }
 
-/** Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. */
-export function clientIp(req: Request): string {
+/**
+ * Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. Takes a
+ * request, or the request headers in a server-rendered page (`await headers()` from next).
+ */
+export function clientIp(source: Request | Headers): string {
+  const headers = source instanceof Request ? source.headers : source;
   const hops = webEnv().TRUSTED_PROXY_HOPS;
-  const xff = req.headers.get("x-forwarded-for");
+  const xff = headers.get("x-forwarded-for");
   if (xff && hops > 0) {
     const parts = xff
       .split(",")
@@ -193,13 +239,13 @@ export function clientIp(req: Request): string {
     const ip = parts[Math.max(0, parts.length - hops)];
     if (ip) return ip;
   }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  return headers.get("x-real-ip")?.trim() || "unknown";
 }
 
 /**
  * Per-IP buckets (per-user buckets live in core-server's services). Roughly 3× the user limits.
- * A `null` limit is not configured yet and doesn't limit anything; the owner sets the value
- * (docs/plans/BETA_READINESS_PLAN.md, "Values the owner sets").
+ * The values are the owner's (convert, search, collectionSearch and content set 2026-12-02,
+ * docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values); a `null` limit wouldn't limit anything.
  */
 export const IP_RATE_LIMITS = {
   upload: { capacity: 180, refillPerSec: 180 / 3600 },
@@ -209,8 +255,8 @@ export const IP_RATE_LIMITS = {
   deviceStart: { capacity: 10, refillPerSec: 10 / 3600 },
   devicePoll: { capacity: 120, refillPerSec: 1 },
   deviceDecide: { capacity: 30, refillPerSec: 30 / 3600 },
-  /** Download conversions that aren't cached yet (parsed in the web process), W1. */
-  convert: null as BucketSpec | null,
+  /** Download conversions that aren't cached yet (parsed in the web process), W1: 20 an hour. */
+  convert: { capacity: 20, refillPerSec: 20 / 3600 } as BucketSpec | null,
   /**
    * Reports from visitors who aren't signed in, W8: checked in process first (limitByIpLocal),
    * then in Postgres (limitByIp), on top of `report`, which applies to every report. 10 per day
@@ -218,15 +264,18 @@ export const IP_RATE_LIMITS = {
    */
   reportAnon: { capacity: 10, refillPerSec: 10 / 86_400 } as BucketSpec | null,
   // In-process buckets (limitByIpLocal), W2.
-  /** GET /traces (search). */
-  search: null as BucketSpec | null,
-  /** GET /collections/search. */
-  collectionSearch: null as BucketSpec | null,
+  /** GET /traces (search): 30 a minute. */
+  search: { capacity: 30, refillPerSec: 30 / 60 } as BucketSpec | null,
+  /** GET /collections/search: 30 a minute. */
+  collectionSearch: { capacity: 30, refillPerSec: 30 / 60 } as BucketSpec | null,
   /**
    * GET /traces/:id/content: a request needs 1 token. Sending a trace then also takes 1 token per
    * `bytesPerToken` of the stored (gzipped) blob, so large traces use up the allowance faster.
+   * 120 tokens, 2 a second, 1 MiB a token.
    */
-  content: null as (BucketSpec & { bytesPerToken: number }) | null,
+  content: { capacity: 120, refillPerSec: 2, bytesPerToken: 1024 * 1024 } as
+    | (BucketSpec & { bytesPerToken: number })
+    | null,
 } as const satisfies Record<string, BucketSpec | null>;
 
 export type IpAction = keyof typeof IP_RATE_LIMITS;
@@ -245,12 +294,13 @@ export const localIpBuckets = new LocalTokenBuckets(10_000);
 
 /**
  * Like `limitByIp`, for hot anonymous reads: an in-process LRU token bucket instead of a
- * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2).
+ * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2). Pages that
+ * search pass their request headers (see `page-limits.ts`), sharing the API's buckets.
  */
-export function limitByIpLocal(req: Request, action: LocalIpAction, cost = 1): void {
+export function limitByIpLocal(source: Request | Headers, action: LocalIpAction, cost = 1): void {
   const spec: BucketSpec | null = IP_RATE_LIMITS[action];
   if (!spec || cost <= 0) return;
-  const r = localIpBuckets.consume(`${action}:${clientIp(req)}`, cost, spec);
+  const r = localIpBuckets.consume(`${action}:${clientIp(source)}`, cost, spec);
   if (!r.allowed) throw rateLimited(r.retryAfterMs);
 }
 

@@ -3,7 +3,7 @@ import type { ServiceContext } from "../context.js";
 import type { Executor } from "../db/client.js";
 import { traceManualRedactions, traceRevisions, traceSearchChunks, traces } from "../db/schema.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { deleteBlobsQuietly } from "./shared.js";
+import { enqueueBlobDeletes, flushBlobDeletes, type PendingBlobDeletes } from "./blob-outbox.js";
 
 /**
  * Purges the content of a moderator-removed trace: every blob under `traces/<id>/`, the search
@@ -16,12 +16,12 @@ import { deleteBlobsQuietly } from "./shared.js";
  * the credit clawback).
  */
 export async function purgeRemovedTraceContent(
-  ctx: Pick<ServiceContext, "db" | "blobs" | "logger">,
+  ctx: Pick<ServiceContext, "db" | "blobs" | "clock" | "logger">,
   traceId: string,
   now: Date,
   inTx?: (tx: Executor) => Promise<unknown>,
 ): Promise<boolean> {
-  const purged = await ctx.db.transaction(async (tx) => {
+  const purged = await ctx.db.transaction(async (tx): Promise<PendingBlobDeletes | null> => {
     const rows = await tx
       .update(traces)
       .set({
@@ -43,7 +43,7 @@ export async function purgeRemovedTraceContent(
         ),
       )
       .returning({ id: traces.id });
-    if (rows.length === 0) return false;
+    if (rows.length === 0) return null;
     await tx.delete(traceSearchChunks).where(eq(traceSearchChunks.traceId, traceId));
     // The remembered "Redact selection" strings are content too (a removed session cannot be
     // uploaded again, so nothing needs them).
@@ -53,17 +53,14 @@ export async function purgeRemovedTraceContent(
       .set({ blobDeletedAt: now })
       .where(and(eq(traceRevisions.traceId, traceId), isNull(traceRevisions.blobDeletedAt)));
     if (inTx) await inTx(tx);
-    return true;
+    // Every revision and converted copy lives under traces/<id>/; the deletion is owed from the
+    // moment the purge commits, and retried until the bucket confirms it.
+    return enqueueBlobDeletes(tx, [{ key: blobKeys.tracePrefix(traceId), isPrefix: true }], {
+      reason: "content_purged",
+      now,
+    });
   });
   if (!purged) return false;
-  try {
-    const listed = await ctx.blobs.list(blobKeys.tracePrefix(traceId));
-    await deleteBlobsQuietly(
-      ctx,
-      listed.map((b) => b.key),
-    );
-  } catch (err) {
-    ctx.logger?.error({ err, traceId }, "listing removed trace blobs failed");
-  }
+  await flushBlobDeletes(ctx, purged);
   return true;
 }

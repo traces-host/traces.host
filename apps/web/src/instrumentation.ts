@@ -5,9 +5,17 @@ import type { Instrumentation } from "next";
  * server actions and the proxy (docs/plans/BETA_READINESS_PLAN.md I3). Route handlers wrapped
  * in `route()` turn errors into 500 responses and report them there, so they don't come
  * through here twice.
+ *
+ * `register()` scrubs `console.error`/`console.warn` (src/server/console-scrub.ts): Next logs
+ * the uncaught errors below with its own `console.error(err)`, SQL parameters and all, before
+ * `onRequestError` runs. The reporter starts lazily on the first error.
  */
-export function register(): void {
-  // Nothing to set up: the reporter starts lazily on the first error.
+export async function register(): Promise<void> {
+  // The literal comparison lets the bundler drop the Node-only import from an edge build.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { scrubConsole } = await import("./server/console-scrub");
+    scrubConsole();
+  }
 }
 
 /** Next.js control-flow throws (redirect(), notFound(), dynamic bailouts), not failures. */

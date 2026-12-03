@@ -39,6 +39,8 @@ Send credentials in the `Authorization` header as `Bearer <token>`. The API acce
 
 Requests authenticated with the website's cookie are only accepted from traces.host itself: a `POST`, `PUT`, `PATCH` or `DELETE` from another site is rejected with `403`. Bearer tokens aren't affected.
 
+API keys and OAuth tokens always act as an ordinary user, even for an admin's account: moderation and access to removed, quarantined or other people's private content need a signed-in browser session on traces.host.
+
 Endpoints marked **public** work without credentials. Endpoints marked **optional** work without them but show more when you're signed in (your own drafts, private collections you can see, your votes).
 
 Banned accounts get `403` (`details.reason: "banned"`) from endpoints that require sign-in, and are treated as signed out everywhere else.
@@ -60,7 +62,7 @@ Some errors add a `details` object with more information.
 | `forbidden` | 403 | Not allowed. `details.reason` says why, when there's a specific reason (see below). |
 | `not_found` | 404 | Doesn't exist, or you can't see it. Private things never reveal that they exist. |
 | `conflict` | 409 | The resource is in the wrong state (for example, still processing), or changed at the same time. |
-| `payload_too_large` | 413 | An upload or export is over the size limit. |
+| `payload_too_large` | 413 | An upload or export is over the size limit, or a JSON request body is too large (64 KB for most endpoints; more where the body allows it, such as trace edits and collection readmes). `details.maxBytes` gives the limit for bodies. |
 | `upgrade_required` | 426 | Your CLI, Traces Code or redactor is older than the server accepts. See [Client versions](#client-versions). |
 | `rate_limited` | 429 | Too many requests. See [Rate limits](#rate-limits). |
 | `internal` | 500 | Something went wrong on our side. |
@@ -101,7 +103,7 @@ The `details.reason` values you can get:
 | POST | `/me/invitations/:collectionId` | required | Accept an invitation. |
 | DELETE | `/me/invitations/:collectionId` | required | Decline an invitation. |
 
-**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role`, `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
+**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role` (your account's role, shown even when the credential can't use admin powers), `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
 
 **`POST /me/terms`** takes `{ "version": "<termsVersion>" }`, using `termsVersion` from `GET /me`. It records that you accept the Terms of Service and Disclaimer and have read the Privacy notice, and returns the updated user. If the Terms changed in the meantime, you get `409 terms_outdated`.
 
@@ -375,8 +377,13 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | New collections | 30 per hour | |
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
+| Title changes and redactions (`PATCH /traces/:id`) | 60 per hour | |
+| Searches (`GET /traces`) | | 30 per minute |
+| Collection searches (`GET /collections/search`) | | 30 per minute |
+| Trace content (`GET /traces/:id/content`) | | 120 at once, then 2 per second; each full MiB of stored (compressed) trace sent counts as one more request |
+| Download conversions not made yet (`GET /traces/:id/download`) | | 20 per hour |
 
-Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Limits refill gradually rather than all at once: you can use the whole allowance in a burst, then it comes back a little at a time. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Searches and trace content are counted by each server separately, so with several servers running the effective limit can be higher. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

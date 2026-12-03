@@ -6,9 +6,10 @@ import { ErrorForwarder } from "@/components/error-forwarder";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import type { ThemeChoice } from "@/components/theme-toggle";
 import { Toaster } from "@/components/ui/toast";
+import { publicAppUrl } from "@/server/app-url";
 import "./globals.css";
 
-const appUrl = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const appUrl = publicAppUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),

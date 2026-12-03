@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ExploreResults } from "@/components/explore/explore-results";
+import { SearchLimitedNotice } from "@/components/explore/search-limited";
 import { ExportButton } from "@/components/export-panel";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -20,6 +21,7 @@ import {
 } from "@/lib/search-params";
 import { getViewer } from "@/server/auth";
 import { getServices } from "@/server/context";
+import { limitPageSearch } from "@/server/page-limits";
 
 export const metadata: Metadata = {
   title: "Explore traces",
@@ -107,10 +109,14 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
   const { query, params, invalid } = parseExploreParams(raw);
   // Relevance without a query is meaningless → fall back to hot.
   if (query.sort === "relevance" && !query.q) query.sort = "hot";
+  // Same per-IP limit as GET /api/v1/traces, for searches the URL asks for.
+  const limited = Object.keys(params).length > 0 ? await limitPageSearch("search") : null;
   const services = await getServices();
   const authed = await getViewer();
   const viewer = authed?.viewer ?? null;
-  const result = toSearchResponse(await services.search.search(query, viewer));
+  const result = limited
+    ? { items: [], nextCursor: null, total: null }
+    : toSearchResponse(await services.search.search(query, viewer));
   const selected = (key: string) => new Set((params[key] ?? "").split(",").filter(Boolean));
   const agents = selected("agent");
   const toolKinds = selected("toolKind");
@@ -366,12 +372,16 @@ export default async function ExplorePage({ searchParams }: { searchParams: Prom
             </Callout>
           ) : null}
 
-          <ExploreResults
-            key={resultsKey}
-            initial={result}
-            params={{ ...params, sort: query.sort }}
-            viewerId={authed?.user.id ?? null}
-          />
+          {limited ? (
+            <SearchLimitedNotice retryAfterSec={limited.retryAfterSec} />
+          ) : (
+            <ExploreResults
+              key={resultsKey}
+              initial={result}
+              params={{ ...params, sort: query.sort }}
+              viewerId={authed?.user.id ?? null}
+            />
+          )}
           {!authed ? (
             <p className="text-center text-sm text-fg-subtle">
               <Link href="/sign-in" className="font-medium text-fg-muted underline hover:text-fg">

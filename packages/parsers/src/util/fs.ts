@@ -86,6 +86,22 @@ export async function readSessionText(path: string, max = maxSessionBytes()): Pr
   return buf.toString("utf8");
 }
 
+/**
+ * {@link readSessionText} for a file that belongs to a session (a subagent transcript, a persisted
+ * tool output): `null` when it can't be read, {@link SessionTooLargeError} above `max` bytes.
+ */
+export async function readSessionTextSafe(
+  path: string,
+  max = maxSessionBytes(),
+): Promise<string | null> {
+  try {
+    return await readSessionText(path, max);
+  } catch (err) {
+    if (err instanceof SessionTooLargeError) throw err;
+    return null;
+  }
+}
+
 /** Reads at most `bytes` from the start of a file (cheap header reads during discovery). */
 export async function readHead(path: string, bytes: number): Promise<Buffer> {
   const fh = await open(path, "r");

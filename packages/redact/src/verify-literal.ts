@@ -100,9 +100,13 @@ export function identityLiterals(hints: IdentityHints): Literal[] {
   return [...out.values()].sort((a, b) => b.text.length - a.text.length);
 }
 
-/** A home directory of anyone (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`). */
+/**
+ * A home directory of anyone (`/Users/<name>/`, `/home/<name>/`), or a Windows one in any form:
+ * `C:\Users\<name>\`, WSL `/mnt/c/Users/<name>/`, Git Bash `/c/Users/<name>/`, where the name
+ * may contain spaces (docs/plans/PRODUCTION_READINESS_PLAN.md §R18).
+ */
 const HOME_SEGMENT_RE =
-  /(?<![A-Za-z0-9_])(?:(?:\/|\\\/|%2F)(?:Users|home)(?:\/|\\\/|%2F)|[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?=\/|\\|%2F)/gi;
+  /(?<![\p{L}\p{N}_])(?:(?:\/|\\\/|%2F)(?:Users|home)(?:\/|\\\/|%2F)([\p{L}\p{N}][\p{L}\p{N}._-]{0,63})|(?:[A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/)|(?:(?:\/|\\\/)mnt)?(?:\/|\\\/)[A-Za-z](?:\/|\\\/)Users(?:\/|\\\/))([\p{L}\p{N}][\p{L}\p{N}._-]{0,63}(?: [\p{L}\p{N}][\p{L}\p{N}._-]*){0,3}))(?=\/|\\|%2F)/giu;
 
 /** `text` with trusted placeholders and allowed terms blanked out (same length). */
 function blankKnown(text: string, lower: string, allowed: string[], trusted: TrustedPlaceholders) {
@@ -172,7 +176,7 @@ export function literalCheck(
     if (/users|home/i.test(hay)) {
       HOME_SEGMENT_RE.lastIndex = 0;
       for (const m of hay.matchAll(HOME_SEGMENT_RE)) {
-        if (nonUser.has(m[1]!.replace(/\.+$/, ""))) continue;
+        if (nonUser.has((m[1] ?? m[2]!).replace(/\.+$/, ""))) continue;
         report("literal-home-path", path, text.slice(m.index, m.index + m[0].length), suffix);
       }
     }

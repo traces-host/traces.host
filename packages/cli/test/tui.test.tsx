@@ -3,7 +3,7 @@ import type { RedactionReport } from "@traces-host/redact";
 import type { DisplaySummary, PreparedTrace, UploadResult } from "@traces-host/sdk";
 import { render } from "ink-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "../src/tui/App.js";
+import { App, publishBlockReason } from "../src/tui/App.js";
 import { Confirm } from "../src/tui/Confirm.js";
 import { splitPlaceholders } from "../src/tui/content.js";
 import { Picker } from "../src/tui/Picker.js";
@@ -689,5 +689,29 @@ describe("Terms acceptance in the TUI", () => {
     expect(ui.lastFrame()).toContain("Could not check whether you accepted the Terms");
     expect(uploaded).toEqual([]);
     ui.unmount();
+  });
+});
+
+describe("publishBlockReason", () => {
+  const item = (codes: string[], over: Partial<PreparedTrace> = {}) =>
+    ({
+      nerStatus: "loaded",
+      nerOptOut: false,
+      nerStrength: "low",
+      report: { riskFlags: codes.map((code) => ({ code, severity: "high", message: "" })) },
+      ...over,
+    }) as unknown as PreparedTrace;
+
+  it("explains a trace the name detector only partly scanned", () => {
+    expect(publishBlockReason([item([])])).toBeNull();
+    expect(publishBlockReason([item(["ner_budget_exceeded"])])).toMatch(
+      /more text than name detection scans.*--allow-partial-ner/,
+    );
+    expect(
+      publishBlockReason([item(["ner_budget_exceeded"], { allowPartialNer: true })]),
+    ).toBeNull();
+    expect(publishBlockReason([item(["ner_budget_exceeded", "ner_failed"])])).toMatch(
+      /failed while redacting/,
+    );
   });
 });
