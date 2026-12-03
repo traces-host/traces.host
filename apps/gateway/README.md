@@ -19,12 +19,18 @@ Everything else is a bare 404 with no CORS headers.
 
 1. Token (`AGENT_TOKEN_SECRET`), client version (`MIN_AGENT_VERSION`, 426 below it; prerelease tags ignored, as on web), body (32 MB
    cap), HMAC signature over method, path, session and body.
-2. Model enabled, inference enabled, user not banned or blocked, concurrency cap, then each
-   spend window. Errors use the Anthropic envelope plus `tc.code`.
+2. Model enabled with non-zero input and output prices, inference enabled with both default
+   limits and a global cap set (otherwise it counts as switched off), user not banned or
+   blocked, concurrency cap, then each spend window. Errors use the Anthropic envelope plus
+   `tc.code`.
 3. Route: the session's pin if still usable, else the best-priority tier, weighted by a seed
    from the session key, with keys assigned round-robin. 429/529 bench a key (Retry-After or
-   30 s), 401/403 mark it invalid, 5xx/network/timeout bench it for 10 s; then another key on
-   the same provider, then the next route, at most 4 attempts, all before the first byte.
+   30 s); 401, or a 403 whose body is an authentication or permission error, marks it invalid;
+   any other 403 and 5xx/network/timeout bench it for 10 s; 402 benches it for 5 min; a 404
+   that says the model is unknown benches the route for 5 min (any other 404 goes back to the
+   agent, scrubbed). Then another key on the same provider, then the next route, at most 4
+   attempts, all before the first byte. The agent never sees the upstream model id: it is
+   rewritten in `message_start`, and upstream error messages are scrubbed.
 4. Stream to the client while reading usage from the stream; on completion, error or client
    abort, record one `inference_usage` row and charge both windows. Timeouts: 120 s for upstream
    headers, 5 min of silence between chunks. The upstream is always asked to stream: for a

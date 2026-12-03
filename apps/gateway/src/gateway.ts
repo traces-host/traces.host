@@ -14,6 +14,8 @@ import {
   costMicros,
   type InferenceRuntimeService,
   type InferenceSnapshot,
+  inferenceBlocker,
+  isPriced,
   type Logger,
   schema,
   type TokenCounts,
@@ -50,6 +52,9 @@ import {
   callUpstream,
   discard,
   filterAnthropicBeta,
+  isAuthError,
+  isUnknownModel,
+  readUpstreamError,
   retryAfterMs,
   sanitizeUpstreamMessage,
   upstreamErrorMessage,
@@ -156,9 +161,20 @@ export function createGateway(deps: GatewayDeps): Gateway {
   const globalSpend = new GlobalSpend(runtime, clock, config.globalSpendRefreshMs, logger);
   /** Which global caps have been logged as past 80%, so each crossing logs once. */
   const capWarned = { hour: false, day: false };
+  /** Misconfigurations already logged for a snapshot, so each logs once per reload. */
+  const loggedProblems = new WeakMap<InferenceSnapshot, Set<string>>();
   const inflight = new Map<string, number>();
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Logs a configuration problem at error level once per snapshot. */
+  function logProblemOnce(snap: InferenceSnapshot, key: string, fields: object, msg: string) {
+    const seen = loggedProblems.get(snap) ?? new Set<string>();
+    loggedProblems.set(snap, seen);
+    if (seen.has(key)) return;
+    seen.add(key);
+    logger.error(fields, msg);
+  }
 
   /** Runs a write without delaying the response; `idle()`/`close()` wait for it. */
   function track(p: Promise<unknown>, what: string): void {
@@ -207,7 +223,16 @@ export function createGateway(deps: GatewayDeps): Gateway {
 
     const snap = await snapshots.get();
     const model = snap.models.get(raw.model);
-    if (!model?.enabled) {
+    // A zero-priced model would make every cap blind (PRODUCTION_READINESS_PLAN.md G16).
+    if (model?.enabled && !isPriced(model)) {
+      logProblemOnce(
+        snap,
+        `unpriced:${model.id}`,
+        { model: model.id },
+        "enabled model has no input or output price; not serving it",
+      );
+    }
+    if (!model?.enabled || !isPriced(model)) {
       return errorResponse("model_not_found", `Model ${raw.model.slice(0, 64)} is not available`);
     }
     // From here on only the allowlisted body and beta values exist (BETA_READINESS_PLAN.md G1).
@@ -223,7 +248,18 @@ export function createGateway(deps: GatewayDeps): Gateway {
         "dropped anthropic-beta values outside the allowlist",
       );
     }
-    if (!snap.settings.enabled) {
+    // The settings row is not trusted to have passed `updateSettings`' checks: enabled without
+    // both default limits and a global cap counts as switched off (G17).
+    const blocker = inferenceBlocker(snap.settings);
+    if (blocker) {
+      if (blocker !== "disabled") {
+        logProblemOnce(
+          snap,
+          `settings:${blocker}`,
+          { reason: blocker },
+          "inference is enabled without its required limits; treating it as switched off",
+        );
+      }
       return errorResponse("inference_disabled", "Free inference is switched off right now");
     }
     if (await overGlobalCap(snap.settings)) {
@@ -474,7 +510,11 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.warn({ ...log, httpStatus: status }, "upstream rate limited; failing over");
         continue;
       }
-      if (status === 401 || status === 403) {
+      // 403 and 404 can be about the request (moderation, a capability the route lacks), so the
+      // body decides; one user's request must not take a key or route away from everyone
+      // (PRODUCTION_READINESS_PLAN.md G15).
+      const detail = status === 403 || status === 404 ? await readUpstreamError(res) : null;
+      if (status === 401 || (status === 403 && isAuthError(detail))) {
         discard(res);
         logger.warn({ ...log, httpStatus: status }, "upstream rejected key; marking invalid");
         // Local copy too, so this replica stops using it before the next snapshot reload.
@@ -499,7 +539,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.error({ ...log, httpStatus: status }, "upstream key out of credit; failing over");
         continue;
       }
-      if (status === 404) {
+      if (status === 403) {
+        cooldowns.set(target.key.id, COOLDOWN_FAILURE_MS);
+        logger.warn({ ...log, httpStatus: status }, "upstream refused the request; failing over");
+        continue;
+      }
+      if (status === 404 && isUnknownModel(detail, target.route)) {
         // The provider doesn't serve this upstream model (retired or misnamed): bench the route.
         discard(res);
         cooldowns.set(routeCooldownKey(model.id, target.provider.id), COOLDOWN_UNAVAILABLE_MS);
@@ -515,7 +560,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
       // Any other 4xx is about the request itself (too long, bad parameter): another key or
       // provider would say the same, so the upstream's message goes back to the agent, scrubbed
       // of the upstream model name, hosts and request ids.
-      const message = await upstreamErrorMessage(res);
+      const message = detail ? detail.message : await upstreamErrorMessage(res);
       done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
       return errorResponse(
         "bad_request",
@@ -587,9 +632,14 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("upstream_error", "The model provider sent an empty response");
     }
 
+    // The agent sees the public model id and scrubbed upstream errors (G18).
+    const identity = {
+      model: a.model.id,
+      scrub: (m: string) => sanitizeUpstreamMessage(m, target.route, target.provider),
+    };
     const transform: StreamTransform = anthropic
-      ? passthroughTransform()
-      : chatTransform({ messageId: newMessageId(), model: a.model.id });
+      ? passthroughTransform(identity)
+      : chatTransform({ messageId: newMessageId(), ...identity });
     const stream = relay({
       upstream: upstreamBody,
       transform,
@@ -602,7 +652,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
       },
     });
     if (a.body.stream === true) return sse(stream);
-    return assemble(stream, a.signal, call.abort, target);
+    return assemble(stream, a.signal, call.abort);
   }
 
   /**
@@ -613,7 +663,6 @@ export function createGateway(deps: GatewayDeps): Gateway {
     stream: ReadableStream<Uint8Array>,
     signal: AbortSignal,
     abortUpstream: AbortController,
-    target: Target,
   ): Promise<Response> {
     const reader = stream.getReader();
     const parser = new SseParser();
@@ -649,12 +698,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
     const body = message.body();
     if (message.completed && body) return json(200, body);
-    const reason = message.error?.message;
+    // The transforms already scrubbed an upstream message (G18).
     return errorResponse(
       "upstream_error",
-      reason
-        ? sanitizeUpstreamMessage(reason, target.route, target.provider)
-        : "The model provider's response failed",
+      message.error?.message || "The model provider's response failed",
     );
   }
 
