@@ -1,6 +1,6 @@
 # Production readiness: fixes from the 2026-12-02 follow-up audit
 
-> Status: **PROPOSED.** Written from a read-only audit of `main` at `ab7c173`, after
+> Status: **APPROVED** by the owner on 2026-12-02, with every proposed decision. Written from a read-only audit of `main` at `ab7c173`, after
 > [BETA_READINESS_PLAN.md](BETA_READINESS_PLAN.md) Phase 1 merged (PR #56). Lint, typecheck,
 > tests, `pnpm audit` and `check-railway` pass. File and line references come from `ab7c173`;
 > re-check each one before editing.
@@ -254,7 +254,7 @@ Everything else in Phases 2–3 stays where it is.
 Each line is its own PR from `main`, linking this plan. Lines in the same group don't touch the
 same files and can go in parallel.
 
-1. This plan (status → APPROVED on the owner's yes).
+1. This plan.
 2. **R:** R16; R17 + R18; R19 + R20 + R21 — then the **CLI 0.4.0 release PR**
    (`t3/release-cli-0.4.0`, `release prepare minor`).
 3. **W/L:** W10 + W11 + W12; W8 (migration); L1 (after W8, which it links to); W4 (migration).
@@ -268,7 +268,7 @@ order (AGENTS.md §6).
 
 ## Decisions
 
-| # | Decision | Proposed |
+| # | Decision | Chosen (owner, 2026-12-02) |
 |---|---|---|
 | 1 | Free inference at beta launch | Off. The G group and promoted G items are done before it is switched on |
 | 2 | Non-stream inference | Always stream to the upstream and assemble in the gateway (G14), rather than reject `stream:false` (would break any client that uses it) |
