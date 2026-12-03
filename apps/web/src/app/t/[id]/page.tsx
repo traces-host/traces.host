@@ -24,7 +24,10 @@ import {
 } from "@/server/loaders";
 import { orNotFound } from "@/server/pages";
 
-/** Canonical traces up to this JSON size are embedded in the page; larger ones stream from /content. */
+/**
+ * Canonical traces up to this JSON size are embedded in the page; larger ones stream from
+ * /content. The owner's pending update is parsed (for its credit estimate) only up to it too.
+ */
 const INLINE_CONTENT_MAX_BYTES = 400_000;
 
 type Props = { params: Promise<{ id: string }> };
@@ -95,7 +98,9 @@ export default async function TracePage({ params }: Props) {
   const signedIn = Boolean(viewer);
   const published = detail.status === "published";
   // Publishing a waiting update of a published Traces Code trace earns credit for its new tokens.
-  // Only the update's content has its token counts, so it is read just for that owner.
+  // Only the update's content has its token counts, so it is read just for that owner, and only
+  // when it is small enough to embed: a larger one isn't parsed on every render, and the banner
+  // goes without the credit estimate (as when reading it fails).
   let pendingUsage: { inputTokens: number | null; outputTokens: number | null } | null = null;
   if (
     viewer &&
@@ -105,9 +110,12 @@ export default async function TracePage({ params }: Props) {
     detail.agent === CREDIT_AGENT
   ) {
     try {
-      const { usage } = (await (await getServices()).traces.getPendingContent(detail.id, viewer))
-        .content;
-      pendingUsage = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
+      const services = await getServices();
+      const pending = await services.traces.openPendingContent(detail.id, viewer);
+      if (pending.sizeBytes <= INLINE_CONTENT_MAX_BYTES) {
+        const { usage } = (await services.traces.getPendingContent(detail.id, viewer)).content;
+        pendingUsage = { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
+      }
     } catch (err) {
       reportError(err, {
         label: "[trace page] reading the pending update for its credit estimate failed",

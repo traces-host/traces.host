@@ -145,6 +145,8 @@ function convertOnce(key: string, convert: () => Promise<void>): Promise<void> {
 export interface ContentHandle {
   revision: number;
   contentSha256: string | null;
+  /** Size of the decompressed JSON (0 when unknown), to decide whether parsing it is cheap. */
+  sizeBytes: number;
   open(): Promise<StoredBlob>;
 }
 
@@ -258,6 +260,7 @@ export function createTraceService(
       trace,
       revision: trace.revision,
       contentSha256: trace.contentSha256,
+      sizeBytes: trace.sizeBytes,
       open: () => openStoredBlob(ctx, trace),
     };
   }
@@ -268,6 +271,7 @@ export function createTraceService(
     return {
       revision: row.revision,
       contentSha256: row.contentSha256,
+      sizeBytes: row.sizeBytes,
       open: () => openStoredBlob(ctx, row),
     };
   }
