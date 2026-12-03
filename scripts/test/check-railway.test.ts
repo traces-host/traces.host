@@ -6,6 +6,8 @@ import {
   checkProject,
   checkRailway,
   ENVIRONMENTS,
+  EXPECTED_BUCKETS,
+  EXPECTED_DATABASES,
   loadProject,
   type RepoFacts,
   readRepoFacts,
@@ -180,6 +182,41 @@ describe("check-railway", () => {
     expect(checkProject(def, facts())).toContain("service gateway: missing");
   });
 
+  it("declares both databases and the bucket in every environment", async () => {
+    for (const environment of ENVIRONMENTS) {
+      const names = (await compiled(environment)).resources!.flat().map((r) => r.address);
+      expect(names).toEqual(
+        expect.arrayContaining([
+          `database.${EXPECTED_DATABASES.app}`,
+          `database.${EXPECTED_DATABASES.errors}`,
+          `bucket.${EXPECTED_BUCKETS.app}`,
+        ]),
+      );
+    }
+  });
+
+  it("reports a missing database or bucket", async () => {
+    const def = await compiled();
+    const dropped = new Set(["errors-postgres", "traces-blobs"]);
+    def.resources = (def.resources ?? []).flat().filter((r) => !dropped.has(r.name));
+    expect(checkProject(def, facts())).toEqual([
+      "database errors-postgres: missing",
+      "bucket traces-blobs: missing",
+    ]);
+
+    // A service of the same name doesn't stand in for the database.
+    const renamed = await compiled();
+    renamed.resources = (renamed.resources ?? [])
+      .flat()
+      .filter((r) => r.name !== "Postgres")
+      .concat({
+        ...structuredClone(svc(renamed, "worker")),
+        name: "Postgres",
+        address: "service.Postgres",
+      });
+    expect(checkProject(renamed, facts())).toContain("database Postgres: missing");
+  });
+
   describe("backup service", () => {
     const FILLED = facts({
       privacyPage:
@@ -188,16 +225,23 @@ describe("check-railway", () => {
     });
 
     /** The committed project plus the backup service as the owner would switch it on. */
-    async function withBackup(schedule = "0 4 * * *"): Promise<ProjectDefinition> {
-      const def = await loadProject("production");
+    async function withBackup(
+      schedule = "0 4 * * *",
+      environment = "production",
+    ): Promise<ProjectDefinition> {
+      const def = await loadProject(environment);
       const all = (def.resources ?? []).flat();
-      const db = all.find((r) => r.type === "database");
-      const storage = all.find((r) => r.type === "bucket");
-      if (db?.type !== "database" || storage?.type !== "bucket") throw new Error("no db/bucket");
-      return structuredClone({
-        ...def,
-        resources: [...all, backupService(db as never, storage as never, schedule)],
-      });
+      const find = (type: string, name: string) => {
+        const found = all.find((r) => r.type === type && r.name === name);
+        if (!found) throw new Error(`no ${type} ${name}`);
+        return found as never;
+      };
+      const sources = {
+        db: find("database", EXPECTED_DATABASES.app),
+        errorsDb: find("database", EXPECTED_DATABASES.errors),
+        storage: find("bucket", EXPECTED_BUCKETS.app),
+      };
+      return structuredClone({ ...def, resources: [...all, backupService(sources, schedule)] });
     }
 
     it("is not declared until the owner sets the schedule", async () => {
@@ -208,11 +252,76 @@ describe("check-railway", () => {
     });
 
     it("passes as defined once switched on and the Privacy page states it", async () => {
+      for (const environment of ENVIRONMENTS) {
+        const def = await withBackup("0 4 * * *", environment);
+        const backup = svc(def, "backup");
+        expect(backup.deploy).toEqual({ cronSchedule: "0 4 * * *", restartPolicyType: "NEVER" });
+        expect(backup.source?.checkSuites).toBe(true);
+        expect(checkProject(def, FILLED)).toEqual([]);
+      }
+    });
+
+    it("backs up both databases and leaves the owner's values on Railway", async () => {
+      const env = svc(await withBackup(), "backup").variables!;
+      expect(env.DATABASE_URL).toEqual({
+        type: "reference",
+        resource: "database.Postgres",
+        output: "DATABASE_URL",
+      });
+      expect(env.ERRORS_DATABASE_URL).toEqual({
+        type: "reference",
+        resource: "database.errors-postgres",
+        output: "DATABASE_URL",
+      });
+      for (const key of [
+        "BACKUP_ALERT_WEBHOOK_URL",
+        "BACKUP_HEARTBEAT_URL",
+        "BACKUP_MAX_DELETE_PERCENT",
+      ]) {
+        expect(env[key]).toEqual({ type: "preserve" });
+      }
+      expect(env).not.toHaveProperty("BACKUP_FORCE_SYNC");
+    });
+
+    it("requires each reference to point at the right database or bucket", async () => {
       const def = await withBackup();
-      const backup = svc(def, "backup");
-      expect(backup.deploy).toEqual({ cronSchedule: "0 4 * * *", restartPolicyType: "NEVER" });
-      expect(backup.source?.checkSuites).toBe(true);
-      expect(checkProject(def, FILLED)).toEqual([]);
+      const env = svc(def, "backup").variables!;
+      // Swapped databases, a missing tracker dump and a bucket value from the wrong output.
+      env.DATABASE_URL = {
+        type: "reference",
+        resource: "database.errors-postgres",
+        output: "DATABASE_URL",
+      };
+      delete env.ERRORS_DATABASE_URL;
+      env.ENDPOINT = { type: "reference", resource: "bucket.traces-blobs", output: "REGION" };
+      expect(checkProject(def, FILLED)).toEqual([
+        "service backup: DATABASE_URL must reference DATABASE_URL of database.Postgres",
+        "service backup: ERRORS_DATABASE_URL must reference DATABASE_URL of database.errors-postgres",
+        "service backup: ENDPOINT must reference ENDPOINT of bucket.traces-blobs",
+      ]);
+    });
+
+    it("keeps the alert and heartbeat URLs and the delete limit preserved", async () => {
+      const def = await withBackup();
+      const env = svc(def, "backup").variables!;
+      env.BACKUP_ALERT_WEBHOOK_URL = { type: "literal", value: "https://hooks.example/abc" };
+      delete env.BACKUP_HEARTBEAT_URL;
+      env.BACKUP_MAX_DELETE_PERCENT = { type: "literal", value: "50" };
+      expect(checkProject(def, FILLED)).toEqual([
+        "service backup: BACKUP_ALERT_WEBHOOK_URL must be preserve()",
+        "service backup: BACKUP_HEARTBEAT_URL must be preserve()",
+        "service backup: BACKUP_MAX_DELETE_PERCENT must be preserve()",
+      ]);
+    });
+
+    it("refuses BACKUP_FORCE_SYNC in the file, preserved or literal", async () => {
+      for (const value of [{ type: "preserve" }, { type: "literal", value: "1" }] as const) {
+        const def = await withBackup();
+        svc(def, "backup").variables!.BACKUP_FORCE_SYNC = value;
+        expect(checkProject(def, FILLED)).toEqual([
+          "service backup: BACKUP_FORCE_SYNC is a one-off override; set it by hand, not in the file",
+        ]);
+      }
     });
 
     it("requires the Privacy page to state the provider and retention", async () => {
@@ -236,7 +345,7 @@ describe("check-railway", () => {
         "service backup: dockerfilePath ops/backup/Dockerfile does not exist",
         "service backup: watchPatterns must include /ops/backup/**",
         "service backup: OFFSITE_SECRET_ACCESS_KEY must be preserve()",
-        "service backup: BUCKET must reference the database or bucket",
+        "service backup: BUCKET must reference BUCKET of bucket.traces-blobs",
         "service.backup: OFFSITE_SECRET_ACCESS_KEY is a literal; use preserve() or a reference",
       ]);
     });

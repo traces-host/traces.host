@@ -52,14 +52,44 @@ export const BUILD_OUTPUTS: Record<string, string[]> = {
   errors: ["apps/errors/dist/index.js"],
 };
 
+/**
+ * Data stores every environment must declare. One left out of `.railway/railway.ts` is deleted on
+ * the next apply, with everything in it.
+ */
+export const EXPECTED_DATABASES = {
+  /** The app's tables and queue. */
+  app: "Postgres",
+  /** The error tracker's issues and events. */
+  errors: "errors-postgres",
+} as const;
+export const EXPECTED_BUCKETS = { app: "traces-blobs" } as const;
+
 /** The off-site backup cron job (ops/backup, docs/RUNBOOK.md), declared once its schedule is set. */
 export const BACKUP_SERVICE = "backup";
-const BACKUP_SECRETS = [
+/** Values the owner sets on Railway (docs/RUNBOOK.md); never literals in the file. */
+const BACKUP_PRESERVED = [
   "OFFSITE_BUCKET",
   "OFFSITE_ENDPOINT",
   "OFFSITE_ACCESS_KEY_ID",
   "OFFSITE_SECRET_ACCESS_KEY",
+  "BACKUP_ALERT_WEBHOOK_URL",
+  "BACKUP_HEARTBEAT_URL",
+  "BACKUP_MAX_DELETE_PERCENT",
 ];
+/** Variables of the backup job that reference a data store: `[resource address, output]`. */
+const BACKUP_REFERENCES: Record<string, readonly [string, string]> = {
+  DATABASE_URL: [`database.${EXPECTED_DATABASES.app}`, "DATABASE_URL"],
+  ERRORS_DATABASE_URL: [`database.${EXPECTED_DATABASES.errors}`, "DATABASE_URL"],
+  BUCKET: [`bucket.${EXPECTED_BUCKETS.app}`, "BUCKET"],
+  ACCESS_KEY_ID: [`bucket.${EXPECTED_BUCKETS.app}`, "ACCESS_KEY_ID"],
+  SECRET_ACCESS_KEY: [`bucket.${EXPECTED_BUCKETS.app}`, "SECRET_ACCESS_KEY"],
+  ENDPOINT: [`bucket.${EXPECTED_BUCKETS.app}`, "ENDPOINT"],
+};
+/**
+ * One-off overrides set by hand for a single run and then removed. Declared in the file, one
+ * would outlive that run (preserve()) or switch a safety check off for good (a literal).
+ */
+const BACKUP_MANUAL_ONLY = ["BACKUP_FORCE_SYNC"];
 /** Five cron fields; Railway schedules in UTC. */
 const CRON_RE = /^\s*([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s+([\d*,/-]+)\s*$/;
 
@@ -152,6 +182,14 @@ export function checkProject(
   for (const r of resources(def)) {
     if (seen.has(r.address)) problems.push(`${r.address}: declared twice`);
     seen.add(r.address);
+  }
+
+  const declared = new Set(resources(def).map((r) => `${r.type} ${r.name}`));
+  for (const name of Object.values(EXPECTED_DATABASES)) {
+    if (!declared.has(`database ${name}`)) problems.push(`database ${name}: missing`);
+  }
+  for (const name of Object.values(EXPECTED_BUCKETS)) {
+    if (!declared.has(`bucket ${name}`)) problems.push(`bucket ${name}: missing`);
   }
 
   for (const [name, expected] of Object.entries(EXPECTED_SERVICES)) {
@@ -294,14 +332,21 @@ function checkBackup(svc: ServiceNode, facts: RepoFacts): string[] {
   if (!svc.build?.watchPatterns?.includes("/ops/backup/**")) {
     problems.push(`${where}: watchPatterns must include /ops/backup/**`);
   }
-  for (const key of BACKUP_SECRETS) {
+  for (const key of BACKUP_PRESERVED) {
     if (svc.variables?.[key]?.type !== "preserve") {
       problems.push(`${where}: ${key} must be preserve()`);
     }
   }
-  for (const key of ["DATABASE_URL", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "ENDPOINT"]) {
-    if (svc.variables?.[key]?.type !== "reference") {
-      problems.push(`${where}: ${key} must reference the database or bucket`);
+  // Both databases and the bucket, each by reference so rotated credentials propagate.
+  for (const [key, [resource, output]] of Object.entries(BACKUP_REFERENCES)) {
+    const value = svc.variables?.[key];
+    if (value?.type !== "reference" || value.resource !== resource || value.output !== output) {
+      problems.push(`${where}: ${key} must reference ${output} of ${resource}`);
+    }
+  }
+  for (const key of BACKUP_MANUAL_ONLY) {
+    if (svc.variables?.[key]) {
+      problems.push(`${where}: ${key} is a one-off override; set it by hand, not in the file`);
     }
   }
   // Running backups the Privacy page doesn't mention would make it wrong (AGENTS.md §8).

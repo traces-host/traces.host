@@ -13,7 +13,7 @@ CLI creates or updates an environment to match that file.
 | `Postgres` | Railway Postgres               | app tables, search indexes, pg-boss queue (`pgboss` schema)   |
 | `errors-postgres` | Railway Postgres        | the error tracker's issues and events only                    |
 | `traces-blobs` | Railway Bucket (S3-compatible) | uploaded traces, revisions, export zips                   |
-| `backup`   | this repo, `ops/backup/Dockerfile`, cron | off-site copy of Postgres and the bucket ([RUNBOOK.md](RUNBOOK.md)); declared once `BACKUP_CRON_SCHEDULE` is set |
+| `backup`   | this repo, `ops/backup/Dockerfile`, cron | off-site copy of both Postgres databases and the bucket ([RUNBOOK.md](RUNBOOK.md)); declared once `BACKUP_CRON_SCHEDULE` is set |
 
 Redaction runs only in the CLI, on the user's machine. Neither service redacts uploads or loads a
 model. Environments created before that change still have a `worker-models` volume and the
@@ -131,6 +131,7 @@ backups and secret rotation are in [RUNBOOK.md](RUNBOOK.md).
 | `ERRORS_OAUTH_REDIRECT_URI`                                          | web                  | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}/oauth/callback` |
 | `ERRORS_PUBLIC_URL`, `TRACES_URL`                                    | errors               | `https://${{errors.RAILWAY_PUBLIC_DOMAIN}}`, `https://${{web.RAILWAY_PUBLIC_DOMAIN}}` |
 | `DATABASE_URL`, `PORT`                                               | errors               | `${{errors-postgres.DATABASE_URL}}`, `8080` |
+| `DATABASE_URL`, `ERRORS_DATABASE_URL`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT` | backup (once declared) | `${{Postgres.DATABASE_URL}}`, `${{errors-postgres.DATABASE_URL}}`, `${{traces-blobs.*}}` |
 
 To change one of these, edit the file and apply it. Full lists with comments:
 [`apps/web/.env.example`](../apps/web/.env.example), [`apps/worker/.env.example`](../apps/worker/.env.example),
@@ -160,6 +161,7 @@ Railway, and apply leaves it alone.
 | `ERRORS_ALERT_WEBHOOK_URL`          | errors  | no; unset → no alerts                      |
 | `ERRORS_EVENT_RETENTION_DAYS`       | errors  | no; unset → every event is kept (owner value) |
 | `OFFSITE_BUCKET`, `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY_ID`, `OFFSITE_SECRET_ACCESS_KEY` | backup | yes, once the `backup` service is declared ([RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)); `OFFSITE_REGION`, `OFFSITE_PROVIDER`, `OFFSITE_FORCE_PATH_STYLE` are optional |
+| `BACKUP_ALERT_WEBHOOK_URL`, `BACKUP_HEARTBEAT_URL`, `BACKUP_MAX_DELETE_PERCENT` | backup | no; unset → no failure alert, no heartbeat, a 5% delete limit (owner values, [RUNBOOK.md](RUNBOOK.md#setting-up-the-off-site-backup)). `BACKUP_FORCE_SYNC` is not in the file: set it by hand for one run, then remove it |
 
 Set a secret without it landing in shell history (paste the value, then Ctrl-D):
 

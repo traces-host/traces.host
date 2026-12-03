@@ -1,11 +1,16 @@
 // Railway infrastructure for traces.host: one file for every environment (staging, production).
 //
-//   railway config plan --environment staging    # preview, changes nothing
-//   railway config apply --environment staging   # create/update to match this file
+//   node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
+//   node scripts/railway-apply.mjs --environment staging             # apply the pinned plan
+//
+// Apply only through scripts/railway-apply.mjs (AGENTS.md §9), never a bare
+// `railway config apply`: it plans from a clean `origin/main`, refuses risky changes (a bucket,
+// database or volume created or destroyed) unless each is named with `--allow`, and applies
+// exactly the plan it checked.
 //
 // This file owns the whole environment: a resource left out of it is deleted on apply.
 // Secrets and per-environment values are preserve()d — set them once with
-// `railway variable set` and they stay on Railway, out of source. See docs/DEPLOY.md.
+// `railway variable set --stdin` and they stay on Railway, out of source. See docs/DEPLOY.md.
 import {
   bucket,
   defineRailway,
@@ -69,15 +74,21 @@ const RESTART = "ALWAYS";
  */
 export const BACKUP_CRON_SCHEDULE: string | undefined = undefined;
 
+/** What the backup job copies off-site. */
+export interface BackupSources {
+  /** The app's database (`Postgres`). */
+  db: ReturnType<typeof postgres>;
+  /** The error tracker's database (`errors-postgres`). */
+  errorsDb: ReturnType<typeof postgres>;
+  /** The app bucket. */
+  storage: ReturnType<typeof bucket>;
+}
+
 /**
- * Off-site backup job (ops/backup, docs/RUNBOOK.md): dumps Postgres and syncs the bucket to a
- * bucket outside Railway, then exits. Exported for scripts/check-railway.ts.
+ * Off-site backup job (ops/backup, docs/RUNBOOK.md): dumps both Postgres databases and syncs the
+ * bucket to a bucket outside Railway, then exits. Exported for scripts/check-railway.ts.
  */
-export function backupService(
-  db: ReturnType<typeof postgres>,
-  storage: ReturnType<typeof bucket>,
-  schedule: string,
-) {
+export function backupService({ db, errorsDb, storage }: BackupSources, schedule: string) {
   return service("backup", {
     source: github(REPO, SOURCE),
     build: {
@@ -89,6 +100,9 @@ export function backupService(
     deploy: { cronSchedule: schedule, restartPolicyType: "NEVER" },
     env: {
       DATABASE_URL: ref(db, "DATABASE_URL"),
+      // Error reports are backed up too, so they are kept as long as the off-site copies: the
+      // Privacy page's backup retention must cover them (AGENTS.md §8).
+      ERRORS_DATABASE_URL: ref(errorsDb, "DATABASE_URL"),
       BUCKET: ref(storage, "BUCKET"),
       ACCESS_KEY_ID: ref(storage, "ACCESS_KEY_ID"),
       SECRET_ACCESS_KEY: ref(storage, "SECRET_ACCESS_KEY"),
@@ -102,6 +116,12 @@ export function backupService(
       OFFSITE_REGION: preserve(),
       OFFSITE_PROVIDER: preserve(),
       OFFSITE_FORCE_PATH_STYLE: preserve(),
+      // Owner values (docs/RUNBOOK.md): unset alert webhook → a failed run alerts no one; unset
+      // heartbeat → nothing notices runs that stop; unset delete limit → 5%. BACKUP_FORCE_SYNC
+      // is left out on purpose: it is a one-off override, set by hand for one run and removed.
+      BACKUP_ALERT_WEBHOOK_URL: preserve(),
+      BACKUP_HEARTBEAT_URL: preserve(),
+      BACKUP_MAX_DELETE_PERCENT: preserve(),
     },
   });
 }
@@ -274,7 +294,9 @@ export default defineRailway(() => {
       gateway,
       errorsDb,
       errors,
-      ...(BACKUP_CRON_SCHEDULE ? [backupService(db, storage, BACKUP_CRON_SCHEDULE)] : []),
+      ...(BACKUP_CRON_SCHEDULE
+        ? [backupService({ db, errorsDb, storage }, BACKUP_CRON_SCHEDULE)]
+        : []),
     ],
   });
 });
