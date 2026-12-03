@@ -1,6 +1,6 @@
 # Production readiness: fixes from the 2026-12-02 follow-up audit
 
-> Status: **APPROVED** by the owner on 2026-12-02, with every proposed decision. Written from a read-only audit of `main` at `ab7c173`, after
+> Status: **IN PROGRESS.** Approved by the owner on 2026-12-02 with every proposed decision; implementation PRs #59–#66 and later are open (each links its section). Written from a read-only audit of `main` at `ab7c173`, after
 > [BETA_READINESS_PLAN.md](BETA_READINESS_PLAN.md) Phase 1 merged (PR #56). Lint, typecheck,
 > tests, `pnpm audit` and `check-railway` pass. File and line references come from `ab7c173`;
 > re-check each one before editing.
@@ -275,8 +275,29 @@ order (AGENTS.md §6).
 | 3 | Redactor version for R16–R21 | Stay `redact@0.3.0`: never published, so no trace in the wild carries it |
 | 4 | Security channel | GitHub private vulnerability reporting now; an email later if the owner wants one |
 | 5 | Leak takedown without an account | W8's anonymous report button, promoted to this round |
+| 6 | Backups (Railway schedules need Pro; no third-party storage account) | Our own long-running `backup` service on a dedicated Railway volume: daily dumps of both databases with an automatic restore check, a mirror of the bucket, rotation, SSH-able for restores. `OFFSITE_*` stays an optional second copy against losing the whole project |
+| 7 | Owner values | Approved as proposed (table below), 2026-12-02 |
 
 ## Owner values
+
+Approved 2026-12-02:
+
+| Value | Setting |
+|---|---|
+| `IP_RATE_LIMITS.search`, `.collectionSearch` | burst 30, then 30/min per IP |
+| `IP_RATE_LIMITS.content` | burst 120, then 2/s, plus 1 token per MiB stored |
+| `IP_RATE_LIMITS.convert` | 20 per hour per IP |
+| `RATE_LIMITS.traceRewrite` | 60 per hour per user |
+| `MAX_SYNC_PARSE_BYTES` | 64 MiB |
+| DB timeouts, web | statement 15 s, lock 5 s, idle in transaction 30 s, pool wait 10 s |
+| DB timeouts, gateway | statement 5 s, lock 2 s, idle in transaction 15 s, pool wait 5 s |
+| DB timeouts, worker | statement 10 min, lock 30 s, idle in transaction 5 min, pool wait 60 s |
+| `ERRORS_EVENT_RETENTION_DAYS` | 30 (set in production 2026-12-02) |
+| `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | 20; no muted services |
+| `BACKUP_CRON_SCHEDULE` | `0 9 * * *` (daily 09:00 UTC) |
+| `ERRORS_ALERT_WEBHOOK_URL` | Later (owner) |
+
+Earlier list, for reference:
 
 Unchanged from BETA_READINESS_PLAN [§ Values the owner sets](BETA_READINESS_PLAN.md#values-the-owner-sets),
 plus:
