@@ -32,6 +32,8 @@ export interface RedactionSetupOptions {
   downloadNer?: boolean;
   /** Ask again even if this strength's download was declined before (`upload --publish`). */
   askEvenIfDeclined?: boolean;
+  /** --allow-partial-ner: publishing a trace flagged `ner_budget_exceeded` is allowed. */
+  allowPartialNer?: boolean;
   /** Fetch the GitHub username from /me (network). Otherwise use the cached one. */
   fetchGithub: boolean;
   /** A /me response the caller already fetched (used instead of fetching it again). */
@@ -101,6 +103,7 @@ export async function setupRedaction(
     nerStatus: declined && loaded.status === "not-downloaded" ? "declined" : loaded.status,
     nerOptOut,
     strength,
+    allowPartialNer: opts.allowPartialNer,
   });
 }
 

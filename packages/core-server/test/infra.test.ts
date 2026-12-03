@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -38,7 +38,14 @@ import {
   type TestContext,
   uploadTrace,
 } from "../src/testing.js";
-import { DecompressedTooLargeError, gunzipGuarded, gunzipLimited } from "../src/util/gzip.js";
+import {
+  DecompressedTooLargeError,
+  encodeJsonGz,
+  gunzipGuarded,
+  gunzipLimited,
+  gzipJson,
+  sha256Hex,
+} from "../src/util/gzip.js";
 import { createSemaphore } from "../src/util/semaphore.js";
 
 describe("cleanup", () => {
@@ -401,6 +408,72 @@ describe("misc", () => {
     });
     expect(c.service.appUrl).toBe("https://traces.host");
     expect(c.service.limits.maxUploadBytes).toBe(50 * 1024 * 1024);
+  });
+
+  it("caps in-request parses at 64 MiB unless MAX_SYNC_PARSE_BYTES says otherwise", () => {
+    // Owner value (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values).
+    const env = {
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+      APP_URL: "https://traces.host",
+    };
+    expect(loadConfig(env).service.limits.maxSyncParseBytes).toBe(64 * 1024 * 1024);
+    expect(
+      loadConfig({ ...env, MAX_SYNC_PARSE_BYTES: "1048576" }).service.limits.maxSyncParseBytes,
+    ).toBe(1024 * 1024);
+  });
+
+  it("config keeps today's worker concurrency and limits unless overridden (§C5)", () => {
+    const base = {
+      DATABASE_URL: "postgres://x",
+      BUCKET: "b",
+      ACCESS_KEY_ID: "a",
+      SECRET_ACCESS_KEY: "s",
+      APP_URL: "https://traces.host",
+    };
+    const today = loadConfig(base);
+    expect(today.workerConcurrency).toBe(2);
+    expect(today.worker).toEqual({ processConcurrency: 2, exportConcurrency: 1 });
+    expect(today.service.limits.maxDecompressedBytes).toBe(200 * 1024 * 1024);
+
+    expect(loadConfig({ ...base, WORKER_CONCURRENCY: "5" }).worker).toEqual({
+      processConcurrency: 5,
+      exportConcurrency: 2,
+    });
+    const tuned = loadConfig({
+      ...base,
+      WORKER_CONCURRENCY: "4",
+      WORKER_PROCESS_CONCURRENCY: "1",
+      WORKER_EXPORT_CONCURRENCY: "1",
+      MAX_DECOMPRESSED_BYTES: "1048576",
+      MAX_SYNC_PARSE_BYTES: "2048",
+    });
+    expect(tuned.worker).toEqual({ processConcurrency: 1, exportConcurrency: 1 });
+    expect(tuned.service.limits.maxDecompressedBytes).toBe(1024 * 1024);
+    expect(tuned.service.limits.maxSyncParseBytes).toBe(2048);
+    expect(() => loadConfig({ ...base, WORKER_PROCESS_CONCURRENCY: "0" })).toThrow(
+      /WORKER_PROCESS_CONCURRENCY/,
+    );
+    expect(() => loadConfig({ ...base, MAX_DECOMPRESSED_BYTES: "lots" })).toThrow(
+      /MAX_DECOMPRESSED_BYTES/,
+    );
+  });
+
+  it("encodes JSON blobs off the event loop, hashing the raw bytes (§C5)", async () => {
+    const value = { title: "naïve café ☕", n: [1, 2, 3], nested: { s: "x".repeat(10_000) } };
+    const json = JSON.stringify(value);
+    const enc = await encodeJsonGz(value);
+    // Same hash and size as hashing the JSON string, so stored contentSha256 values still match.
+    expect(enc.sha256).toBe(sha256Hex(json));
+    expect(enc.jsonBytes).toBe(Buffer.byteLength(json, "utf8"));
+    expect(enc).not.toHaveProperty("json");
+    expect(gunzipSync(enc.gz).toString("utf8")).toBe(json);
+    // The sync variant (small download conversions) produces the same bytes.
+    const sync = gzipJson(value);
+    expect(sync.jsonBytes).toBe(enc.jsonBytes);
+    expect(gunzipSync(sync.gz).toString("utf8")).toBe(json);
   });
 
   it("config requires a public APP_URL on Railway (§I11)", () => {

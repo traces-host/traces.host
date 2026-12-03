@@ -51,6 +51,23 @@ describe("migration session settings", () => {
       idle_in_transaction_session_timeout: 0,
     });
   });
+
+  it("ignores the services' DB_* timeouts and profile defaults", () => {
+    // Web runs the migration in its pre-deploy step with web's environment.
+    const webEnv = {
+      DB_STATEMENT_TIMEOUT_MS: "15000",
+      DB_LOCK_TIMEOUT_MS: "1",
+      DB_IDLE_IN_TX_TIMEOUT_MS: "30000",
+      DB_QUEUE_TIMEOUT_SEC: "10",
+    };
+    expect(migrationConnection(migrationLockTimeoutMs(webEnv))).toEqual(
+      migrationConnection(DEFAULT_MIGRATION_LOCK_TIMEOUT_MS),
+    );
+    // The script builds its own postgres-js client from migrationConnection, never from a profile.
+    const script = readFileSync(new URL("../scripts/migrate.ts", import.meta.url), "utf8");
+    expect(script).toContain("connection: safety.migrationConnection(lockTimeoutMs)");
+    expect(script).not.toMatch(/dbProfileOptions|DB_PROFILES|createDb|DB_[A-Z_]+_TIMEOUT/);
+  });
 });
 
 describe("lock timeout retries", () => {

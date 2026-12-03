@@ -16,6 +16,7 @@ import {
   INSTALL_CLI_COMMAND,
   isNerRequiredError,
   isUnchanged,
+  nerPartial,
   nerRequiredForm,
   progressMessage,
   resultMessage,
@@ -209,7 +210,8 @@ export const make = Effect.fn("TracesUpload.make")(function* (input: {
       if (sameAsBefore) return yield* sameAsBefore
 
       // 4b. Publishing needs the name detector unless the user explicitly publishes without it: download it and
-      // redact again, redact again with `ner: false`, or upload a private draft instead.
+      // redact again, redact again with `ner: false`, or upload a private draft instead. When it ran but the
+      // session had more text than it scans, publish anyway (redact again with `allowPartialNer`) or a draft.
       let ready = prepared
       if (publish && prepared.nerRequiredForPublish) {
         const status = yield* TracesCore.promise(() => cli.request("redaction.status", {}))
@@ -252,7 +254,9 @@ export const make = Effect.fn("TracesUpload.make")(function* (input: {
               "prepare",
               answer.choice === "without"
                 ? { session: `traces-code:${job.root}`, ner: false }
-                : { session: `traces-code:${job.root}` },
+                : answer.choice === "partial"
+                  ? { session: `traces-code:${job.root}`, allowPartialNer: true }
+                  : { session: `traces-code:${job.root}` },
               { signal, onProgress: progress },
             ),
           )
@@ -262,7 +266,12 @@ export const make = Effect.fn("TracesUpload.make")(function* (input: {
           if (again.blocked) return yield* toast(blockedMessage(again), "error", resultDuration)
           if (again.nerRequiredForPublish)
             return yield* Effect.fail(
-              new Stopped("Not published: name detection still didn't run. Upload a private draft instead.", "warning"),
+              new Stopped(
+                nerPartial(again)
+                  ? "Not published: the session still has more text than the name detector scans. Upload a private draft instead."
+                  : "Not published: name detection still didn't run. Upload a private draft instead.",
+                "warning",
+              ),
             )
           ready = again
         }

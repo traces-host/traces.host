@@ -1,0 +1,18 @@
+{
+  "cliVersion": "5.77.1",
+  "environmentId": "env-fixture",
+  "configEtag": "etag-fixture",
+  "sourceTree": "0000000000000000000000000000000000000000",
+  "changeSetHash": "hash-fixture",
+  "destructive": true,
+  "changeSet": {
+    "changes": [
+      {
+        "kind": "update",
+        "summary": "Update volume pg-data",
+        "destructive": true
+      }
+    ]
+  },
+  "diff": "Plan: 0 to add, 1 to change, 0 to destroy\n  ~ Update volume pg-data\n"
+}

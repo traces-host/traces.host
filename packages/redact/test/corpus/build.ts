@@ -93,8 +93,11 @@ export function buildRecallCorpus(
   for (let i = 0; i < copies.file; i++)
     for (const f of filePlants(r)) files.push({ ...f, id: files.length });
 
-  // Shuffle and distribute across traces of ~40 plants each.
-  const order = plants.map((p) => p.id).sort(() => r.next() - 0.5);
+  // Shuffle and distribute across traces of ~40 plants each; title plants get a trace each.
+  const order = plants
+    .filter((p) => !p.title)
+    .map((p) => p.id)
+    .sort(() => r.next() - 0.5);
   const traces: Trace[] = [];
   const perTrace = 40;
   let callN = 0;
@@ -200,6 +203,27 @@ export function buildRecallCorpus(
         parserVersion: "parsers@test",
         messages,
         startedAt: "2026-11-20T10:00:00Z",
+      }),
+    );
+  }
+  for (const p of plants) {
+    if (!p.title) continue;
+    const prompt = p.title === "derived" ? p.text : "Look into the retry test.";
+    traces.push(
+      buildTrace({
+        agent: "claude-code",
+        agentVersion: "2.3.1",
+        parserVersion: "parsers@test",
+        title: p.title === "set" ? p.text : undefined,
+        messages: [
+          { role: "user", content: [{ type: "text", text: prompt }] },
+          {
+            role: "assistant",
+            model: "claude-opus-4-5",
+            usage: null,
+            content: [{ type: "text", text: "On it." }],
+          },
+        ],
       }),
     );
   }

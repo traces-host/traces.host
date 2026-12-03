@@ -43,6 +43,8 @@ export interface UploadOptions {
   ner: boolean;
   /** Download missing NER models without asking (accepts the download under --yes). */
   downloadNer?: boolean;
+  /** Publish traces flagged `ner_budget_exceeded` anyway (--allow-partial-ner). */
+  allowPartialNer?: boolean;
   strength?: Strength;
   json?: boolean;
   force?: boolean;
@@ -52,7 +54,8 @@ export interface UploadOptions {
 
 interface Outcome {
   session: string;
-  status: "uploaded" | "blocked" | "unchanged" | "failed";
+  /** `refused`: not published because it needs name detection it didn't get (see `message`). */
+  status: "uploaded" | "blocked" | "unchanged" | "failed" | "refused";
   traceId?: string;
   traceStatus?: string;
   url?: string;
@@ -186,6 +189,7 @@ export async function runUpload(
     strength: opts.strength,
     allowDownloadPrompt: !opts.yes && !opts.json,
     downloadNer: opts.downloadNer,
+    allowPartialNer: opts.allowPartialNer,
     askEvenIfDeclined: Boolean(opts.publish),
     fetchGithub: true,
     me,
@@ -248,9 +252,20 @@ export async function runUpload(
   }
 
   // Publishing without name detection is refused unless the user turned it off on purpose
-  // (uploadPrepared enforces it too); say so before the Terms and the CC0 confirmation.
-  const withoutNer = opts.publish ? ready.find((p) => nerRequiredForPublish(p)) : undefined;
-  if (withoutNer) throw new NerRequiredForPublishError(withoutNer);
+  // (uploadPrepared enforces it too); say so before the Terms and the CC0 confirmation. When only
+  // some traces of a batch are refused, the others still upload
+  // (docs/plans/PRODUCTION_READINESS_PLAN.md §R20); when all are, it's the command's error.
+  if (opts.publish) {
+    const refused = ready.filter((p) => nerRequiredForPublish(p));
+    if (refused.length > 0 && refused.length === ready.length && outcomes.length === 0)
+      throw new NerRequiredForPublishError(refused[0]!);
+    for (const p of refused) {
+      const message = new NerRequiredForPublishError(p).message;
+      if (!opts.json) process.stderr.write(`${err.yellow("not published:")} ${message}\n`);
+      outcomes.push({ session: p.sessionKey, status: "refused", message });
+      ready.splice(ready.indexOf(p), 1);
+    }
+  }
   if (ready.length > 0 && opts.publish) await ensureTermsForPublish(ctx, me, opts.yes, opts.json);
   if (ready.length > 0 && opts.publish && !opts.yes) {
     if (!isInteractive())
@@ -351,5 +366,5 @@ export async function runUpload(
     }
   }
   if (outcomes.length === 0) warn("Nothing to upload.");
-  return outcomes.some((o) => o.status === "failed" || o.status === "blocked") ? 1 : 0;
+  return outcomes.some((o) => ["failed", "blocked", "refused"].includes(o.status)) ? 1 : 0;
 }
