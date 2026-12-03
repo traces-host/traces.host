@@ -1,6 +1,6 @@
 # Production readiness: fixes from the 2026-12-02 follow-up audit
 
-> Status: **IN PROGRESS.** Approved by the owner on 2026-12-02 with every proposed decision; implementation PRs #59–#66 and later are open (each links its section). Written from a read-only audit of `main` at `ab7c173`, after
+> Status: **IN PROGRESS (owner release steps).** Approved by the owner on 2026-12-02 with every proposed decision. On 2026-12-03, at the owner's request, every runbook PR from #58 to #87 was merged in runbook order, plus #89 and #94; production config was applied and the first backup ran (see "Merge record" below). Left: the CLI 0.4.0 release approval, then #88 and #90. Written from a read-only audit of `main` at `ab7c173`, after
 > [BETA_READINESS_PLAN.md](BETA_READINESS_PLAN.md) Phase 1 merged (PR #56). Lint, typecheck,
 > tests, `pnpm audit` and `check-railway` pass. File and line references come from `ab7c173`;
 > re-check each one before editing.
@@ -287,6 +287,26 @@ idempotence flake #59 fixes; rerun the job, or rebase once #59 is in.
 | 9 | After npm `latest` = 0.4.0: **#88** minimum versions (draft until then), then `node scripts/railway-apply.mjs` | Then **#90 Traces Code 0.2.0** (stacked on #88; release workflow waits for approval). `MIN_AGENT_VERSION` stays: 0.1.1 is safe against CLI 0.4.0 |
 | 10 | #70 → #77 → #78 → #80 → #82 → #85 gateway (migration) | #85 fixes the independent review's findings. Before switching inference on; rebase/regenerate migration after step 7 |
 
+
+### Merge record (2026-12-03)
+
+- Merged in runbook order with merge commits. Each PR that conflicted with `main` got `main` (or
+  the PR before it) merged into its branch, re-ran CI, and merged only on green. A local dry run
+  of all 33 PRs went first and passed lint, typecheck, tests, `check-railway` and `db:generate`.
+- Migrations were regenerated in merge order, each one byte-identical to the PR's SQL: `0011_blob_delete_outbox` (#67),
+  `0012_anonymous_reports` (#72), `0013_collection_invitations` (#74),
+  `0014_gateway_usage_request_id` (#80).
+- `railway-apply` (production) made four changes, each passed with an explicit `--allow`, because the
+  guard can't parse this CLI's plan format (follow-up below):
+  - `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR=20`;
+  - wait-for-CI (`checkSuites`) on `errors`;
+  - created the `backup` service and `backup-volume`.
+- All services deployed `main` and `/api/health` returns `{"ok":true}`.
+- Follow-ups:
+  - the apply guard classifies none of the real plan's changes, even a plain variable set, so its
+    fixtures need refreshing from real `railway config plan --out` output;
+  - Dependabot PRs #91–#93 (#93 is TypeScript 7, a major bump).
+
 ## Decisions
 
 | # | Decision | Chosen (owner, 2026-12-02) |
@@ -352,12 +372,18 @@ plus:
 
 Before inviting users, outside the repo:
 
-1. **Backups (most urgent: production has none).** Either upgrade the workspace to Railway Pro
+1. ~~**Backups.**~~ **Done 2026-12-03:** the `backup` service and `backup-volume` were created
+   by `railway-apply` (#83), its tracker key is set, and the first run
+   (`traces-backup-now`) dumped and restore-checked both databases and mirrored the bucket. Still
+   yours: a restore drill (`docs/RUNBOOK.md`), and `OFFSITE_*` if you want a copy outside Railway.
+   Was: **Backups (most urgent: production has none).** Either upgrade the workspace to Railway Pro
    and turn on daily + weekly schedules for both databases (and optionally PITR), or, on the
    current plan, rely on the off-site job: create the off-site bucket (versioning on), set
    `OFFSITE_*`, pick `BACKUP_CRON_SCHEDULE`, run it once and `ops/backup/verify.mjs`. Doing both
    is best. Then one restore drill (`docs/RUNBOOK.md`).
-2. **Clerk webhook (before merging #68).** In the Clerk dashboard (production instance) add an
+2. ~~**Clerk webhook.**~~ **Done 2026-12-03:** the owner created the endpoint and
+   `CLERK_WEBHOOK_SIGNING_SECRET` is set on production web (checked present, never printed). Still
+   worth sending a test event from Clerk. Was: **Clerk webhook (before merging #68).** In the Clerk dashboard (production instance) add an
    endpoint `https://traces.host/api/webhooks/clerk` subscribed to `user.created`,
    `user.updated`, `user.deleted`; set its signing secret on web with
    `railway variable set CLERK_WEBHOOK_SIGNING_SECRET --stdin --service web --environment production`.
@@ -375,5 +401,8 @@ Before inviting users, outside the repo:
 5. DMCA designated agent registration (then fill `DMCA_AGENT` from #73).
 6. Check on staging, with Railway's edge in front, that `X-Forwarded-For` is appended (not passed
    through from the client); the IP limits depend on it (`http.ts:185-197`).
-7. Merge the CLI 0.4.0 release PR and approve the `release` environment; confirm npm `latest`.
+7. #87 is merged and the "Release CLI" run is **waiting for your approval** of the `release`
+   environment (set up npm trusted publishing first). After npm `latest` shows 0.4.0, merge #88,
+   run `node scripts/railway-apply.mjs --environment production`, then merge #90 and approve its
+   release run.
 8. Keep inference off until the G group ships; confirm today's `enabled` flag.
