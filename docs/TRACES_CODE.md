@@ -130,7 +130,7 @@ Traces Code never uploads anything by itself. To share the session you're in, ru
 - **`/traces upload`** uploads it as a private draft that only you can see.
 - **`/traces publish`** publishes it under CC0-1.0, which is what earns credit.
 
-Both run the [`traces` CLI](CLI.md) installed on your computer, which redacts the session there before anything is sent. Install it once (it needs Node.js 22.13 or newer):
+Both run the [`traces` CLI](CLI.md) installed on your computer, which redacts the session there before anything is sent. Install it once (it needs Node.js 22.13 or newer; Traces Code needs CLI 0.4.0 or newer and tells you to update an older one):
 
 ```sh
 npm install -g @traces-host/cli
