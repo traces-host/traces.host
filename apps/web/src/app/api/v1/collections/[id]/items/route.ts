@@ -22,7 +22,8 @@ export const POST = route<P>(async (req, { params }) => {
 export const PUT = route<P>(async (req, { params }) => {
   const { id } = await params;
   const { viewer } = await requireUser(req);
-  const { traceIds } = await parseBody(req, ReorderCollectionRequest);
+  // Up to 10,000 trace ids.
+  const { traceIds } = await parseBody(req, ReorderCollectionRequest, { maxBytes: 1024 * 1024 });
   const services = await getServices();
   await services.collections.reorder(id, viewer, traceIds);
   return noContent();

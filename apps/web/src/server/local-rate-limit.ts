@@ -16,7 +16,8 @@ export class LocalTokenBuckets {
 
   constructor(
     private readonly maxKeys = 10_000,
-    private readonly nowMs: () => number = Date.now,
+    // Looked up on each call, so a faked Date (tests) reaches the shared instance too.
+    private readonly nowMs: () => number = () => Date.now(),
   ) {}
 
   /**

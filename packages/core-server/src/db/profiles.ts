@@ -1,19 +1,21 @@
 /**
  * Per-service database session settings (docs/plans/BETA_READINESS_PLAN.md C1).
  *
- * Web and the gateway answer people, so their statements and lock waits should stay short; the
- * worker runs long jobs and needs far longer statement timeouts; every service should bound
- * idle-in-transaction time and how long a query waits for a pool connection. The values are the
- * owner's to pick, so none is set in code: each comes from the service's own environment, and
- * unset means today's behaviour (no timeout).
+ * Web and the gateway answer people, so their statements and lock waits stay short; the worker
+ * runs long jobs and gets far longer statement timeouts; every service bounds idle-in-transaction
+ * time and how long a query waits for a pool connection. The defaults below are the owner's
+ * values (2026-12-02, docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values). A variable in the
+ * service's own environment overrides its default; 0 turns that timeout off.
  *
  *   DB_STATEMENT_TIMEOUT_MS      statement_timeout                    (ms, 0 = none)
  *   DB_LOCK_TIMEOUT_MS           lock_timeout                         (ms, 0 = none)
  *   DB_IDLE_IN_TX_TIMEOUT_MS     idle_in_transaction_session_timeout  (ms, 0 = none)
  *   DB_QUEUE_TIMEOUT_SEC         postgres-js queue_timeout            (s, 0 = wait forever)
  *
+ * They are startup parameters on each service's postgres-js pool only. pg-boss's own `pg` pool
+ * (worker and web's send-only queue) and the worker's health-check connection don't get them.
  * Web runs `scripts/migrate.ts` in its pre-deploy step with the same environment; the script
- * doesn't read these and sets its own session values.
+ * doesn't read these and sets its own session values (no statement or idle-in-transaction limit).
  */
 import type { CreateDbOptions, DbTimeouts } from "./client.js";
 
@@ -22,17 +24,38 @@ export type DbProfileName = "web" | "gateway" | "worker";
 export interface DbProfile {
   /** `application_name`, so each service's sessions are told apart in `pg_stat_activity`. */
   applicationName: string;
-  /**
-   * Starting values used when the matching variable is unset. Empty today (no timeouts) until the
-   * owner picks values; the environment always wins.
-   */
+  /** Values used when the matching variable is unset; the environment always wins. */
   defaults: DbTimeouts;
 }
 
 export const DB_PROFILES: Readonly<Record<DbProfileName, DbProfile>> = {
-  web: { applicationName: "traces-host-web", defaults: {} },
-  gateway: { applicationName: "traces-host-gateway", defaults: {} },
-  worker: { applicationName: "traces-host-worker", defaults: {} },
+  web: {
+    applicationName: "traces-host-web",
+    defaults: {
+      statementTimeoutMs: 15_000,
+      lockTimeoutMs: 5_000,
+      idleInTxTimeoutMs: 30_000,
+      queueTimeoutSec: 10,
+    },
+  },
+  gateway: {
+    applicationName: "traces-host-gateway",
+    defaults: {
+      statementTimeoutMs: 5_000,
+      lockTimeoutMs: 2_000,
+      idleInTxTimeoutMs: 15_000,
+      queueTimeoutSec: 5,
+    },
+  },
+  worker: {
+    applicationName: "traces-host-worker",
+    defaults: {
+      statementTimeoutMs: 10 * 60_000,
+      lockTimeoutMs: 30_000,
+      idleInTxTimeoutMs: 5 * 60_000,
+      queueTimeoutSec: 60,
+    },
+  },
 };
 
 /** Environment variable for each timeout, shared by every service (each has its own env). */

@@ -141,25 +141,70 @@ export function retryAfterMs(value: string | null, nowMs: number): number | null
   return Number.isNaN(t) ? null : Math.max(0, t - nowMs);
 }
 
+export interface UpstreamError {
+  /** `error.type` (Anthropic and OpenAI envelopes). */
+  type: string | null;
+  /** `error.code` (OpenAI envelopes, e.g. `model_not_found`, `invalid_api_key`). */
+  code: string | null;
+  message: string | null;
+}
+
 /**
- * The human-readable message of an upstream error body (Anthropic and OpenAI envelopes both put
- * it at `error.message`). Read with a size cap and never logged: it can quote the request.
+ * The parts of an upstream error body the gateway acts on. Anthropic and OpenAI envelopes both
+ * put them under `error`. Read with a size cap and never logged: the message can quote the
+ * request.
  */
-export async function upstreamErrorMessage(res: Response): Promise<string | null> {
+export async function readUpstreamError(res: Response): Promise<UpstreamError> {
   try {
-    const text = await readCapped(res, 64 * 1024);
-    const parsed = JSON.parse(text) as {
-      error?: { message?: unknown } | string;
+    const parsed = JSON.parse(await readCapped(res, 64 * 1024)) as {
+      error?: { message?: unknown; type?: unknown; code?: unknown } | string;
       message?: unknown;
     };
-    const msg =
-      typeof parsed.error === "object" && parsed.error !== null
-        ? parsed.error.message
-        : (parsed.error ?? parsed.message);
-    return typeof msg === "string" && msg ? msg.slice(0, 2000) : null;
+    const e = typeof parsed.error === "object" && parsed.error !== null ? parsed.error : null;
+    const msg = e ? e.message : (parsed.error ?? parsed.message);
+    const text = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
+    return {
+      type: text(e?.type),
+      code: text(e?.code),
+      message: typeof msg === "string" && msg ? msg.slice(0, 2000) : null,
+    };
   } catch {
-    return null;
+    return { type: null, code: null, message: null };
   }
+}
+
+/** The human-readable message of an upstream error body (see `readUpstreamError`). */
+export async function upstreamErrorMessage(res: Response): Promise<string | null> {
+  return (await readUpstreamError(res)).message;
+}
+
+/** Error types and codes that mean the key itself was refused, not the request (G15). */
+const AUTH_ERRORS = new Set(["authentication_error", "permission_error", "invalid_api_key"]);
+
+/** A 403 that is about the key (marks it invalid) rather than the request (G15). */
+export function isAuthError(e: UpstreamError | null): boolean {
+  return !!e && (AUTH_ERRORS.has(e.type ?? "") || AUTH_ERRORS.has(e.code ?? ""));
+}
+
+const UNKNOWN_MODEL_RE =
+  /\b(?:unknown|invalid|unsupported|no such)\s+model\b|\bmodel\b[^.]{0,80}\b(?:not found|does not exist|doesn't exist|is not available|not supported|unknown)\b|^model:\s/i;
+
+/**
+ * A 404 that says the upstream doesn't know the route's model (benches the route, G15): an
+ * OpenAI-style `model_not_found` code, a message naming the route's upstream model, or a message
+ * that says a model is unknown. Any other 404 is about the request.
+ */
+export function isUnknownModel(
+  e: UpstreamError | null,
+  route: Pick<schema.InferenceModelRouteRow, "upstreamModel">,
+): boolean {
+  if (!e) return false;
+  if (e.code === "model_not_found" || e.type === "model_not_found") return true;
+  const msg = e.message ?? "";
+  if (route.upstreamModel && msg.toLowerCase().includes(route.upstreamModel.toLowerCase())) {
+    return true;
+  }
+  return UNKNOWN_MODEL_RE.test(msg);
 }
 
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi;

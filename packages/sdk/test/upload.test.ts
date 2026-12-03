@@ -6,7 +6,13 @@ import { parseSession, type SessionRef } from "@traces-host/parsers";
 import type { NerBackend } from "@traces-host/redact";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../src/core/config.js";
-import { type PreparedTrace, prepareTrace, RedactionContext } from "../src/core/redaction.js";
+import {
+  nerPartial,
+  nerRequiredForPublish,
+  type PreparedTrace,
+  prepareTrace,
+  RedactionContext,
+} from "../src/core/redaction.js";
 import { discover, sessionState } from "../src/core/sessions.js";
 import { sourceKeyHash } from "../src/core/state.js";
 import {
@@ -432,6 +438,87 @@ describe("publishing needs name detection unless the user opted out", () => {
       }
     });
   }
+});
+
+describe("publishing a trace NER only partly scanned (ner_budget_exceeded)", () => {
+  let ref: SessionRef;
+  beforeAll(async () => {
+    const { tmp, root } = await stageFixture("claude-code", "claude");
+    const refs = await discover({
+      home: tmp,
+      env: { CLAUDE_CONFIG_DIR: root },
+      agents: ["claude-code"],
+    });
+    ref = refs.find((r) => r.sessionId === SID)!;
+  });
+  const quiet: NerBackend = {
+    name: "fake-ner",
+    labels: ["person"],
+    detect: async (t) => t.map(() => []),
+  };
+  /** The fixture is far below the 2 MB budget, so the flag is added as the redactor would. */
+  async function partial(allowPartialNer?: boolean) {
+    const rctx = new RedactionContext(DEFAULT_CONFIG, "jdoe", quiet, {
+      collect: stubCollectHints as never,
+      allowPartialNer,
+    });
+    const p = await prepareTrace(ref, rctx);
+    expect(nerPartial(p)).toBe(false);
+    expect(nerRequiredForPublish(p)).toBe(false);
+    p.report.riskFlags.push({
+      code: "ner_budget_exceeded",
+      severity: "high",
+      message: "10 bytes of text exceeded the NER budget",
+    });
+    return p;
+  }
+  async function upload(p: PreparedTrace, publish: boolean) {
+    const ctx = await testContext({ env: { TRACES_TOKEN: "tok" } });
+    const server = fakeServer({ statuses: [publish ? "published" : "draft"] });
+    const { ApiClient } = await import("../src/api/client.js");
+    const result = uploadPrepared(p, {
+      client: new ApiClient({
+        baseUrl: API,
+        client: TEST_CLIENT,
+        fetch: server.fetch,
+        tokens: ctx.auth,
+      }),
+      state: ctx.state,
+      publish,
+      sleep: async () => {},
+    });
+    return { result, server };
+  }
+
+  it("refuses to publish unless the user accepted it; drafts always upload", async () => {
+    const p = await partial();
+    expect(nerPartial(p)).toBe(true);
+    expect(nerRequiredForPublish(p)).toBe(true);
+    expect((await (await upload(p, false)).result).status).toBe("draft");
+    const pub = await upload(p, true);
+    const err = await pub.result.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NerRequiredForPublishError);
+    expect((err as NerRequiredForPublishError).nerStatus).toBe("partial");
+    expect((err as Error).message).toMatch(
+      /more text than name detection scans.*--allow-partial-ner/,
+    );
+    expect((err as Error).message).not.toMatch(/--no-ner/);
+    expect(pub.server.calls).toHaveLength(0);
+  });
+
+  it("publishes with allowPartialNer", async () => {
+    const p = await partial(true);
+    expect(p.allowPartialNer).toBe(true);
+    expect(nerRequiredForPublish(p)).toBe(false);
+    expect((await (await upload(p, true)).result).status).toBe("published");
+  });
+
+  it("a failed NER run still needs --no-ner, partial or not", async () => {
+    const p = await partial(true);
+    p.report.riskFlags.push({ code: "ner_failed", severity: "high", message: "x" });
+    expect(nerRequiredForPublish(p)).toBe(true);
+    expect(new NerRequiredForPublishError(p).nerStatus).toBe("failed");
+  });
 });
 
 /**

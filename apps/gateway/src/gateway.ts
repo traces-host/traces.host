@@ -7,49 +7,56 @@
  * Logs carry ids, model, provider, key id, status, durations and token counts only.
  */
 import { randomUUID } from "node:crypto";
-import { GATEWAY_PATHS } from "@traces-host/agent-protocol";
+import { GATEWAY_PATHS, type UsageResponse } from "@traces-host/agent-protocol";
 import {
   buildCatalog,
   type Clock,
   costMicros,
   type InferenceRuntimeService,
   type InferenceSnapshot,
+  inferenceBlocker,
+  isPriced,
   type Logger,
   schema,
   type TokenCounts,
   WINDOW_KINDS,
 } from "@traces-host/core-server";
-import { type AuthOk, authenticate } from "./auth.js";
+import { type AuthHeaders, type AuthOk, authHeaders, verifyBody } from "./auth.js";
 import {
   AffinityStore,
   Cooldowns,
   GlobalSpend,
   KeyCache,
   KeyTouches,
+  RequestRateLimiter,
   SnapshotCache,
+  TtlCache,
   UserStateCache,
 } from "./caches.js";
 import type { GatewayConfig } from "./config.js";
-import { errorResponse, json, jsonBytes, notFound, sse } from "./http.js";
+import { errorResponse, json, notFound, sse } from "./http.js";
 import {
   chatTransform,
   passthroughTransform,
-  readAll,
   relay,
   type StreamTransform,
   type UsageStatus,
 } from "./relay.js";
 import { createAttemptPlanner, routeCooldownKey, type Target } from "./routing.js";
-import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
-import { estimateInputTokens, OutputMeter, settleUsage } from "./translate/estimate.js";
+import { SseParser } from "./sse.js";
+import { MessageAssembler } from "./translate/assemble.js";
+import { estimateInputTokens, settleUsage } from "./translate/estimate.js";
 import { sanitizeAnthropicRequest } from "./translate/request.js";
-import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
-import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
+import { ZERO_TOKENS } from "./translate/response.js";
+import type { AnthropicRequest } from "./translate/types.js";
 import {
   buildUpstreamRequest,
   callUpstream,
   discard,
   filterAnthropicBeta,
+  isAuthError,
+  isUnknownModel,
+  readUpstreamError,
   retryAfterMs,
   sanitizeUpstreamMessage,
   upstreamErrorMessage,
@@ -112,8 +119,11 @@ const COOLDOWN_UNAVAILABLE_MS = 5 * 60_000;
 /** Request-level 4xx statuses another key or provider may well serve (G6); no cooldown. */
 const FAILOVER_STATUSES = new Set([408, 409, 410]);
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
-/** Non-streaming upstream bodies are buffered; anything larger is an upstream bug. */
-const MAX_UPSTREAM_JSON_BYTES = 64 * 1024 * 1024;
+/**
+ * A non-streaming response is assembled in memory from the upstream stream (G14); a stream this
+ * large is an upstream bug, so the exchange is cut off as an upstream failure.
+ */
+const MAX_ASSEMBLED_BYTES = 64 * 1024 * 1024;
 
 type Route = "health" | "catalog" | "usage" | "infer";
 
@@ -153,9 +163,22 @@ export function createGateway(deps: GatewayDeps): Gateway {
   const globalSpend = new GlobalSpend(runtime, clock, config.globalSpendRefreshMs, logger);
   /** Which global caps have been logged as past 80%, so each crossing logs once. */
   const capWarned = { hour: false, day: false };
+  /** Misconfigurations already logged for a snapshot, so each logs once per reload. */
+  const loggedProblems = new WeakMap<InferenceSnapshot, Set<string>>();
   const inflight = new Map<string, number>();
+  const rateLimiter = new RequestRateLimiter(clock, () => config.userRequestsPerMinute);
+  const usageCache = new TtlCache<UsageResponse | null>(clock, config.usageCacheTtlMs);
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Logs a configuration problem at error level once per snapshot. */
+  function logProblemOnce(snap: InferenceSnapshot, key: string, fields: object, msg: string) {
+    const seen = loggedProblems.get(snap) ?? new Set<string>();
+    loggedProblems.set(snap, seen);
+    if (seen.has(key)) return;
+    seen.add(key);
+    logger.error(fields, msg);
+  }
 
   /** Runs a write without delaying the response; `idle()`/`close()` wait for it. */
   function track(p: Promise<unknown>, what: string): void {
@@ -170,22 +193,93 @@ export function createGateway(deps: GatewayDeps): Gateway {
     if (!route) return notFound();
     if (route === "health") return json(200, { ok: true });
     try {
-      const auth = await authenticate(request, url, config, clock.now());
+      const headers = await authHeaders(request, config, clock.now());
+      if (!headers.ok) return headers.response;
+      if (route === "infer")
+        return await admit(request, url, headers, ctx.signal ?? request.signal);
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
       if (!auth.ok) return auth.response;
       if (route === "catalog") return json(200, buildCatalog(await snapshots.get()));
-      if (route === "usage") {
-        const usage = await runtime.usageFor(auth.userId);
-        if (!usage) return errorResponse("blocked", "Inference is not available for this account");
-        return json(200, usage);
-      }
-      return await infer(request, auth, ctx.signal ?? request.signal);
+      // About six queries per call, so answers are cached briefly; recording usage drops them.
+      const usage = await usageCache.get(auth.userId, () => runtime.usageFor(auth.userId));
+      if (!usage) return errorResponse("blocked", "Inference is not available for this account");
+      return json(200, usage);
     } catch (err) {
       logger.error({ err, route }, "gateway request failed");
       return errorResponse("upstream_error", "Internal gateway error", {}, 500);
     }
   }
 
-  async function infer(request: Request, auth: AuthOk, signal: AbortSignal): Promise<Response> {
+  /** A user's place under the concurrency cap (G4). `release` is idempotent. */
+  interface Slot {
+    release(): void;
+    /** Set once a recorded request owns the slot; it is released after its usage write. */
+    kept: boolean;
+  }
+
+  function takeSlot(userId: string, max: number): Slot | null {
+    const n = inflight.get(userId) ?? 0;
+    if (n >= max) return null;
+    inflight.set(userId, n + 1);
+    let held = true;
+    return {
+      kept: false,
+      release() {
+        if (!held) return;
+        held = false;
+        const left = (inflight.get(userId) ?? 1) - 1;
+        if (left <= 0) inflight.delete(userId);
+        else inflight.set(userId, left);
+      },
+    };
+  }
+
+  /**
+   * Admission before the body is read (PRODUCTION_READINESS_PLAN.md G4): the per-user request
+   * rate, then a concurrency slot, so a user can't make the gateway read many large bodies at
+   * once. The body then has `bodyTimeoutMs` to arrive. The slot is released on any failure
+   * before dispatch.
+   */
+  async function admit(
+    request: Request,
+    url: URL,
+    headers: AuthHeaders,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const waitMs = rateLimiter.take(headers.userId);
+    if (waitMs > 0) {
+      const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+      const res = errorResponse(
+        "too_many_concurrent",
+        `Too many requests. Try again in ${seconds} s.`,
+      );
+      res.headers.set("retry-after", String(seconds));
+      return res;
+    }
+    const snap = await snapshots.get();
+    const slot = takeSlot(headers.userId, snap.settings.maxConcurrentRequests);
+    if (!slot) {
+      return errorResponse(
+        "too_many_concurrent",
+        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
+      );
+    }
+    try {
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
+      if (!auth.ok) return auth.response;
+      return await infer(request, auth, signal, snap, slot);
+    } finally {
+      if (!slot.kept) slot.release();
+    }
+  }
+
+  async function infer(
+    request: Request,
+    auth: AuthOk,
+    signal: AbortSignal,
+    snap: InferenceSnapshot,
+    slot: Slot,
+  ): Promise<Response> {
     const startedAt = clock.now();
     let raw: AnthropicRequest;
     try {
@@ -202,9 +296,17 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("bad_request", "Expected an Anthropic Messages body");
     }
 
-    const snap = await snapshots.get();
     const model = snap.models.get(raw.model);
-    if (!model?.enabled) {
+    // A zero-priced model would make every cap blind (PRODUCTION_READINESS_PLAN.md G16).
+    if (model?.enabled && !isPriced(model)) {
+      logProblemOnce(
+        snap,
+        `unpriced:${model.id}`,
+        { model: model.id },
+        "enabled model has no input or output price; not serving it",
+      );
+    }
+    if (!model?.enabled || !isPriced(model)) {
       return errorResponse("model_not_found", `Model ${raw.model.slice(0, 64)} is not available`);
     }
     // From here on only the allowlisted body and beta values exist (BETA_READINESS_PLAN.md G1).
@@ -220,7 +322,18 @@ export function createGateway(deps: GatewayDeps): Gateway {
         "dropped anthropic-beta values outside the allowlist",
       );
     }
-    if (!snap.settings.enabled) {
+    // The settings row is not trusted to have passed `updateSettings`' checks: enabled without
+    // both default limits and a global cap counts as switched off (G17).
+    const blocker = inferenceBlocker(snap.settings);
+    if (blocker) {
+      if (blocker !== "disabled") {
+        logProblemOnce(
+          snap,
+          `settings:${blocker}`,
+          { reason: blocker },
+          "inference is enabled without its required limits; treating it as switched off",
+        );
+      }
       return errorResponse("inference_disabled", "Free inference is switched off right now");
     }
     if (await overGlobalCap(snap.settings)) {
@@ -229,12 +342,6 @@ export function createGateway(deps: GatewayDeps): Gateway {
     const state = await userStates.get(auth.userId, snap.settings);
     if (!state || state.banned || state.blocked) {
       return errorResponse("blocked", "Inference is not available for this account");
-    }
-    if ((inflight.get(auth.userId) ?? 0) >= snap.settings.maxConcurrentRequests) {
-      return errorResponse(
-        "too_many_concurrent",
-        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
-      );
     }
     const nowMs = startedAt.getTime();
     // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while the user has any, the
@@ -256,8 +363,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
     }
 
-    inflight.set(auth.userId, (inflight.get(auth.userId) ?? 0) + 1);
-    const done = finisher({ auth, model, startedAt });
+    slot.kept = true;
+    const done = finisher({ auth, model, startedAt, slot });
     try {
       return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
@@ -308,7 +415,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
   }
 
   /** Records one admitted request exactly once, then releases its concurrency slot. */
-  function finisher(r: { auth: AuthOk; model: schema.InferenceModelRow; startedAt: Date }) {
+  function finisher(r: {
+    auth: AuthOk;
+    model: schema.InferenceModelRow;
+    startedAt: Date;
+    slot: Slot;
+  }) {
     let finished = false;
     return (o: Outcome) => {
       if (finished) return;
@@ -344,10 +456,9 @@ export function createGateway(deps: GatewayDeps): Gateway {
         );
       }
       const release = () => {
-        const n = (inflight.get(r.auth.userId) ?? 1) - 1;
-        if (n <= 0) inflight.delete(r.auth.userId);
-        else inflight.set(r.auth.userId, n);
+        r.slot.release();
         userStates.invalidate(r.auth.userId);
+        usageCache.invalidate(r.auth.userId);
       };
       track(
         runtime
@@ -385,6 +496,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
     done: (o: Outcome) => void;
   }): Promise<Response> {
     const { auth, body, anthropicBeta, model, snap, signal, done } = a;
+    // Always stream from the upstream, whatever the client asked for: headers then arrive as
+    // soon as generation starts, and an abort or timeout bills what was generated
+    // (docs/plans/PRODUCTION_READINESS_PLAN.md G14). `respond` assembles a non-stream reply.
+    const streamed: AnthropicRequest = { ...body, stream: true };
     const pin = auth.session ? await affinity.get(auth.session, model.id) : null;
     const planner = createAttemptPlanner({
       snapshot: snap,
@@ -421,7 +536,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         route: target.route,
         model,
         apiKey,
-        body,
+        body: streamed,
         anthropicBeta,
       });
       const r = await callUpstream(
@@ -467,7 +582,11 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.warn({ ...log, httpStatus: status }, "upstream rate limited; failing over");
         continue;
       }
-      if (status === 401 || status === 403) {
+      // 403 and 404 can be about the request (moderation, a capability the route lacks), so the
+      // body decides; one user's request must not take a key or route away from everyone
+      // (PRODUCTION_READINESS_PLAN.md G15).
+      const detail = status === 403 || status === 404 ? await readUpstreamError(res) : null;
+      if (status === 401 || (status === 403 && isAuthError(detail))) {
         discard(res);
         logger.warn({ ...log, httpStatus: status }, "upstream rejected key; marking invalid");
         // Local copy too, so this replica stops using it before the next snapshot reload.
@@ -492,7 +611,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.error({ ...log, httpStatus: status }, "upstream key out of credit; failing over");
         continue;
       }
-      if (status === 404) {
+      if (status === 403) {
+        cooldowns.set(target.key.id, COOLDOWN_FAILURE_MS);
+        logger.warn({ ...log, httpStatus: status }, "upstream refused the request; failing over");
+        continue;
+      }
+      if (status === 404 && isUnknownModel(detail, target.route)) {
         // The provider doesn't serve this upstream model (retired or misnamed): bench the route.
         discard(res);
         cooldowns.set(routeCooldownKey(model.id, target.provider.id), COOLDOWN_UNAVAILABLE_MS);
@@ -508,7 +632,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
       // Any other 4xx is about the request itself (too long, bad parameter): another key or
       // provider would say the same, so the upstream's message goes back to the agent, scrubbed
       // of the upstream model name, hosts and request ids.
-      const message = await upstreamErrorMessage(res);
+      const message = detail ? detail.message : await upstreamErrorMessage(res);
       done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
       return errorResponse(
         "bad_request",
@@ -580,72 +704,77 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("upstream_error", "The model provider sent an empty response");
     }
 
-    if (a.body.stream === true) {
-      const transform: StreamTransform = anthropic
-        ? passthroughTransform()
-        : chatTransform({ messageId: newMessageId(), model: a.model.id });
-      return sse(
-        relay({
-          upstream: upstreamBody,
-          transform,
-          abort: call.abort,
-          clientSignal: a.signal,
-          idleTimeoutMs: config.upstreamIdleTimeoutMs,
-          onDone: (status) => {
-            call.detach();
-            finish(
-              status,
-              res.status,
-              transform.tokens,
-              transform.meteredTokens,
-              transform.anomalies,
-            );
-          },
-        }),
-      );
-    }
-
-    let raw: Uint8Array;
-    try {
-      raw = await readAll(upstreamBody, config.upstreamIdleTimeoutMs, MAX_UPSTREAM_JSON_BYTES);
-    } catch {
-      call.abort.abort();
-      call.detach();
-      if (a.signal.aborted) {
-        finish("aborted", null, ZERO_TOKENS, 0);
-        return new Response(null, { status: 499 });
-      }
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider's response failed");
-    }
-    call.detach();
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(raw));
-    } catch {
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider sent an invalid response");
-    }
-    if (anthropic) {
-      const usage = new AnthropicUsageObserver();
-      usage.observeMessage(parsed);
-      finish(
-        usage.completed ? "ok" : "error",
-        res.status,
-        usage.tokens,
-        usage.meteredTokens,
-        usage.anomalies,
-      );
-      return jsonBytes(200, raw);
-    }
-    const out = chatCompletionToAnthropic(parsed as ChatCompletion, {
-      messageId: newMessageId(),
+    // The agent sees the public model id and scrubbed upstream errors (G18).
+    const identity = {
       model: a.model.id,
+      scrub: (m: string) => sanitizeUpstreamMessage(m, target.route, target.provider),
+    };
+    const transform: StreamTransform = anthropic
+      ? passthroughTransform(identity)
+      : chatTransform({ messageId: newMessageId(), ...identity });
+    const stream = relay({
+      upstream: upstreamBody,
+      transform,
+      abort: call.abort,
+      clientSignal: a.signal,
+      idleTimeoutMs: config.upstreamIdleTimeoutMs,
+      onDone: (status) => {
+        call.detach();
+        finish(status, res.status, transform.tokens, transform.meteredTokens, transform.anomalies);
+      },
     });
-    const meter = new OutputMeter();
-    meter.observeContent(out.body.content);
-    finish("ok", res.status, out.tokens, meter.tokens);
-    return json(200, out.body);
+    if (a.body.stream === true) return sse(stream);
+    return assemble(stream, a.signal, call.abort);
+  }
+
+  /**
+   * Serves a client `stream:false` request: reads the relayed Anthropic events to the end (the
+   * relay records usage as for any stream) and answers with the assembled `message` body.
+   */
+  async function assemble(
+    stream: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    abortUpstream: AbortController,
+  ): Promise<Response> {
+    const reader = stream.getReader();
+    const parser = new SseParser();
+    const message = new MessageAssembler();
+    // Cancelling the relay records the request as aborted and stops the upstream.
+    const onAbort = () => void reader.cancel().catch(() => {});
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    let size = 0;
+    let tooLarge = false;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        if (tooLarge) continue;
+        size += r.value.byteLength;
+        if (size > MAX_ASSEMBLED_BYTES) {
+          // The relay sees the upstream fail, ends with an error event and records `error`.
+          tooLarge = true;
+          abortUpstream.abort();
+          continue;
+        }
+        for (const ev of parser.push(r.value)) message.observe(ev);
+      }
+      for (const ev of parser.end()) message.observe(ev);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+    // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    if (signal.aborted) return new Response(null, { status: 499 });
+    if (tooLarge) {
+      return errorResponse("upstream_error", "The model provider's response was too large");
+    }
+    const body = message.body();
+    if (message.completed && body) return json(200, body);
+    // The transforms already scrubbed an upstream message (G18).
+    return errorResponse(
+      "upstream_error",
+      message.error?.message || "The model provider's response failed",
+    );
   }
 
   async function idle(): Promise<void> {
