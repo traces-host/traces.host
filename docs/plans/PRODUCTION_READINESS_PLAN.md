@@ -296,6 +296,8 @@ Approved 2026-12-02:
 | `ERRORS_ALERT_MAX_PER_SERVICE_PER_HOUR` | 20; no muted services |
 | `BACKUP_CRON_SCHEDULE` | `0 9 * * *` (daily 09:00 UTC) |
 | `ERRORS_ALERT_WEBHOOK_URL` | Later (owner) |
+| `IP_RATE_LIMITS.reportAnon` (W8) | 10 signed-out reports per day per IP |
+| Anonymous report contact retention (W8) | Deleted on resolution or after 90 days |
 
 Earlier list, for reference:
 
