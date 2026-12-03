@@ -1,7 +1,11 @@
 "use client";
 
-import type { CollectionSummary } from "@traces-host/api-contract";
-import { REPORT_REASONS } from "@traces-host/api-contract";
+import type {
+  CollectionSummary,
+  NerAcknowledgementReason,
+  ReportFormResponse,
+} from "@traces-host/api-contract";
+import { REPORT_CONTACT_MAX, REPORT_REASONS } from "@traces-host/api-contract";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, buttonClasses, Spinner } from "@/components/ui/button";
@@ -18,7 +22,7 @@ import {
 } from "@/components/ui/icons";
 import { Checkbox, FieldHint, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { api, errorMessage } from "@/lib/api-client";
+import { ApiClientError, api, errorMessage } from "@/lib/api-client";
 import { approxCredit, creditUsd } from "@/lib/credit";
 import { REPORT_REASON_LABELS } from "@/lib/report-reasons";
 
@@ -228,30 +232,78 @@ export function AddToCollection({
   );
 }
 
-/** Report dialog (POST /api/v1/traces/:id/report). Leak reports may quarantine immediately. */
+interface ReportForm {
+  token: string;
+  /** Client time from which the server accepts the token. */
+  readyAt: number;
+}
+
+async function fetchReportForm(traceId: string): Promise<ReportForm> {
+  const r = await api<ReportFormResponse>(`/traces/${encodeURIComponent(traceId)}/report`);
+  return { token: r.formToken, readyAt: Date.now() + r.minDelayMs };
+}
+
+/**
+ * Report dialog (POST /api/v1/traces/:id/report). Leak reports from signed-in users may quarantine
+ * immediately. Visitors who aren't signed in can report too (docs/plans/BETA_READINESS_PLAN.md
+ * W8): the dialog fetches a form token when it opens, adds a hidden honeypot field and an
+ * optional contact address, and the report always goes to the moderation queue.
+ */
 function ReportDialog({
   traceId,
   isOwner,
+  signedIn,
   open,
   onOpenChange,
 }: {
   traceId: string;
   isOwner: boolean;
+  signedIn: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [reason, setReason] = useState<(typeof REPORT_REASONS)[number]>("pii_leak");
   const [details, setDetails] = useState("");
+  const [contact, setContact] = useState("");
+  const [website, setWebsite] = useState("");
+  const [form, setForm] = useState<ReportForm | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
 
+  useEffect(() => {
+    if (!open || signedIn) return;
+    let cancelled = false;
+    setForm(null);
+    setFormError(null);
+    fetchReportForm(traceId).then(
+      (f) => !cancelled && setForm(f),
+      (err) => !cancelled && setFormError(errorMessage(err)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, signedIn, traceId]);
+
   async function submit() {
     setBusy(true);
     try {
+      let anonymous: { formToken: string; contact?: string; website?: string } | undefined;
+      if (!signedIn) {
+        if (!form) throw new Error("The form is still loading. Try again in a moment.");
+        // The server refuses tokens younger than minDelayMs; a fast typist just waits a moment.
+        const wait = form.readyAt - Date.now();
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        anonymous = {
+          formToken: form.token,
+          contact: contact.trim() || undefined,
+          website: website || undefined,
+        };
+      }
       const r = await api<{ quarantined: boolean }>(
         `/traces/${encodeURIComponent(traceId)}/report`,
-        { method: "POST", body: { reason, details: details.trim() || undefined } },
+        { method: "POST", body: { reason, details: details.trim() || undefined, ...anonymous } },
       );
       toast({
         title: r.quarantined ? "Trace quarantined" : "Report sent",
@@ -262,9 +314,13 @@ function ReportDialog({
       });
       onOpenChange(false);
       setDetails("");
+      setContact("");
       if (r.quarantined) router.refresh();
     } catch (err) {
       toast({ title: "Report failed", description: errorMessage(err), tone: "error" });
+      // An expired or rejected token: fetch a new one so sending again works.
+      if (!signedIn && err instanceof ApiClientError && err.code === "bad_request")
+        void fetchReportForm(traceId).then(setForm, () => undefined);
     } finally {
       setBusy(false);
     }
@@ -278,14 +334,16 @@ function ReportDialog({
       description={
         isOwner
           ? "Reporting your own trace for a PII or secret leak hides it immediately. You are never penalized for self-reports."
-          : "Leak reports from trusted users hide the trace immediately; everything else goes to the moderation queue."
+          : signedIn
+            ? "Leak reports from trusted users hide the trace immediately; everything else goes to the moderation queue."
+            : "You don't need an account to report a trace. Your report goes to the moderation queue, and leak reports are reviewed first."
       }
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={submit} loading={busy}>
+          <Button variant="danger" onClick={submit} loading={busy} disabled={!signedIn && !form}>
             Send report
           </Button>
         </>
@@ -321,6 +379,46 @@ function ReportDialog({
             placeholder="Where is the problem? Don't paste the leaked value itself."
           />
         </div>
+        {formError ? (
+          <p role="alert" className="text-sm text-danger-text">
+            {formError}
+          </p>
+        ) : null}
+        {signedIn ? null : (
+          <div className="grid gap-1.5">
+            <Label htmlFor="report-contact">Your email (optional)</Label>
+            <Input
+              id="report-contact"
+              type="email"
+              autoComplete="email"
+              value={contact}
+              maxLength={REPORT_CONTACT_MAX}
+              onChange={(e) => setContact(e.target.value)}
+              placeholder="you@example.com"
+            />
+            <FieldHint>
+              Only if you want a moderator to be able to reach you about this report. It is never
+              shown publicly and is deleted after the report is resolved. See the{" "}
+              <a href="/privacy#personal-data-in-traces" className="underline">
+                Privacy notice
+              </a>
+              .
+            </FieldHint>
+            {/* Honeypot: hidden from people and assistive tech; bots that fill every field get refused. */}
+            <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
+              <label htmlFor="report-website">Website</label>
+              <input
+                id="report-website"
+                name="website"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </Dialog>
   );
@@ -479,8 +577,7 @@ export function TraceMoreMenu({
     items.push({
       label: isOwner ? "Report a leak" : "Report",
       icon: <FlagIcon />,
-      onSelect: () =>
-        signedIn ? setDialog("report") : toast({ title: "Sign in to report traces" }),
+      onSelect: () => setDialog("report"),
     });
   if (isOwner) {
     if (items.length) items.push({ type: "separator" });
@@ -512,6 +609,7 @@ export function TraceMoreMenu({
       <ReportDialog
         traceId={traceId}
         isOwner={isOwner}
+        signedIn={signedIn}
         open={dialog === "report"}
         onOpenChange={(o) => setDialog(o ? "report" : null)}
       />
@@ -538,13 +636,16 @@ export function TraceMoreMenu({
 
 /**
  * The extra confirmation for a trace redacted without name detection (risk flag `ner_not_run` or
- * `ner_failed`): publishing it sends `acknowledgeNerNotRun: true`.
+ * `ner_failed`) or with name detection on part of it only (`ner_budget_exceeded`): publishing it
+ * sends `acknowledgeNerNotRun: true`.
  */
 export function NerAcknowledgement({
+  reason,
   checked,
   onChange,
   what = "this trace",
 }: {
+  reason: NerAcknowledgementReason;
   checked: boolean;
   onChange: (checked: boolean) => void;
   what?: string;
@@ -552,10 +653,18 @@ export function NerAcknowledgement({
   return (
     <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-danger/40 p-3 text-sm leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
       <Checkbox checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
-      <span>
-        Name detection didn&apos;t run on {what} when it was redacted, so names of people and
-        organizations may remain. I have checked it for names myself.
-      </span>
+      {reason === "ner_not_run" ? (
+        <span>
+          Name detection didn&apos;t run on {what} when it was redacted, so names of people and
+          organizations may remain. I have checked it for names myself.
+        </span>
+      ) : (
+        <span>
+          Name detection only partly ran on {what}: it had more text than the detector scans (about
+          2 MB), so parts of it were checked by rules only and names of people and organizations may
+          remain there. I have checked it for names myself.
+        </span>
+      )}
     </label>
   );
 }
@@ -566,15 +675,18 @@ export function PublishButton({
   disabled,
   disabledReason,
   credit,
-  nerNotRun = false,
+  nerReason = null,
 }: {
   traceId: string;
   disabled?: boolean;
   disabledReason?: string;
   /** Traces Code credit publishing would earn, computed on the server (micro-USD). */
   credit?: { micros: number; repayMicros: number };
-  /** Redacted without name detection: publishing also needs NerAcknowledgement. */
-  nerNotRun?: boolean;
+  /**
+   * Redacted without name detection, or with partial name detection (`nerAcknowledgementReason`
+   * of the risk flags): publishing also needs NerAcknowledgement.
+   */
+  nerReason?: NerAcknowledgementReason | null;
 }) {
   const [open, setOpen] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -588,7 +700,7 @@ export function PublishButton({
     try {
       await api(`/traces/${encodeURIComponent(traceId)}/publish`, {
         method: "POST",
-        body: nerNotRun ? { acceptCc0: true, acknowledgeNerNotRun: true } : { acceptCc0: true },
+        body: nerReason ? { acceptCc0: true, acknowledgeNerNotRun: true } : { acceptCc0: true },
       });
       toast({
         title: "Published",
@@ -620,7 +732,11 @@ export function PublishButton({
             <Button variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={publish} loading={busy} disabled={!accepted || (nerNotRun && !nerAck)}>
+            <Button
+              onClick={publish}
+              loading={busy}
+              disabled={!accepted || (nerReason !== null && !nerAck)}
+            >
               Publish under CC0
             </Button>
           </>
@@ -638,7 +754,9 @@ export function PublishButton({
             </li>
           </ul>
           {credit && credit.micros > 0 ? <PublishCredit {...credit} /> : null}
-          {nerNotRun ? <NerAcknowledgement checked={nerAck} onChange={setNerAck} /> : null}
+          {nerReason ? (
+            <NerAcknowledgement reason={nerReason} checked={nerAck} onChange={setNerAck} />
+          ) : null}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 leading-relaxed transition-colors has-[:checked]:border-accent/40 has-[:checked]:bg-accent-subtle/40">
             <Checkbox
               checked={accepted}

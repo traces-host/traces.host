@@ -15,6 +15,7 @@ import {
   downloadQuestion,
   formatCounts,
   isUnchanged,
+  nerPartial,
   nerRequiredForm,
   parseTracesCommand,
   progressMessage,
@@ -310,6 +311,56 @@ describe("describe helpers", () => {
     );
     expect(failed.message).toContain("failed while redacting");
     expect(failed.options.map((o) => o.value)).toEqual(["without", "draft"]);
+  });
+
+  it("asks before publishing a session the name detector only partly scanned", () => {
+    const p = {
+      prepareId: "p1",
+      sessionKey: "traces-code:ses_1",
+      title: "t",
+      messageCount: 2,
+      counts: {},
+      riskFlags: [
+        {
+          code: "ner_budget_exceeded",
+          severity: "high" as const,
+          message: "10 bytes of text exceeded the NER budget",
+        },
+      ],
+      blocked: false,
+      findings: [],
+      ner: { status: "loaded" as const, backend: "bert-base-NER", partial: true },
+      nerRequiredForPublish: true,
+      warnings: [],
+      previous: null,
+    };
+    const status = {
+      strength: "low" as const,
+      nerEnabled: true,
+      declined: false,
+      available: true,
+      detects: "names",
+      models: [{ name: "bert-base-NER", approxMb: 110, cached: true, note: null }],
+    };
+    expect(nerPartial(p)).toBe(true);
+    expect(reviewLines(p, { running: false, accountMismatch: null }).join("\n")).toContain(
+      "more text than the name detector scans",
+    );
+    const form = nerRequiredForm(p, status);
+    expect(form.message).toContain("part of it was checked by rules only");
+    expect(form.options.map((o) => o.value)).toEqual(["draft", "partial"]);
+    expect(form.defaultChoice).toBe("draft");
+    // A failed run, or a CLI that doesn't report `partial`, gets the usual question.
+    const failed = {
+      ...p,
+      riskFlags: [...p.riskFlags, { code: "ner_failed", severity: "high" as const, message: "x" }],
+    };
+    expect(nerPartial(failed)).toBe(false);
+    expect(nerRequiredForm(failed, status).options.map((o) => o.value)).toEqual([
+      "without",
+      "draft",
+    ]);
+    expect(nerPartial({ ...p, ner: { status: "loaded", backend: "bert-base-NER" } })).toBe(false);
   });
 
   it("recognises a refused publish", () => {

@@ -4,7 +4,8 @@
  */
 import { IngestBatchSchema, type Logger } from "@traces-host/core-server/errors";
 import { sql } from "drizzle-orm";
-import { alertText, postAlert } from "./alerts.js";
+import { AlertLimiter } from "./alert-limit.js";
+import { alertText, postAlert, suppressedText } from "./alerts.js";
 import {
   checkCsrf,
   clearSessionCookie,
@@ -50,6 +51,11 @@ export interface ErrorsApp {
   /** Events dropped by the token bucket, per service, since start. */
   dropped(): Record<string, number>;
   runRetention(): Promise<{ events: number; issues: number } | null>;
+  /**
+   * Sends the summary for each alert-cap window that has ended (ingest does too; index.ts calls
+   * this on a timer so a summary doesn't wait for the next event). Returns how many it queued.
+   */
+  sendAlertSummaries(): number;
 }
 
 const HEALTH_TIMEOUT_MS = 2_000;
@@ -78,6 +84,10 @@ export function createApp(deps: AppDeps): ErrorsApp {
   const now = deps.now ?? (() => new Date());
   const buckets = new TokenBuckets(config.ingestBurst, config.ingestRatePerMin / 60_000);
   const background = new Set<Promise<unknown>>();
+  const alertLimiter = new AlertLimiter({
+    maxPerServicePerHour: config.alertMaxPerServicePerHour,
+    mutedServices: config.alertMutedServices,
+  });
 
   function track(p: Promise<unknown>): void {
     const q = p.catch((err) => logger.warn({ err }, "background task failed"));
@@ -103,6 +113,43 @@ export function createApp(deps: AppDeps): ErrorsApp {
     const ok = await postAlert(doFetch, url, alertText(issue, kind, release, config.publicUrl));
     if (ok) await noteAlertSent(db, issueId, kind, now());
     else logger.warn({ issueId, kind }, "alert webhook failed");
+  }
+
+  /** Applies the mute list and the hourly cap; queues the alert when it may go out. */
+  function maybeAlert(
+    service: string,
+    issueId: number,
+    kind: "new" | "regression",
+    release: string | null,
+  ): void {
+    if (!config.alertWebhookUrl) return;
+    const decision = alertLimiter.decide(service, now().getTime());
+    if (decision.send) {
+      track(alert(issueId, kind, release));
+    } else if (decision.reason === "muted") {
+      logger.debug({ service, issueId, kind }, "alert skipped: service muted");
+    } else if (decision.firstInWindow) {
+      logger.warn(
+        { service, issueId, kind, cap: config.alertMaxPerServicePerHour },
+        "alert cap reached: skipping this service's alerts until its hour ends",
+      );
+    } else {
+      logger.info({ service, issueId, kind }, "alert skipped: cap reached");
+    }
+  }
+
+  function sendAlertSummaries(): number {
+    const url = config.alertWebhookUrl;
+    const windows = alertLimiter.takeSummaries(now().getTime());
+    if (!url) return 0;
+    for (const w of windows) {
+      track(
+        postAlert(doFetch, url, suppressedText(w, config.publicUrl)).then((ok) => {
+          if (!ok) logger.warn({ service: w.service }, "alert webhook failed (cap summary)");
+        }),
+      );
+    }
+    return windows.length;
   }
 
   async function ingest(request: Request): Promise<Response> {
@@ -133,6 +180,7 @@ export function createApp(deps: AppDeps): ErrorsApp {
         400,
       );
     }
+    sendAlertSummaries();
     let accepted = 0;
     let dropped = 0;
     for (const event of parsed.data.events) {
@@ -144,7 +192,7 @@ export function createApp(deps: AppDeps): ErrorsApp {
       const { issue, outcome } = await recordEvent(db, key.service, scrubEvent(event), at);
       accepted++;
       if (outcome !== "existing" && issue.status !== "ignored") {
-        track(alert(issue.id, outcome, event.release ?? null));
+        maybeAlert(key.service, issue.id, outcome, event.release ?? null);
       }
     }
     if (dropped > 0)
@@ -311,6 +359,7 @@ export function createApp(deps: AppDeps): ErrorsApp {
       while (background.size > 0) await Promise.all([...background]);
     },
     dropped: () => buckets.dropped(),
+    sendAlertSummaries,
     async runRetention() {
       if (config.eventRetentionDays === null) return null;
       return deleteOldEvents(db, config.eventRetentionDays, now());

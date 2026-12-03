@@ -1,7 +1,7 @@
 import { bareVersion, type ClientIdentity, clientHeaderValue } from "@traces-host/sdk";
 
 /** Keep in sync with package.json (checked by test/version.test.ts). */
-export const CLI_VERSION = "0.3.0";
+export const CLI_VERSION = "0.4.0";
 
 export const NPM_PACKAGE = "@traces-host/cli";
 

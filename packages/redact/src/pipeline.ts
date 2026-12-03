@@ -2,6 +2,8 @@ import {
   cleanAgentVersion,
   cleanImageMime,
   DEFAULT_MAX_TOOL_RESULT_BYTES,
+  DERIVED_TITLE_MAX,
+  deriveTitle,
   forEachTraceString,
   type Message,
   mapTraceStrings,
@@ -9,14 +11,17 @@ import {
   refreshDerived,
   type StringContext,
   type Subagent,
+  TITLE_MAX,
   type ToolCallPart,
   type Trace,
+  truncateTitle,
   truncateToolResults,
   utf8Length,
 } from "@traces-host/format";
 import {
   type Detection,
   maskValue,
+  PLACEHOLDER_SPAN_RE,
   PRIORITY,
   placeholderSpans,
   type TrustedPlaceholders,
@@ -28,8 +33,22 @@ import {
   type SensitiveAccess,
 } from "./detect/files.js";
 import { type CompiledHints, compileHints } from "./detect/hints.js";
-import { isPublicMcpServer, mcpServerSpan, normalizeModel } from "./detect/names.js";
-import { commentSpans, entityToDetection } from "./detect/ner.js";
+import {
+  isPublicMcpServer,
+  mcpServerSpan,
+  normalizeModel,
+  privateServerTerms,
+} from "./detect/names.js";
+import { commentSpans, entityToDetection, proseSpans } from "./detect/ner.js";
+import { wslWindowsHomes } from "./detect/paths.js";
+import {
+  detectNameArgument,
+  detectStructuredNames,
+  type NameSink,
+  nameTraceTerms,
+  pairTraceTerms,
+} from "./detect/structured-names.js";
+import { type TraceTerm, TraceTerms } from "./detect/trace-terms.js";
 import { applyDetections, PlaceholderAllocator } from "./placeholders.js";
 import { resolveDetections } from "./resolve.js";
 import { type ScanContext, Scanner } from "./scan.js";
@@ -137,6 +156,8 @@ class Redactor {
   readonly rulesApplied = new Map<string, number>();
   /** Detections per argument key: the same few keys repeat across every tool call. */
   private readonly keyDetections = new Map<string, Detection[]>();
+  /** Values redacted wherever they appear once found anywhere (names from structured output). */
+  readonly traceTerms = new TraceTerms();
   nerPersons = 0;
   nerEntities = 0;
 
@@ -200,7 +221,55 @@ class Redactor {
       return item;
     }
     item.dets = this.scanner.detect(value, item.scan);
+    if (ctx.field === "tool_result" || ctx.field === "tool_args") this.structuredNames(item);
     return item;
+  }
+
+  /**
+   * Names of people in JSON fields, YAML and TOML values, keyword arguments, SQL inserts, table
+   * columns and name-like arguments (docs/plans/PRODUCTION_READINESS_PLAN.md §R16). Names that
+   * pass `nameTraceTerms` (and first and last names read from the same object or row) are also
+   * redacted everywhere else in the trace, in any case and across any whitespace.
+   */
+  private structuredNames(item: Item): void {
+    if (item.ctx.numeric) return;
+    const term = (key: string): TraceTerm => ({
+      label: "PERSON",
+      category: "person",
+      rule: "structured-name",
+      key,
+      confidence: "medium",
+      priority: PRIORITY.person,
+    });
+    const sink: NameSink = {
+      name: (d, value, key) => {
+        // The uploader's own name (and any other identity hint) is already a hint everywhere.
+        if (d.category !== "person" || d.persona) return;
+        const terms = nameTraceTerms(value, key);
+        if (terms.length === 0) return;
+        const t = { ...term(d.key ?? value.toLowerCase()), label: d.label };
+        for (const v of terms) this.traceTerms.addName(v, t);
+        // A JSON-escaped literal (`Jos\u00e9 \u00c1lvarez`) also appears escaped elsewhere.
+        const raw = item.value.slice(d.start, d.end);
+        if (raw !== value) this.traceTerms.add(raw, t);
+      },
+      pair: (first, last) => {
+        if (this.hints.termFor(`${first} ${last}`)?.persona) return;
+        const t = term(`${first} ${last}`.toLowerCase().replace(/\s+/g, " "));
+        for (const v of pairTraceTerms(first, last)) this.traceTerms.addName(v, t);
+      },
+    };
+    const found: Detection[] = [];
+    detectStructuredNames(item.value, this.hints, found, sink);
+    if (item.ctx.field === "tool_args" && item.ctx.argPath)
+      detectNameArgument(item.value, item.ctx.argPath, this.hints, found, sink);
+    item.dets.push(...found);
+  }
+
+  /** Adds trace-wide term matches to an item (after pass 1, once every term is known). */
+  addTraceTerms(item: Item): void {
+    if (item.replaceWith !== undefined || item.ctx.numeric) return;
+    this.traceTerms.detect(item.value, item.dets);
   }
 
   /** File kinds are basenames; never let an identity hint leak through the placeholder. */
@@ -236,6 +305,7 @@ class Redactor {
     let needRescan = dropped > 0;
     for (let round = 0; needRescan && round < 2; round++) {
       const again = this.scanner.detect(text, item.scan).filter((d) => !d.fakeSha);
+      if (!item.scan.numeric) this.traceTerms.detect(text, again);
       const r = resolveDetections(again, placeholderSpans(text, this.trusted));
       if (r.accepted.length === 0) break;
       const ap = applyDetections(text, r.accepted, this.alloc);
@@ -252,6 +322,7 @@ class Redactor {
    */
   redactToolName(name: string): string {
     const dets = this.scanner.detect(name, { hintsOnly: true });
+    this.traceTerms.detect(name, dets);
     const mcp = privateMcpServer(name);
     if (mcp) dets.push(mcp);
     if (dets.length === 0) return name;
@@ -302,6 +373,23 @@ class Redactor {
       if (it.ctx.numeric || it.value.length < 20) return;
       for (const span of commentSpans(it.value))
         consider(i, span.start, it.value.slice(span.start, span.end));
+    });
+    // Whatever budget is left goes to prose in tool output (§R16). Text that doesn't fit isn't
+    // counted as skipped: tool output was never promised to NER.
+    let full = false;
+    items.forEach((it, i) => {
+      if (full || it.replaceWith !== undefined || it.ctx.field !== "tool_result") return;
+      if (it.value.length < 20) return;
+      for (const span of proseSpans(it.value)) {
+        const text = it.value.slice(span.start, span.end);
+        const bytes = utf8Length(text);
+        if (used + bytes > budget) {
+          full = true;
+          return;
+        }
+        used += bytes;
+        jobs.push({ item: i, offset: span.start, text, bytes });
+      }
     });
     const batches: (typeof jobs)[] = [];
     let cur: typeof jobs = [];
@@ -436,6 +524,63 @@ function privateMcpServer(name: string): Detection | null {
     key: server.toLowerCase(),
     priority: PRIORITY.pathRoot,
   };
+}
+
+/** Calls `fn` with every tool name in the trace (tool calls and tool results, subagents too). */
+function forEachToolName(trace: Trace, fn: (name: string) => void): void {
+  const visit = (messages: Message[], subs: Subagent[]) => {
+    for (const m of messages) {
+      if (m.role === "assistant") for (const p of m.content) if (p.type === "tool_call") fn(p.name);
+      if (m.role === "tool") fn(m.name);
+    }
+    for (const s of subs) visit(s.messages, s.subagents);
+  };
+  visit(trace.messages, trace.subagents);
+}
+
+/**
+ * Registers every private MCP server name as a trace-wide term with the tool name's placeholder
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R17), so `megabank-internal` doesn't survive in
+ * arguments, results or replies and give the placeholder away. Medium confidence: the tool name
+ * itself is still verified (R7); a path rewrite that happens to contain the name never blocks.
+ */
+function registerMcpServers(trace: Trace, r: Redactor): void {
+  const seen = new Set<string>();
+  forEachToolName(trace, (name) => {
+    const mcp = privateMcpServer(name);
+    if (!mcp || seen.has(mcp.key!)) return;
+    seen.add(mcp.key!);
+    for (const v of privateServerTerms(name.slice(mcp.start, mcp.end)))
+      r.traceTerms.add(
+        v,
+        {
+          label: mcp.label,
+          category: mcp.category,
+          rule: "mcp-server-name-text",
+          key: mcp.key!,
+          confidence: "medium",
+          priority: PRIORITY.hint,
+        },
+        true,
+      );
+  });
+}
+
+/**
+ * Hints with the Windows home folders a WSL session reached (`/mnt/c/Users/<x>/…`) added as
+ * home directories, when the uploader's own home is a Linux one
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md §R18). The Windows user is the same person, so its
+ * name is then redacted everywhere and checked before upload like any identity hint.
+ */
+function withWslHomes(trace: Trace, opts: RedactOptions): RedactOptions {
+  const h = opts.hints;
+  if (!h.homeDirs.some((d) => /^\/(?:home\/[^/]+|root)\/?$/.test(d.trim()))) return opts;
+  const found = new Set<string>();
+  forEachTraceString(trace, (v) => wslWindowsHomes(v, found));
+  const known = new Set(h.homeDirs.map((d) => d.trim().replace(/\/+$/, "").toLowerCase()));
+  const extra = [...found].filter((d) => !known.has(d.toLowerCase())).slice(0, 4);
+  if (extra.length === 0) return opts;
+  return { ...opts, hints: { ...h, homeDirs: [...h.homeDirs, ...extra] } };
 }
 
 /**
@@ -576,8 +721,9 @@ function riskFlags(
   if (nerStats.skippedBytes > 0)
     flags.push({
       code: "ner_budget_exceeded",
-      severity: "info",
-      message: `${nerStats.skippedBytes.toLocaleString("en-US")} bytes of text exceeded the NER budget`,
+      // High: publishing it needs the user's say-so (docs/plans/PRODUCTION_READINESS_PLAN.md §R20).
+      severity: "high",
+      message: `${nerStats.skippedBytes.toLocaleString("en-US")} bytes of text exceeded the NER budget; names of people/organizations there may remain`,
     });
   const h = opts.hints;
   if (
@@ -614,6 +760,49 @@ function riskFlags(
 }
 
 /**
+ * A title cut to `max` characters at a word boundary that never ends inside a placeholder
+ * (`[REDACTED_EMAIL_1]` is kept whole or dropped).
+ */
+function cutTitle(line: string, max: number): string {
+  const t = truncateTitle(line, max);
+  if (t === line) return t;
+  const kept = t.length - 1;
+  for (const m of line.matchAll(PLACEHOLDER_SPAN_RE))
+    if (m.index < kept && m.index + m[0].length > kept)
+      return `${line.slice(0, m.index).trimEnd()}…`;
+  return t;
+}
+
+/** The title `deriveTitle` would give, built from (redacted) messages with `cutTitle`. */
+function titleFrom(messages: Message[]): string {
+  return cutTitle(deriveTitle(messages, Number.POSITIVE_INFINITY), DERIVED_TITLE_MAX);
+}
+
+const TRAILING_TOKEN_RE = /[\p{L}\p{N}_+/=.@%:-]+$/u;
+
+/**
+ * Titles and redaction (docs/plans/PRODUCTION_READINESS_PLAN.md §R19). A title cut before
+ * redaction can end in part of a secret (`ghp_Ab3d…`) that no rule matches any more.
+ * - Derived from the first prompt: rebuilt from the redacted messages after pass 2 (returns
+ *   `rebuild`), so it carries the prompt's placeholders.
+ * - Set by the agent: `buildTrace` now cuts it between words, so every token in it is whole and
+ *   scanned. A title cut mid-token by an older parser (300 characters, or a derived-length
+ *   title ending in "…" that no longer matches its prompt) loses its last, partial token.
+ */
+function prepareTitle(trace: Trace): { trace: Trace; rebuild: boolean } {
+  const title = trace.title;
+  if (title === deriveTitle(trace.messages) || title === titleFrom(trace.messages))
+    return { trace: { ...trace, title: "" }, rebuild: true };
+  const legacyCut =
+    (title.length === TITLE_MAX && !title.endsWith("…")) ||
+    (title.length === DERIVED_TITLE_MAX && title.endsWith("…"));
+  if (!legacyCut) return { trace, rebuild: false };
+  const body = title.endsWith("…") ? title.slice(0, -1) : title;
+  const cut = body.replace(TRAILING_TOKEN_RE, "").trimEnd();
+  return { trace: { ...trace, title: `${cut}…` }, rebuild: false };
+}
+
+/**
  * Runs the verification detectors over a trace without changing it. Returns findings that
  * would block publication (masked previews only).
  */
@@ -635,8 +824,8 @@ function uploadableFlag(f: RiskFlag): RiskFlag {
   return { code: f.code, severity: f.severity, message };
 }
 
-export async function redactTrace(input: Trace, opts: RedactOptions): Promise<RedactResult> {
-  const maxBytes = opts.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
+export async function redactTrace(input: Trace, given: RedactOptions): Promise<RedactResult> {
+  const maxBytes = given.maxToolResultBytes ?? DEFAULT_MAX_TOOL_RESULT_BYTES;
   const truncatedTrace = truncateToolResults(input, maxBytes);
   let truncated = 0;
   {
@@ -649,9 +838,12 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       if (c.field === "tool_result" && before[i++] !== v) truncated++;
     });
   }
-  let trace = refreshDerived(sanitizeMetadata(truncatedTrace));
+  const titled = prepareTitle(refreshDerived(sanitizeMetadata(truncatedTrace)));
+  let trace = titled.trace;
+  const opts = withWslHomes(trace, given);
   const r = new Redactor(opts);
   r.trustPriorPass(trace);
+  registerMcpServers(trace, r);
   const extraFlags: RiskFlag[] = [];
 
   // Pass 1: classify and detect on every string (same traversal order as pass 2).
@@ -662,6 +854,7 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
       for (const m of value.matchAll(LONG_SHA_RE)) r.alloc.registerLongSha(m[0]);
     items.push(r.prepare(value, ctx));
   });
+  if (r.traceTerms.size) for (const item of items) r.addTraceTerms(item);
 
   let nerStats = { bytesScanned: 0, skippedBytes: 0 };
   if (opts.ner) nerStats = await r.runNer(items, opts.ner, extraFlags);
@@ -670,11 +863,15 @@ export async function redactTrace(input: Trace, opts: RedactOptions): Promise<Re
   let idx = 0;
   trace = mapTraceStrings(trace, (value, ctx) => {
     let item = items[idx++];
-    if (!item || item.value !== value || item.ctx.field !== ctx.field) item = r.prepare(value, ctx);
+    if (!item || item.value !== value || item.ctx.field !== ctx.field) {
+      item = r.prepare(value, ctx);
+      r.addTraceTerms(item);
+    }
     return r.apply(item, value);
   });
 
   trace = refreshDerived(rekeyMetadata(trace, r));
+  if (titled.rebuild) trace = { ...trace, title: titleFrom(trace.messages) };
   const verification = verify(trace, r);
   const flags = riskFlags(r, opts, truncated, nerStats, verification, extraFlags);
   const shapes = mergeShapes(input.redaction?.shapes, r.alloc.shapes, placeholdersIn(trace));

@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import {
   parseSession,
   SESSION_BYTES_CEILING,
   SessionTooLargeError,
+  summarizeSession,
 } from "../src/index.js";
 import { readSessionText } from "../src/util/fs.js";
 import { inflate, readMaybeZstd } from "../src/util/zstd.js";
@@ -98,6 +99,127 @@ describe("session size limit", () => {
     for (const ref of refs) {
       const err = await parseSession(ref).catch((e: unknown) => e);
       expect(err, ref.agent).toBeInstanceOf(SessionTooLargeError);
+    }
+  });
+
+  it("opencode caps its legacy JSON storage files", async () => {
+    const { tmp, root } = await stageFixture("opencode/legacy/storage", "xdg/opencode/storage");
+    const env = { XDG_DATA_HOME: join(tmp, "xdg") };
+    const listed = () => discover({ home: tmp, env, agents: ["opencode"] });
+    const ref = (await listed()).find((r) => r.sessionId === "ses_legacy")!;
+    expectValid((await parseSession(ref)).trace);
+    const limit = 2000;
+    // A part file above the limit fails the parse with the clear error.
+    await appendFile(join(root, "part", "msg_l2", "prt_l2a.json"), " ".repeat(limit));
+    limitTo(limit);
+    const err = await parseSession(ref).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SessionTooLargeError);
+    expect((err as SessionTooLargeError).path).toContain("prt_l2a.json");
+    // A session metadata file above it is skipped while listing, not read whole.
+    await appendFile(join(root, "session", "prj_legacy", "ses_legacy.json"), " ".repeat(limit));
+    expect((await listed()).some((r) => r.sessionId === "ses_legacy")).toBe(false);
+  });
+
+  it("gemini-cli reads .project_root through the cap", async () => {
+    const { tmp, root } = await stageFixture("gemini-cli", "gemini-home/.gemini");
+    const env = { GEMINI_CLI_HOME: `${tmp}/gemini-home` };
+    const listed = () => discover({ home: tmp, env, agents: ["gemini-cli"] });
+    expect((await listed()).every((r) => r.projectPath === "/workspace/gem")).toBe(true);
+    await appendFile(join(root, "tmp", "a1b2c3", ".project_root"), " ".repeat(4000));
+    limitTo(2000);
+    const refs = await listed();
+    expect(refs.length).toBeGreaterThan(0);
+    expect(refs.every((r) => r.projectPath === null)).toBe(true);
+  });
+
+  it("claude-code caps subagent transcripts and persisted tool outputs too", async () => {
+    const SID = "11111111-1111-4111-8111-111111111111";
+    const stage = async () => {
+      const { tmp, root } = await stageFixture("claude-code", "claude");
+      const refs = await discover({
+        home: tmp,
+        env: { CLAUDE_CONFIG_DIR: root },
+        agents: ["claude-code"],
+      });
+      const ref = refs.find((r) => r.sessionId === SID)!;
+      return { ref, dir: join(root, "projects", "-workspace-demo", SID) };
+    };
+    const limit = 20_000; // the main transcript is about 14 KB
+    // A subagent transcript above the limit fails the parse with the same clear error.
+    const sub = await stage();
+    await appendFile(join(sub.dir, "subagents", "agent-abc123.jsonl"), `\n${" ".repeat(limit)}\n`);
+    expect((await parseSession(sub.ref)).trace.subagents).toHaveLength(1);
+    limitTo(limit);
+    const err = await parseSession(sub.ref).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SessionTooLargeError);
+    expect((err as SessionTooLargeError).path).toContain("agent-abc123.jsonl");
+    vi.unstubAllEnvs();
+    // A persisted tool output above the limit keeps the preview from the transcript.
+    const out = await stage();
+    await writeFile(join(out.dir, "tool-results", "toolu_3.txt"), "z".repeat(limit + 1));
+    expect(JSON.stringify((await parseSession(out.ref)).trace)).toContain("z".repeat(limit));
+    limitTo(limit);
+    const r = await parseSession(out.ref);
+    expectValid(r.trace);
+    expect(JSON.stringify(r.trace)).not.toContain("zzzz");
+    expect(JSON.stringify(r.trace)).toContain("persisted-output");
+    expect(r.warnings.some((w) => w.startsWith("tool-result-file-too-large"))).toBe(true);
+  });
+
+  it("claude-code skips a subagent metadata file above the limit with a warning", async () => {
+    const SID = "11111111-1111-4111-8111-111111111111";
+    const { tmp, root } = await stageFixture("claude-code", "claude");
+    const refs = await discover({
+      home: tmp,
+      env: { CLAUDE_CONFIG_DIR: root },
+      agents: ["claude-code"],
+    });
+    const ref = refs.find((r) => r.sessionId === SID)!;
+    const meta = join(
+      root,
+      "projects",
+      "-workspace-demo",
+      SID,
+      "subagents",
+      "agent-abc123.meta.json",
+    );
+    const limit = 20_000; // the main transcript is about 14 KB, the subagent's about 2 KB
+    // Trailing whitespace keeps it valid JSON, so only the size limit can skip it.
+    await appendFile(meta, " ".repeat(limit));
+    expect((await parseSession(ref)).trace.subagents[0]).toMatchObject({
+      parent_tool_call_id: "toolu_3",
+      agent_type: "Explore",
+    });
+    limitTo(limit);
+    const r = await parseSession(ref);
+    expectValid(r.trace);
+    expect(r.trace.subagents).toHaveLength(1);
+    expect(r.trace.subagents[0]).toMatchObject({ id: "abc123", agent_type: null });
+    expect(r.warnings.some((w) => w.startsWith("subagent-meta-too-large"))).toBe(true);
+  });
+
+  it("claude-code and pi summaries (traces list) refuse sessions above the limit", async () => {
+    const claude = await stageFixture("claude-code", "claude");
+    const pi = await stageFixture("pi", "pi-agent");
+    const refs = [
+      ...(await discover({
+        home: claude.tmp,
+        env: { CLAUDE_CONFIG_DIR: claude.root },
+        agents: ["claude-code"],
+      })),
+      ...(await discover({ home: pi.tmp, env: { PI_CODING_AGENT_DIR: pi.root }, agents: ["pi"] })),
+    ];
+    for (const agent of ["claude-code", "pi"])
+      expect(
+        refs.some((r) => r.agent === agent),
+        agent,
+      ).toBe(true);
+    for (const ref of refs) expect((await summarizeSession(ref)).messageCount).toBeGreaterThan(0);
+    limitTo(64);
+    for (const ref of refs) {
+      const err = await summarizeSession(ref).catch((e: unknown) => e);
+      expect(err, ref.agent).toBeInstanceOf(SessionTooLargeError);
+      expect((err as SessionTooLargeError).path).toBe(ref.path);
     }
   });
 

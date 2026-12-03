@@ -13,6 +13,7 @@ import {
 import type { RankingService } from "../ranking/service.js";
 import { BlobNotFoundError } from "../storage/blob-store.js";
 import { DecompressedTooLargeError, gunzipGuarded } from "../util/gzip.js";
+import { discardBlobs, enqueueBlobDeletes, flushBlobDeletes } from "./blob-outbox.js";
 import { collectionRoleOf, insertCollectionItems } from "./collections.js";
 import { earnForTrace } from "./credit.js";
 import { loadManualRedactions, ManualRedactionsUnavailableError } from "./manual-redactions.js";
@@ -24,7 +25,6 @@ import {
   supersedeRevision,
   writeRevisionBlob,
 } from "./revisions.js";
-import { deleteBlobsQuietly } from "./shared.js";
 import { hasMinimumContent } from "./trace-content.js";
 
 /** A failure that retrying cannot fix (bad input). */
@@ -100,10 +100,27 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
   const { db, clock, config } = ctx;
   const log = ctx.logger;
 
-  async function loadAndValidate(
+  /**
+   * Reads an upload and parses its JSON. The decompressed buffer and the string decoded from it
+   * live only inside this call, so they can be collected before the trace is validated and
+   * copied (docs/plans/BETA_READINESS_PLAN.md §C5).
+   */
+  async function readUploadJson(
     blobKey: string,
     expected: { sizeBytes: number; sha256: string },
-  ): Promise<Trace> {
+  ): Promise<unknown> {
+    const text = await readUploadText(blobKey, expected);
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new ProcessingError("Body is not valid JSON");
+    }
+  }
+
+  async function readUploadText(
+    blobKey: string,
+    expected: { sizeBytes: number; sha256: string },
+  ): Promise<string> {
     const stream = await ctx.blobs.getStream(blobKey);
     const { data, compressedBytes, compressedSha256 } = await gunzipGuarded(
       stream,
@@ -113,12 +130,18 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
       throw new ProcessingError("Uploaded size does not match the declared size");
     if (compressedSha256 !== expected.sha256)
       throw new ProcessingError("Uploaded body does not match the declared sha256");
-    let json: unknown;
-    try {
-      json = JSON.parse(data.toString("utf8"));
-    } catch {
-      throw new ProcessingError("Body is not valid JSON");
-    }
+    return data.toString("utf8");
+  }
+
+  async function loadAndValidate(
+    blobKey: string,
+    expected: { sizeBytes: number; sha256: string },
+  ): Promise<Trace> {
+    // The raw parsed value is only an argument: once validated, only the schema's copy remains.
+    return validateUpload(await readUploadJson(blobKey, expected));
+  }
+
+  function validateUpload(json: unknown): Trace {
     const parsed = parseTrace(json);
     if (!parsed.ok)
       throw new ProcessingError(`Invalid traces.host/v1 trace: ${parsed.issues.join("; ")}`);
@@ -143,16 +166,17 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
     message: string,
   ): Promise<void> {
     const now = clock.now();
-    await db.transaction(async (tx) => {
+    const queued = await db.transaction(async (tx) => {
       await tx
         .update(uploads)
         .set({ status: "failed", error: message, processedAt: now })
         .where(eq(uploads.id, uploadId));
+      const queued = await enqueueBlobDeletes(tx, [blobKey], { reason: "upload_failed", now });
       const [t] = await tx
         .select({ revision: traces.revision })
         .from(traces)
         .where(eq(traces.id, traceId));
-      if (!t) return;
+      if (!t) return queued;
       // A failed re-upload leaves the existing revision (and status) untouched.
       await tx
         .update(traces)
@@ -162,8 +186,9 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
             : { lastError: message, updatedAt: now },
         )
         .where(eq(traces.id, traceId));
+      return queued;
     });
-    await deleteBlobsQuietly(ctx, [blobKey]);
+    await flushBlobDeletes(ctx, queued);
   }
 
   /**
@@ -301,17 +326,22 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
             collection = r.added.length ? "added" : "skipped";
           } else collection = "skipped";
         }
-        return { invalidated, collection, status, pending };
+        // The upload file and invalidated exports are now unreachable (§C4).
+        const queued = await enqueueBlobDeletes(tx, [up.blobKey, ...invalidated], {
+          reason: "upload_consumed",
+          now,
+        });
+        return { queued, collection, status, pending };
       });
 
       if (!outcome) {
         // Lost a race (trace deleted/updated concurrently): drop what we wrote.
-        await deleteBlobsQuietly(ctx, [stored.blobKey]);
+        await discardBlobs(ctx, [stored.blobKey], "write_discarded");
         return { result: "skipped", reason: "trace changed during processing" };
       }
       writtenKey = null;
       const { status, pending } = outcome;
-      await deleteBlobsQuietly(ctx, [up.blobKey, ...outcome.invalidated]);
+      await flushBlobDeletes(ctx, outcome.queued);
       await purgeSupersededBlobs(up.traceId);
       log?.info(
         {
@@ -333,7 +363,7 @@ export function createProcessingService(ctx: ServiceContext, deps: { ranking: Ra
         ...(pending ? { pending: true as const } : {}),
       };
     } catch (err) {
-      if (writtenKey) await deleteBlobsQuietly(ctx, [writtenKey]);
+      if (writtenKey) await discardBlobs(ctx, [writtenKey], "write_discarded");
       const permanent = isPermanent(err);
       if (!permanent && !finalAttempt) throw err;
       const message =

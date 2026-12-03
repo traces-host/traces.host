@@ -39,6 +39,8 @@ Send credentials in the `Authorization` header as `Bearer <token>`. The API acce
 
 Requests authenticated with the website's cookie are only accepted from traces.host itself: a `POST`, `PUT`, `PATCH` or `DELETE` from another site is rejected with `403`. Bearer tokens aren't affected.
 
+API keys and OAuth tokens always act as an ordinary user, even for an admin's account: moderation and access to removed, quarantined or other people's private content need a signed-in browser session on traces.host.
+
 Endpoints marked **public** work without credentials. Endpoints marked **optional** work without them but show more when you're signed in (your own drafts, private collections you can see, your votes).
 
 Banned accounts get `403` (`details.reason: "banned"`) from endpoints that require sign-in, and are treated as signed out everywhere else.
@@ -60,7 +62,7 @@ Some errors add a `details` object with more information.
 | `forbidden` | 403 | Not allowed. `details.reason` says why, when there's a specific reason (see below). |
 | `not_found` | 404 | Doesn't exist, or you can't see it. Private things never reveal that they exist. |
 | `conflict` | 409 | The resource is in the wrong state (for example, still processing), or changed at the same time. |
-| `payload_too_large` | 413 | An upload or export is over the size limit. |
+| `payload_too_large` | 413 | An upload or export is over the size limit, or a JSON request body is too large (64 KB for most endpoints; more where the body allows it, such as trace edits and collection readmes). `details.maxBytes` gives the limit for bodies. |
 | `upgrade_required` | 426 | Your CLI, Traces Code or redactor is older than the server accepts. See [Client versions](#client-versions). |
 | `rate_limited` | 429 | Too many requests. See [Rate limits](#rate-limits). |
 | `internal` | 500 | Something went wrong on our side. |
@@ -97,12 +99,17 @@ The `details.reason` values you can get:
 | GET | `/me` | required | The signed-in user. |
 | POST | `/me/terms` | required | Accept the current Terms of Service and Disclaimer. |
 | GET | `/me/traces` | required | Your own traces, drafts included. |
+| GET | `/me/invitations` | required | Your pending invitations to contribute to collections. |
+| POST | `/me/invitations/:collectionId` | required | Accept an invitation. |
+| DELETE | `/me/invitations/:collectionId` | required | Decline an invitation. |
 
-**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role`, `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
+**`GET /me`** returns `id`, `username`, `displayName`, `avatarUrl`, `reputation`, `role` (your account's role, shown even when the credential can't use admin powers), `canVote`, and the Terms status: `tosAcceptedAt`, `tosVersion` (the version you accepted), `termsVersion` (the current one) and `termsAccepted`.
 
 **`POST /me/terms`** takes `{ "version": "<termsVersion>" }`, using `termsVersion` from `GET /me`. It records that you accept the Terms of Service and Disclaimer and have read the Privacy notice, and returns the updated user. If the Terms changed in the meantime, you get `409 terms_outdated`.
 
 **`GET /me/traces`** takes `status` (a list of statuses, for example `draft,published`; by default everything except removed traces), `cursor`, and `limit` (1 to 100, default 50). It returns `{ items: TraceCard[], nextCursor }`, newest first.
+
+**`GET /me/invitations`** returns `{ items }`, newest first, each with the `collection` (a `CollectionSummary`, private ones included), `invitedBy` (a user, or `null` if that account was deleted) and `invitedAt`. **`POST /me/invitations/:collectionId`** accepts one: you become a contributor, and it returns the `CollectionSummary` with your `role`. Accepting again changes nothing; without a pending invitation it returns `404`. **`DELETE /me/invitations/:collectionId`** declines one and returns `204`, also when there was none; it never removes you from a collection you already contribute to.
 
 ### Traces
 
@@ -120,7 +127,8 @@ The `details.reason` values you can get:
 | DELETE | `/traces/:id/pending` | owner | Discard a pending update. |
 | PUT | `/traces/:id/vote` | required | Vote on a trace. |
 | DELETE | `/traces/:id/vote` | required | Remove your vote. |
-| POST | `/traces/:id/report` | required | Report a trace. |
+| GET | `/traces/:id/report` | none | A form token for reporting without an account. |
+| POST | `/traces/:id/report` | optional | Report a trace. |
 
 #### Searching
 
@@ -183,7 +191,7 @@ Every option except `format=canonical&replacements=placeholders` is a conversion
 
 It returns the updated `TraceDetail`. Changing the title or redacting saves a new revision, and redacting deletes the older revisions; see [Redacting what was missed](REVIEWING.md#redacting-what-was-missed). If there's a pending update, it's redacted too. Returns `409` while the trace is uploading, processing or failed.
 
-**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. If the trace's risk flags include `ner_not_run` or `ner_failed` (name detection didn't run when it was redacted), the body also needs `"acknowledgeNerNotRun": true`, confirming you checked it for names; without it the response is `400` with `details.reason: "ner_not_run"`. It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
+**`POST /traces/:id/publish`** requires the body `{ "acceptCc0": true }`, dedicating the trace to the public domain. If the trace's risk flags include `ner_not_run` or `ner_failed` (name detection didn't run when it was redacted) or `ner_budget_exceeded` (it ran on only part of the trace), the body also needs `"acknowledgeNerNotRun": true`, confirming you checked it for names; without it the response is `400` with `details.reason` `"ner_not_run"` or, when name detection only partly ran, `"ner_budget_exceeded"`. Publishing at upload time (`POST /uploads` with `publish: true`) doesn't check these flags: the CLI refuses such a trace itself unless you opt out (`--no-ner`, `--allow-partial-ner`). It needs the current Terms accepted (`403 terms_required` otherwise) and returns `403 quarantined` for a quarantined trace. Only drafts can be published (`409` otherwise). Publishing an already published trace does nothing.
 
 **`POST /traces/:id/unpublish`** turns a published trace back into a draft.
 
@@ -193,7 +201,7 @@ It returns the updated `TraceDetail`. Changing the title or redacting saves a ne
 
 When you re-upload a published trace without publishing, the new version waits as a pending update. See [Re-uploads](#re-uploads).
 
-**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms, and, when the update was redacted without name detection, the body `{ "acknowledgeNerNotRun": true }` (as for publishing a draft). Returns `409` if nothing is pending or another upload is still processing.
+**`POST /traces/:id/pending/publish`** makes the pending update the live version and returns the `TraceDetail`. For a published trace it needs the current Terms, and, when the update was redacted without name detection or with partial name detection, the body `{ "acknowledgeNerNotRun": true }` (as for publishing a draft). Returns `409` if nothing is pending or another upload is still processing.
 
 **`DELETE /traces/:id/pending`** discards the pending update and returns the `TraceDetail`. It succeeds when nothing is pending. Returns `409` while an upload is processing.
 
@@ -202,6 +210,8 @@ When you re-upload a published trace without publishing, the new version waits a
 **`PUT /traces/:id/vote`** takes `{ "value": 1 }` or `{ "value": -1 }` and returns `{ upvotes, downvotes, quality, myVote }`. You can only vote on published traces, not your own, and you need to meet the [voting rules](COLLECTIONS.md#voting-and-quality). **`DELETE /traces/:id/vote`** removes your vote and returns the same shape.
 
 **`POST /traces/:id/report`** takes `{ reason, details? }`. `reason` is one of `pii_leak`, `secret_leak`, `low_quality`, `spam`, `malicious` or `other`, and `details` is up to 2,000 characters. It returns `201 { id, status, quarantined }`. A leak report from the trace's owner, or from a user with reputation of 20 or more, quarantines the trace immediately. Reporting the same trace again for the same reason, while the first report is open, returns the existing report.
+
+You can report a published trace without signing in. First call **`GET /traces/:id/report`**, which returns `{ formToken, minDelayMs, maxAgeMs }`, then send the report with `formToken` added to the body between `minDelayMs` (3 seconds) and `maxAgeMs` (2 hours) after that call. A token that is missing, for another trace, too new or too old gets `400` with `details.reason` set to `form_token_invalid`, `form_too_fast` or `form_token_expired`. You may add `contact`, an email address of up to 254 characters where a moderator can reach you; it is deleted when the report is resolved or 90 days after you send it, whichever comes first. Reports without an account are limited to 10 per day per IP address. A report without an account never quarantines the trace: it goes to the moderation queue, where leak reports are reviewed first. Repeating it from the same connection for the same reason while it is open returns the existing report. Signed-in reports ignore `formToken` and `contact`.
 
 ### Collections
 
@@ -219,9 +229,9 @@ When you re-upload a published trace without publishing, the new version waits a
 | PUT | `/collections/:id/items` | owner | Reorder items. |
 | DELETE | `/collections/:id/items/:traceId` | owner, contributor | Remove an item. |
 | PUT, DELETE | `/collections/:id/like` | required | Like or unlike. |
-| GET | `/collections/:id/members` | optional | List contributors. |
-| POST | `/collections/:id/members` | owner | Add a contributor. |
-| DELETE | `/collections/:id/members/:userId` | owner, or the member | Remove a contributor, or leave. |
+| GET | `/collections/:id/members` | optional | List contributors (and, for the owner, pending invitations). |
+| POST | `/collections/:id/members` | owner | Invite a contributor. |
+| DELETE | `/collections/:id/members/:userId` | owner, or the member | Remove a contributor or cancel an invitation, or leave. |
 
 **`GET /collections`** with `?owner=<username>` lists that user's collections you can see: public ones, plus private ones you own or contribute to. Without `owner` (sign-in required), it lists collections you own, then those you contribute to, each with your `role`. Returns `{ items: CollectionSummary[] }`.
 
@@ -254,7 +264,9 @@ It returns `201` with the `CollectionSummary`. You can create 30 collections an 
 
 **`PUT /collections/:id/like`** and **`DELETE /collections/:id/like`** return `{ likeCount, likedByMe }`. You can't like your own collection. 200 likes a day.
 
-**`POST /collections/:id/members`** takes `{ username }` and returns `201`. It takes effect immediately. **`DELETE /collections/:id/members/:userId`** takes the member's user id (not username) and returns `204`.
+**`GET /collections/:id/members`** returns `{ items }`, each with `user`, `role`, `status` and `addedAt`. Everyone sees the contributors (`status: "active"`); the owner also sees people invited who haven't accepted yet (`status: "invited"`).
+
+**`POST /collections/:id/members`** takes `{ username }` and returns `201` with the member. It sends an invitation (`status: "invited"`): the user becomes a contributor only when they accept it with [`POST /me/invitations/:collectionId`](#account). Inviting a current contributor or a pending invitee again changes nothing. **`DELETE /collections/:id/members/:userId`** takes the member's user id (not username) and returns `204`. The owner uses it to remove a contributor or cancel an invitation; a user can use it on themselves to leave, or to decline an invitation.
 
 ### Exports
 
@@ -359,13 +371,19 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | --- | --- | --- |
 | Uploads | 60 per hour | 180 per hour |
 | Votes | 200 per day | 600 per day (shared with collection likes) |
-| Reports | 20 per day | 60 per day |
+| Reports | 20 per day | 60 per day (with or without an account) |
+| Reports without an account | | 10 per day |
 | Exports built | 10 per hour | 30 per hour |
 | New collections | 30 per hour | |
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
+| Title changes and redactions (`PATCH /traces/:id`) | 60 per hour | |
+| Searches (`GET /traces`) | | 30 per minute |
+| Collection searches (`GET /collections/search`) | | 30 per minute |
+| Trace content (`GET /traces/:id/content`) | | 120 at once, then 2 per second; each full MiB of stored (compressed) trace sent counts as one more request |
+| Download conversions not made yet (`GET /traces/:id/download`) | | 20 per hour |
 
-Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Limits refill gradually rather than all at once: you can use the whole allowance in a burst, then it comes back a little at a time. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Searches and trace content are counted by each server separately, so with several servers running the effective limit can be higher. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 

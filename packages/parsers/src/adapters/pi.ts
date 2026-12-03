@@ -9,7 +9,7 @@ import {
   readDirSafe,
   readHead,
   readSessionText,
-  readTextSafe,
+  readSessionTextSafe,
   statSafe,
   str,
   toMs,
@@ -331,7 +331,8 @@ async function* discover(env: DiscoverEnv): AsyncIterable<SessionRef> {
 
 async function summarize(ref: SessionRef): Promise<SessionSummary> {
   const w = new Warnings();
-  const recs = parseJsonl((await readTextSafe(ref.path)) ?? "", w, "session");
+  // Capped like parse (§R21): above TRACES_MAX_SESSION_MB this throws SessionTooLargeError.
+  const recs = parseJsonl((await readSessionTextSafe(ref.path)) ?? "", w, "session");
   const header = recs.find((r) => r.type === "session");
   let title: string | null = null;
   let model: string | null = null;

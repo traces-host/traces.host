@@ -83,7 +83,9 @@ export function reviewLines(p: PrepareResult, ctx: ReviewContext): string[] {
   );
   if (p.nerRequiredForPublish)
     lines.push(
-      "Publishing needs the name detector: you'll be asked to download it or to publish without it. Drafts upload either way.",
+      nerPartial(p)
+        ? "The session has more text than the name detector scans: publishing asks you first. Drafts upload either way."
+        : "Publishing needs the name detector: you'll be asked to download it or to publish without it. Drafts upload either way.",
     );
   for (const w of p.warnings) lines.push(w);
   if (ctx.running)
@@ -152,21 +154,58 @@ export function downloadQuestion(s: RedactionStatusResult): string | null {
 }
 
 export interface NerChoice {
-  value: "download" | "without" | "draft";
+  /** `partial`: publish anyway, preparing again with `allowPartialNer: true`. */
+  value: "download" | "without" | "partial" | "draft";
   label: string;
   description: string;
+}
+
+/**
+ * Name detection ran but didn't cover the whole trace (`ner_budget_exceeded`), and nothing else
+ * is wrong with it. Only CLIs that understand `allowPartialNer` report `ner.partial`.
+ */
+export function nerPartial(p: PrepareResult): boolean {
+  return (
+    p.ner.partial === true &&
+    p.ner.status === "loaded" &&
+    !p.riskFlags.some((f) => f.code === "ner_failed")
+  );
 }
 
 /**
  * The question asked when the user chose to publish but name detection didn't run on the prepared
  * trace (`PrepareResult.nerRequiredForPublish`, or an upload refused with `RPC_ERROR.nerRequired`):
  * download the models and redact again, publish without name detection (prepare again with
- * `ner: false`), or upload a private draft. Downloading is offered only when it can help.
+ * `ner: false`), or upload a private draft. Downloading is offered only when it can help. When it
+ * ran but the trace had more text than it scans (`nerPartial`), the choice is to publish anyway
+ * or upload a draft (docs/plans/PRODUCTION_READINESS_PLAN.md §R20).
  */
 export function nerRequiredForm(
   p: PrepareResult,
   s: RedactionStatusResult,
 ): { title: string; message: string; options: NerChoice[]; defaultChoice: NerChoice["value"] } {
+  if (nerPartial(p))
+    return {
+      title: "Publish with partial name detection?",
+      message: [
+        "This session has more text than the name detector scans (about 2 MB), so part of it was checked by rules only.",
+        "Names of people and organizations may remain there, and published traces are public and permanent.",
+      ].join(" "),
+      options: [
+        {
+          value: "draft",
+          label: "Upload a private draft instead",
+          description: "Only you can see it. Review it on traces.host, then publish it there.",
+        },
+        {
+          value: "partial",
+          label: "Publish anyway",
+          description:
+            "The text the name detector didn't scan was checked by rules, your details and your deny list only.",
+        },
+      ],
+      defaultChoice: "draft",
+    };
   const why =
     p.ner.status === "not-downloaded"
       ? "the name detector isn't downloaded"

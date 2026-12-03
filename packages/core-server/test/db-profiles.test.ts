@@ -64,22 +64,63 @@ describe("postgresOptions", () => {
 });
 
 describe("DB_PROFILES", () => {
-  it("has a profile per service with a distinct application name and no timeouts in code", () => {
+  it("has a profile per service with a distinct application name", () => {
     expect(Object.keys(DB_PROFILES).sort()).toEqual(["gateway", "web", "worker"]);
     const names = Object.values(DB_PROFILES).map((p) => p.applicationName);
     expect(new Set(names).size).toBe(names.length);
-    // Owner values (docs/plans/BETA_READINESS_PLAN.md C1): unset means today's behaviour.
-    for (const p of Object.values(DB_PROFILES)) expect(p.defaults).toEqual({});
   });
 
-  it("sets only the application name when no variable is set", () => {
+  it("defaults to the owner's timeouts (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values)", () => {
+    expect(DB_PROFILES.web.defaults).toEqual({
+      statementTimeoutMs: 15_000,
+      lockTimeoutMs: 5_000,
+      idleInTxTimeoutMs: 30_000,
+      queueTimeoutSec: 10,
+    });
+    expect(DB_PROFILES.gateway.defaults).toEqual({
+      statementTimeoutMs: 5_000,
+      lockTimeoutMs: 2_000,
+      idleInTxTimeoutMs: 15_000,
+      queueTimeoutSec: 5,
+    });
+    expect(DB_PROFILES.worker.defaults).toEqual({
+      statementTimeoutMs: 600_000,
+      lockTimeoutMs: 30_000,
+      idleInTxTimeoutMs: 300_000,
+      queueTimeoutSec: 60,
+    });
+  });
+
+  it("applies the profile's defaults when no variable is set", () => {
     for (const name of ["web", "gateway", "worker"] as const) {
+      const { applicationName, defaults } = DB_PROFILES[name];
       const opts = dbProfileOptions(name, {});
-      expect(opts).toEqual({ applicationName: DB_PROFILES[name].applicationName });
-      expect(postgresOptions(opts).connection).toEqual({
-        application_name: DB_PROFILES[name].applicationName,
+      expect(opts).toEqual({ applicationName, ...defaults });
+      const pg = postgresOptions(opts);
+      expect(pg.queue_timeout).toBe(defaults.queueTimeoutSec);
+      expect(pg.connection).toEqual({
+        application_name: applicationName,
+        statement_timeout: defaults.statementTimeoutMs,
+        lock_timeout: defaults.lockTimeoutMs,
+        idle_in_transaction_session_timeout: defaults.idleInTxTimeoutMs,
       });
     }
+  });
+
+  it("lets one variable override its default and keeps the others", () => {
+    expect(dbProfileOptions("web", { DB_STATEMENT_TIMEOUT_MS: "20000" })).toEqual({
+      applicationName: "traces-host-web",
+      statementTimeoutMs: 20_000,
+      lockTimeoutMs: 5_000,
+      idleInTxTimeoutMs: 30_000,
+      queueTimeoutSec: 10,
+    });
+  });
+
+  it("turns a default off with 0", () => {
+    const opts = dbProfileOptions("gateway", { DB_STATEMENT_TIMEOUT_MS: "0" });
+    expect(opts.statementTimeoutMs).toBe(0);
+    expect(postgresOptions(opts).connection).toMatchObject({ statement_timeout: 0 });
   });
 
   it("reads every timeout from the environment", () => {
@@ -105,9 +146,12 @@ describe("DB_PROFILES", () => {
   });
 
   it("treats an empty variable as unset", () => {
-    expect(dbProfileOptions("web", { DB_STATEMENT_TIMEOUT_MS: "" })).toEqual({
-      applicationName: "traces-host-web",
-    });
+    expect(dbProfileOptions("web", { DB_STATEMENT_TIMEOUT_MS: "" })).toEqual(
+      dbProfileOptions("web", {}),
+    );
+    expect(dbProfileOptions("web", { DB_STATEMENT_TIMEOUT_MS: "" }).statementTimeoutMs).toBe(
+      15_000,
+    );
   });
 
   it.each(["-1", "1.5", "5s", "abc", "2147483648"])("rejects %j", (value) => {

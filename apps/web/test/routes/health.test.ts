@@ -40,4 +40,17 @@ describe("GET /api/health", () => {
     const r = await call(health, "/api/health");
     expect(r.status).toBe(503);
   });
+
+  it("returns 503 for a test Clerk key in production (§I11)", async () => {
+    t = await setup();
+    vi.stubEnv("RAILWAY_ENVIRONMENT", "production");
+    vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", "production");
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_live_Y2xlcmsudHJhY2VzLmhvc3Qk");
+    vi.stubEnv("CLERK_SECRET_KEY", "sk_live_abc");
+    vi.stubEnv("CLERK_WEBHOOK_SIGNING_SECRET", "whsec_abc");
+    expect((await call(health, "/api/health")).status).toBe(200);
+    vi.stubEnv("CLERK_SECRET_KEY", "sk_test_abc");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await call(health, "/api/health")).status).toBe(503);
+  });
 });
