@@ -5,6 +5,7 @@ import {
   mcpServerSpan,
   modelDetections,
   normalizeModel,
+  privateServerTerms,
 } from "../src/detect/names.js";
 import { Scanner } from "../src/scan.js";
 import { emptyHints } from "../src/types.js";
@@ -80,6 +81,32 @@ describe("MCP server names", () => {
       "[REDACTED_MCP_SERVER_1]",
     ])
       expect(isPublicMcpServer(s), s).toBe(false);
+  });
+});
+
+describe("private MCP server terms", () => {
+  it("lists the spellings to redact across the trace", () => {
+    expect(privateServerTerms("megabank-internal")).toEqual([
+      "megabank-internal",
+      "megabank_internal",
+    ]);
+    expect(privateServerTerms("claude_ai_Megabank_Ledger")).toEqual([
+      "claude_ai_Megabank_Ledger",
+      "claude-ai-Megabank-Ledger",
+      "Megabank_Ledger",
+      "Megabank-Ledger",
+      "Megabank Ledger",
+    ]);
+    expect(privateServerTerms("plugin_quillfeather_tools")).toEqual([
+      "plugin_quillfeather_tools",
+      "plugin-quillfeather-tools",
+      "quillfeather_tools",
+      "quillfeather-tools",
+      "quillfeather",
+    ]);
+    // Generic, common or technical names identify no one.
+    expect(privateServerTerms("notes")).toEqual([]);
+    expect(privateServerTerms("postgres-local")).toEqual([]);
   });
 });
 

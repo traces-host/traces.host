@@ -283,6 +283,20 @@ const GENERATORS: Record<string, (r: Rng) => FpItem> = {
       '<img src="/media/logo.png">',
     ]),
   }),
+  windows_paths: (r) => ({
+    name: "Windows, WSL and Git Bash system paths",
+    text: r.pick([
+      "/c/Program Files/Git/bin/bash.exe --login",
+      "export PATH=/mnt/c/Program Files/nodejs:$PATH",
+      'cd "C:\\Program Files (x86)\\Steam"',
+      "C:\\Users\\Public\\Documents\\shared.txt",
+      "/mnt/c/Users/Default/AppData/Local",
+      "/mnt/c/Users/All Users/Microsoft",
+      "/mnt/data/models/llama.gguf",
+      "/mnt/c/Windows/System32/cmd.exe",
+      "/c/Windows/System32/drivers/etc/hosts",
+    ]),
+  }),
   public_mcp_tools: (r) => ({
     name: "public MCP tools",
     text: "ok",
