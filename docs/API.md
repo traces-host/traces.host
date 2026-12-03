@@ -60,7 +60,7 @@ Some errors add a `details` object with more information.
 | `forbidden` | 403 | Not allowed. `details.reason` says why, when there's a specific reason (see below). |
 | `not_found` | 404 | Doesn't exist, or you can't see it. Private things never reveal that they exist. |
 | `conflict` | 409 | The resource is in the wrong state (for example, still processing), or changed at the same time. |
-| `payload_too_large` | 413 | An upload or export is over the size limit. |
+| `payload_too_large` | 413 | An upload or export is over the size limit, or a JSON request body is too large (64 KB for most endpoints; more where the body allows it, such as trace edits and collection readmes). `details.maxBytes` gives the limit for bodies. |
 | `upgrade_required` | 426 | Your CLI, Traces Code or redactor is older than the server accepts. See [Client versions](#client-versions). |
 | `rate_limited` | 429 | Too many requests. See [Rate limits](#rate-limits). |
 | `internal` | 500 | Something went wrong on our side. |
@@ -365,7 +365,7 @@ Limits apply per user and per IP address. When you go over one, you get `429` wi
 | Collection likes | 200 per day | shared with votes |
 | CLI device sign-ins started | | 10 per hour |
 
-Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
+Searches, trace content (where larger traces use up more of the allowance) and download conversions (per IP address), and title changes and redactions (per user), can also be limited. The search limits also cover searches made from the Explore pages on the website, which show a notice instead of results when you go over. Limits refill gradually rather than all at once. Downloading an export that was already built doesn't count against the export limit.
 
 ## Data shapes
 
