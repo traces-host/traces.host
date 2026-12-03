@@ -220,7 +220,7 @@ BETA_READINESS_PLAN §W4.
   `scripts/railway-apply.mjs`.
 - Backup service: `BACKUP_ALERT_WEBHOOK_URL`, `BACKUP_HEARTBEAT_URL`, `ERRORS_DATABASE_URL`
   (reference to the tracker's Postgres) as added by `t3/harden-backup-apply`.
-- `TRACES_URL` for the tracker (`:253`) follows `APP_URL` instead of web's Railway domain, so a
+- (Moot: production's `TRACES_URL` already resolves to `https://traces.host`; keep it tied to web's public domain.) Was: `TRACES_URL` for the tracker (`:253`) follows `APP_URL` instead of web's Railway domain, so a
   Clerk session on `traces.host` works for sign-in (I7).
 - [check-railway] asserts the Postgres databases and the bucket are declared, and that
   `MIN_REDACTOR_VERSION`/`MIN_CLI_VERSION` are set and ≤ the repo versions (exists) and ≥ the
@@ -290,13 +290,29 @@ plus:
 | `BACKUP_MAX_DELETE_PERCENT` | Backup service env | 5 (safety guard) |
 | R16 name-key list and table-column rule | `detect/structured-names.ts` | As listed in R16; adjust on review |
 
+## Production facts (read-only check, 2026-12-02, with the owner's approval)
+
+| Question | Answer |
+|---|---|
+| Postgres backups / PITR | **None.** No snapshots, no schedules, PITR off, on both `Postgres` and `errors-postgres`. Turning on schedules failed: backup schedules need a Railway **Pro** workspace, and this one isn't |
+| Staging | Exists |
+| `traces.host` | Custom domain on `web`, port 8080; web has no generated domain, so `RAILWAY_PUBLIC_DOMAIN` and `APP_URL` resolve to `https://traces.host`. The tracker's `TRACES_URL` is `https://traces.host` too (I16's `TRACES_URL` item is moot) |
+| npm `latest` | `@traces-host/cli` 0.3.0, `@traces-host/code` 0.1.1 |
+| Version gates in production | `MIN_CLI_VERSION` 0.2.1, `MIN_REDACTOR_VERSION` 0.1.0, `MIN_AGENT_VERSION` 0.1.0 |
+| Unset | `ERRORS_ALERT_WEBHOOK_URL`, `ERRORS_EVENT_RETENTION_DAYS`, every `DB_*`, `OFFSITE_*`, `BACKUP_*`, `CLERK_OAUTH_CLIENT_ID` (so OAuth tokens are refused; device-flow API keys work) |
+| Inference enabled | Unknown (stored in the database); the gateway has had no traffic since its 22:15 deploy |
+
 ## Owner actions
 
 Before inviting users, outside the repo:
 
-1. Confirm Railway Postgres backups or PITR are on, and run one restore drill (`docs/RUNBOOK.md`).
-2. Create the off-site bucket (versioning on), set `OFFSITE_*`, pick `BACKUP_CRON_SCHEDULE`, run
-   the backup once and `ops/backup/verify.mjs`.
+1. **Backups (most urgent: production has none).** Either upgrade the workspace to Railway Pro
+   and turn on daily + weekly schedules for both databases (and optionally PITR), or, on the
+   current plan, rely on the off-site job: create the off-site bucket (versioning on), set
+   `OFFSITE_*`, pick `BACKUP_CRON_SCHEDULE`, run it once and `ops/backup/verify.mjs`. Doing both
+   is best. Then one restore drill (`docs/RUNBOOK.md`).
+2. Escrow `SECRETS_ENCRYPTION_KEY`, `AGENT_TOKEN_SECRET`, the Clerk keys and the tracker secrets
+   (a restore can't open sealed data without them).
 3. Pick the DB timeouts, W1/W2 limits and tracker values above.
 4. Branch protection on `main` (required CI), Dependabot alerts, the `release` environment with
    yourself as the only required reviewer and deployments limited to `main`, npm trusted
