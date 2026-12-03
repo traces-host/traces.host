@@ -8,7 +8,12 @@
  * - On failure: another key of the same provider first, then the next route.
  */
 import { createHash } from "node:crypto";
-import type { InferenceSnapshot, KeyMeta, schema } from "@traces-host/core-server";
+import {
+  type InferenceSnapshot,
+  type KeyMeta,
+  routeIsPriced,
+  type schema,
+} from "@traces-host/core-server";
 import type { Pin } from "./caches.js";
 
 export interface Target {
@@ -77,10 +82,18 @@ export function createAttemptPlanner(d: PlannerDeps): AttemptPlanner {
   const usableKeys = (providerId: string): KeyMeta[] =>
     (d.snapshot.keys.get(providerId) ?? []).filter(keyUsable);
 
-  const routeUsable = (r: schema.InferenceModelRouteRow): boolean =>
-    r.enabled &&
-    d.snapshot.providers.get(r.providerId)?.enabled === true &&
-    !d.isCoolingDown(routeCooldownKey(r.modelId, r.providerId));
+  const model = d.snapshot.models.get(d.modelId);
+  /** Enabled, priced for its provider's format (G16) and not benched. */
+  const routeUsable = (r: schema.InferenceModelRouteRow): boolean => {
+    const provider = d.snapshot.providers.get(r.providerId);
+    return (
+      r.enabled &&
+      provider?.enabled === true &&
+      model !== undefined &&
+      routeIsPriced(model, provider) &&
+      !d.isCoolingDown(routeCooldownKey(r.modelId, r.providerId))
+    );
+  };
 
   function fromPin(pin: Pin): Target | null {
     const route = (d.snapshot.routes.get(d.modelId) ?? []).find(

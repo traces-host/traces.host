@@ -1,4 +1,4 @@
-import { type BucketSpec, blobKeys } from "@traces-host/core-server";
+import { type BucketSpec, blobKeys, schema } from "@traces-host/core-server";
 import {
   gzipTrace,
   sourceKey,
@@ -13,7 +13,7 @@ import { GET as searchCollections } from "@/app/api/v1/collections/search/route"
 import { GET as getContent } from "@/app/api/v1/traces/[id]/content/route";
 import { GET as download } from "@/app/api/v1/traces/[id]/download/route";
 import { POST as publish } from "@/app/api/v1/traces/[id]/publish/route";
-import { POST as report } from "@/app/api/v1/traces/[id]/report/route";
+import { POST as report, GET as reportForm } from "@/app/api/v1/traces/[id]/report/route";
 import {
   DELETE as deleteTrace,
   GET as getTrace,
@@ -25,6 +25,7 @@ import { GET as search } from "@/app/api/v1/traces/route";
 import { POST as completeUpload } from "@/app/api/v1/uploads/[id]/complete/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
 import { IP_RATE_LIMITS, localIpBuckets } from "@/server/http";
+import { issueReportFormToken } from "@/server/report-form";
 import { call, createUser, makeTrace, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
 import { resetClerk, signInAs, signOut } from "../mocks/clerk-server";
 
@@ -37,6 +38,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await teardown(t);
+  vi.unstubAllEnvs();
 });
 
 describe("uploads", () => {
@@ -228,10 +230,42 @@ describe("anonymous read limits", () => {
   });
   const fromIp = (ip: string) => ({ headers: { "x-forwarded-for": ip } });
 
-  it("are off until the owner sets them", async () => {
-    expect([limits.search, limits.collectionSearch, limits.content]).toEqual([null, null, null]);
-    for (let i = 0; i < 5; i++)
-      expect((await call(search, "/api/v1/traces", fromIp("203.0.113.1"))).status).toBe(200);
+  it("use the owner's values (docs/plans/PRODUCTION_READINESS_PLAN.md § Owner values)", () => {
+    expect(IP_RATE_LIMITS.search).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.collectionSearch).toEqual({ capacity: 30, refillPerSec: 0.5 });
+    expect(IP_RATE_LIMITS.content).toEqual({
+      capacity: 120,
+      refillPerSec: 2,
+      bytesPerToken: 1_048_576,
+    });
+    expect(IP_RATE_LIMITS.convert).toEqual({ capacity: 20, refillPerSec: 20 / 3600 });
+  });
+
+  it("allow a burst of 30 searches per IP, then refill one every 2 seconds", async () => {
+    // Only Date is faked: the in-process buckets read Date.now(), and time stands still.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [handler, path] of [
+        [search, "/api/v1/traces"],
+        [searchCollections, "/api/v1/collections/search"],
+      ] as const) {
+        const start = Date.parse("2026-12-02T12:00:00Z");
+        vi.setSystemTime(start);
+        for (let i = 0; i < 30; i++)
+          expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        const limited = await call(handler, path, fromIp("203.0.113.1"));
+        expect(limited.status).toBe(429);
+        expect(limited.headers.get("retry-after")).toBe("2");
+        expect((await call(handler, path, fromIp("203.0.113.2"))).status).toBe(200);
+        vi.setSystemTime(start + 1_900);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+        vi.setSystemTime(start + 2_000);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(200);
+        expect((await call(handler, path, fromIp("203.0.113.1"))).status).toBe(429);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("limit searches per IP with 429 and retry-after", async () => {
@@ -378,7 +412,7 @@ describe("trace visibility and downloads", () => {
     expect(stored.status).toBe(302);
   });
 
-  it("rate-limits uncached conversions per IP once the convert limit is set", async () => {
+  it("rate-limits uncached conversions per IP", async () => {
     const limits = IP_RATE_LIMITS as { convert: BucketSpec | null };
     const before = limits.convert;
     limits.convert = { capacity: 1, refillPerSec: 1 / 3600 };
@@ -731,5 +765,227 @@ describe("votes and reports", () => {
       body: { reason: "meh" },
     });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("bearer credentials never act as admin (docs/plans/PRODUCTION_READINESS_PLAN.md W10)", () => {
+  const BEARERS = ["api_key", "oauth_token"] as const;
+  const asAdmin = (id: string) => ({ userId: id, role: "admin" as const });
+  const unpublishIt = (id: string) =>
+    call(unpublish, "/api/v1/traces/x/unpublish", { method: "POST", params: { id } });
+  const deleteIt = (id: string) =>
+    call(deleteTrace, "/api/v1/traces/x", { method: "DELETE", params: { id } });
+  const readAll = async (id: string) => [
+    (await call(getTrace, "/api/v1/traces/x", { params: { id } })).status,
+    (await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status,
+    (await call(download, "/api/v1/traces/x/download", { params: { id } })).status,
+  ];
+
+  it.each(BEARERS)("an admin's %s cannot unpublish or delete another user's trace", async (via) => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    await userAndSignIn(t, "root", via, { admin: true });
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+    expect((await t.services.traces.get(id, null)).trace.status).toBe("published");
+  });
+
+  it("ADMIN_GITHUB_IDS does not give an API key admin powers either", async () => {
+    const owner = await createUser(t, "owner");
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const boss = await userAndSignIn(t, "boss", "api_key");
+    vi.stubEnv("ADMIN_GITHUB_IDS", boss.githubId ?? "");
+    expect((await unpublishIt(id)).status).toBe(403);
+    expect((await deleteIt(id)).status).toBe(403);
+  });
+
+  it.each(BEARERS)("an admin's %s cannot read removed or quarantined traces", async (via) => {
+    const owner = await createUser(t, "owner");
+    const admin = await createUser(t, "root", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+
+    signInAs("clerk_root", via);
+    expect(await readAll(removed)).toEqual([404, 404, 404]);
+    expect(await readAll(quarantined)).toEqual([404, 404, 404]);
+  });
+
+  it("an admin's browser session still reads, unpublishes and deletes others' traces", async () => {
+    const owner = await createUser(t, "owner");
+    const admin = await userAndSignIn(t, "root", "session_token", { admin: true });
+    const removed = await seedTrace(t, owner.id, { publish: true });
+    const quarantined = await seedTrace(t, owner.id, { publish: true });
+    await t.services.moderation.remove(removed, asAdmin(admin.id), "spam");
+    await t.services.moderation.quarantine(quarantined, asAdmin(admin.id), "leak");
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: removed } })).status).toBe(
+      200,
+    );
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id: quarantined } })).status).toBe(
+      200,
+    );
+
+    const id = await seedTrace(t, owner.id, { publish: true });
+    const r = await unpublishIt(id);
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe("draft");
+    expect((await deleteIt(id)).status).toBe(204);
+  });
+
+  it.each(BEARERS)("a user's own %s still manages their own traces", async (via) => {
+    const owner = await userAndSignIn(t, "owner", via);
+    const id = await seedTrace(t, owner.id, { publish: true });
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id } })).status).toBe(200);
+    const edited = await call(patchTrace, "/api/v1/traces/x", {
+      method: "PATCH",
+      params: { id },
+      body: { title: "Renamed" },
+    });
+    expect(edited.status).toBe(200);
+    expect((await unpublishIt(id)).status).toBe(200);
+    expect((await call(getContent, "/api/v1/traces/x/content", { params: { id } })).status).toBe(
+      200,
+    );
+    expect((await deleteIt(id)).status).toBe(204);
+  });
+});
+
+describe("anonymous reports", () => {
+  type Limits = Record<"reportAnon" | "report", unknown>;
+  const limits = IP_RATE_LIMITS as unknown as Limits;
+  let saved: Limits;
+  const KEY = Buffer.alloc(32, 9).toString("base64");
+  const fromIp = (ip: string) => ({ "x-forwarded-for": ip });
+  /** A token issued long enough ago to pass the minimum delay. */
+  const tokenFor = (id: string, ageMs = 10_000) => issueReportFormToken(id, Date.now() - ageMs);
+  const post = (id: string, body: Record<string, unknown>, ip = "203.0.113.7") =>
+    call(report, "/api/v1/traces/x/report", {
+      method: "POST",
+      params: { id },
+      body,
+      headers: fromIp(ip),
+    });
+
+  beforeEach(() => {
+    saved = { ...limits };
+    localIpBuckets.clear();
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", KEY);
+  });
+  afterEach(() => {
+    Object.assign(limits, saved);
+    localIpBuckets.clear();
+    vi.unstubAllEnvs();
+  });
+
+  it("files a report without an account, never quarantining, with a contact address", async () => {
+    const author = await createUser(t, "author");
+    const id = await seedTrace(t, author.id, { publish: true });
+    signOut();
+    const form = await call(reportForm, "/api/v1/traces/x/report", { params: { id } });
+    expect(form.status).toBe(200);
+    expect(form.body).toMatchObject({ minDelayMs: 3000, maxAgeMs: 7_200_000 });
+    expect(form.body.formToken).toMatch(/^v1\.\d+\./);
+
+    const r = await post(id, {
+      reason: "pii_leak",
+      details: "my name in turn 4",
+      contact: " me@example.com ",
+      formToken: tokenFor(id),
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ status: "open", quarantined: false });
+    expect((await call(getTrace, "/api/v1/traces/x", { params: { id } })).status).toBe(200);
+    const [row] = await t.db.select().from(schema.reports);
+    expect(row).toMatchObject({ reporterId: null, reporterContact: "me@example.com" });
+    // A keyed hash, never the address itself.
+    expect(row?.reporterIpHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row?.reporterIpHash).not.toContain("203.0.113.7");
+  });
+
+  it("refuses missing, forged, instant, expired and other-trace tokens", async () => {
+    const author = await createUser(t, "author");
+    const id = await seedTrace(t, author.id, { publish: true });
+    const other = await seedTrace(t, author.id, { publish: true });
+    signOut();
+    const reasonOf = async (formToken?: string) => {
+      const r = await post(id, { reason: "spam", formToken });
+      expect(r.status).toBe(400);
+      return r.body.error.details?.reason;
+    };
+    expect(await reasonOf(undefined)).toBe("form_token_invalid");
+    expect(await reasonOf("v1.123.abc")).toBe("form_token_invalid");
+    expect(await reasonOf(tokenFor(other))).toBe("form_token_invalid");
+    const fresh = await call(reportForm, "/api/v1/traces/x/report", { params: { id } });
+    expect(await reasonOf(fresh.body.formToken)).toBe("form_too_fast");
+    expect(await reasonOf(tokenFor(id, 3 * 3_600_000))).toBe("form_token_expired");
+    // A token with its timestamp moved back keeps the old signature and fails.
+    const [, issued, mac] = tokenFor(id).split(".");
+    expect(await reasonOf(`v1.${Number(issued) - 60_000}.${mac}`)).toBe("form_token_invalid");
+    expect(await t.db.select().from(schema.reports)).toHaveLength(0);
+  });
+
+  it("refuses a filled-in honeypot and an invalid contact", async () => {
+    const author = await createUser(t, "author");
+    const id = await seedTrace(t, author.id, { publish: true });
+    signOut();
+    const bot = await post(id, {
+      reason: "spam",
+      formToken: tokenFor(id),
+      website: "https://spam.example",
+    });
+    expect(bot.status).toBe(400);
+    const badContact = await post(id, {
+      reason: "spam",
+      formToken: tokenFor(id),
+      contact: "not an email",
+    });
+    expect(badContact.status).toBe(400);
+    const long = await post(id, {
+      reason: "spam",
+      formToken: tokenFor(id),
+      contact: `${"a".repeat(250)}@example.com`,
+    });
+    expect(long.status).toBe(400);
+    expect(await t.db.select().from(schema.reports)).toHaveLength(0);
+  });
+
+  it("can't report drafts", async () => {
+    const author = await createUser(t, "author");
+    const id = await seedTrace(t, author.id);
+    signOut();
+    expect((await post(id, { reason: "pii_leak", formToken: tokenFor(id) })).status).toBe(404);
+  });
+
+  it("limits anonymous reports to 10 per day per IP, in process and in Postgres", async () => {
+    expect(limits.reportAnon).toEqual({ capacity: 10, refillPerSec: 10 / 86_400 });
+    const author = await createUser(t, "author");
+    const ids: string[] = [];
+    for (let i = 0; i < 11; i++) ids.push(await seedTrace(t, author.id, { publish: true }));
+    const last = ids[10]!;
+    signOut();
+    for (const id of ids.slice(0, 10))
+      expect((await post(id, { reason: "spam", formToken: tokenFor(id) })).status).toBe(201);
+    const limited = await post(last, { reason: "spam", formToken: tokenFor(last) });
+    expect(limited.status).toBe(429);
+    // A fresh process (empty local buckets) still hits the Postgres bucket.
+    localIpBuckets.clear();
+    expect((await post(last, { reason: "spam", formToken: tokenFor(last) })).status).toBe(429);
+    // Another IP is unaffected.
+    expect(
+      (await post(last, { reason: "spam", formToken: tokenFor(last) }, "203.0.113.8")).status,
+    ).toBe(201);
+  });
+
+  it("answers 503 without a server key, while signed-in reports keep working", async () => {
+    const author = await createUser(t, "author");
+    const id = await seedTrace(t, author.id, { publish: true });
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", "");
+    signOut();
+    expect((await call(reportForm, "/api/v1/traces/x/report", { params: { id } })).status).toBe(
+      503,
+    );
+    await userAndSignIn(t, "member");
+    expect((await post(id, { reason: "spam" })).status).toBe(201);
   });
 });

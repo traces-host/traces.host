@@ -1,0 +1,2 @@
+ALTER TABLE "inference_usage" ADD COLUMN "request_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "inference_usage_request_id_uq" ON "inference_usage" USING btree ("request_id") WHERE "inference_usage"."request_id" is not null;

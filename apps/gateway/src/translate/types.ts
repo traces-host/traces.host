@@ -159,23 +159,3 @@ export interface ChatChunk {
   usage?: ChatUsage | null;
   error?: { message?: string; type?: string } | null;
 }
-
-export interface ChatCompletion {
-  id?: string;
-  choices?: Array<{
-    index?: number;
-    message?: {
-      role?: string;
-      content?: string | null;
-      reasoning_content?: string | null;
-      reasoning?: string | null;
-      tool_calls?: Array<{
-        id?: string;
-        type?: string;
-        function?: { name?: string; arguments?: string };
-      }> | null;
-    };
-    finish_reason?: string | null;
-  }>;
-  usage?: ChatUsage | null;
-}

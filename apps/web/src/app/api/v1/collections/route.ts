@@ -28,7 +28,8 @@ export const GET = route(async (req) => {
 
 export const POST = route(async (req) => {
   const { viewer } = await requireUser(req);
-  const body = await parseBody(req, CreateCollectionRequest);
+  // The readme alone may be COLLECTION_README_MAX (50,000) characters.
+  const body = await parseBody(req, CreateCollectionRequest, { maxBytes: 512 * 1024 });
   const services = await getServices();
   await services.rateLimit.consumeOrThrow(
     `collection:${viewer.userId}`,

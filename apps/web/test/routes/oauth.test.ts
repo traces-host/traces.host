@@ -56,8 +56,8 @@ async function getCode(): Promise<string> {
   return location.searchParams.get("code")!;
 }
 
-function exchange(fields: Record<string, string>): Promise<Response> {
-  const body = new URLSearchParams({
+function tokenForm(fields: Record<string, string>): URLSearchParams {
+  return new URLSearchParams({
     grant_type: "authorization_code",
     client_id: CLIENT.ERRORS_OAUTH_CLIENT_ID,
     client_secret: CLIENT.ERRORS_OAUTH_CLIENT_SECRET,
@@ -65,13 +65,35 @@ function exchange(fields: Record<string, string>): Promise<Response> {
     code_verifier: VERIFIER,
     ...fields,
   });
+}
+
+function exchange(fields: Record<string, string>): Promise<Response> {
   return token(
     new Request(`${BASE}/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
+      body: tokenForm(fields),
     }),
   );
+}
+
+/** A form-encoded token request streamed in `chunks` without content-length; counts pulls. */
+function chunkedExchange(chunks: Uint8Array[]) {
+  const state = { pulled: 0 };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (state.pulled >= chunks.length) return controller.close();
+      controller.enqueue(chunks[state.pulled++]!);
+    },
+  });
+  const req = new Request(`${BASE}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  expect(req.headers.get("content-length")).toBeNull();
+  return { res: token(req), state };
 }
 
 describe("GET /oauth/authorize", () => {
@@ -215,5 +237,35 @@ describe("POST /oauth/token", () => {
     const code2 = await getCode();
     await t.services.moderation.ban(other.id, { userId: admin.id, role: "admin" }, "test");
     expect((await (await exchange({ code: code2 })).json()).error_description).toBe("not an admin");
+  });
+
+  it("refuses a token request body above 16 KiB, chunked or declared", async () => {
+    await userAndSignIn(t, "boss", "session_token", { admin: true });
+    // 1,000 chunks of 16 KiB (16 MB) offered without content-length; reading stops near 16 KiB.
+    const chunk = new TextEncoder().encode("a".repeat(16 * 1024));
+    const { res, state } = chunkedExchange(Array.from({ length: 1000 }, () => chunk));
+    const refused = await res;
+    expect(refused.status).toBe(413);
+    expect(refused.headers.get("cache-control")).toBe("private, no-store");
+    expect(await refused.json()).toEqual({
+      error: "invalid_request",
+      error_description: "request body too large",
+    });
+    expect(state.pulled).toBeLessThan(5);
+
+    const declared = await exchange({ code: await getCode(), padding: "x".repeat(16 * 1024) });
+    expect(declared.status).toBe(413);
+    expect((await declared.json()).error).toBe("invalid_request");
+  });
+
+  it("still exchanges a code sent as a chunked body", async () => {
+    const admin = await userAndSignIn(t, "boss", "session_token", { admin: true });
+    const bytes = new TextEncoder().encode(tokenForm({ code: await getCode() }).toString());
+    const half = Math.floor(bytes.length / 2);
+    const { res, state } = chunkedExchange([bytes.subarray(0, half), bytes.subarray(half)]);
+    const ok = await res;
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).user.id).toBe(admin.id);
+    expect(state.pulled).toBe(2);
   });
 });

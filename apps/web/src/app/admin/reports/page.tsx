@@ -28,6 +28,18 @@ function ReasonBadge({ reason }: { reason: string }) {
   return <Badge tone={b.tone}>{b.label}</Badge>;
 }
 
+/**
+ * Who filed a report that has no reporter account. Anonymous reports carry an IP hash until they
+ * are resolved (cleanup then deletes it with the contact), so a resolved one can't be told apart
+ * from a report whose author deleted their account.
+ */
+function anonymousLabel(r: ReportDetail["report"]): string {
+  if (r.reporterIpHash) return "an anonymous visitor";
+  return r.status === "open" || r.status === "auto_quarantined"
+    ? "a deleted user"
+    : "a deleted user or an anonymous visitor";
+}
+
 /** One reporter's report inside a trace group. */
 function ReportLine({ d }: { d: ReportDetail }) {
   const r = d.report;
@@ -41,7 +53,7 @@ function ReportLine({ d }: { d: ReportDetail }) {
           {d.reporter ? (
             <AdminUserChip user={d.reporter} className="align-middle" />
           ) : (
-            "a deleted user"
+            anonymousLabel(r)
           )}
         </span>
         <span aria-hidden="true" className="text-border-strong">
@@ -52,6 +64,15 @@ function ReportLine({ d }: { d: ReportDetail }) {
       {r.details ? (
         <p className="border-l-2 border-border-strong pl-3 text-sm break-words whitespace-pre-line text-fg-muted">
           {r.details}
+        </p>
+      ) : null}
+      {r.reporterContact ? (
+        <p className="text-[13px] text-fg-subtle">
+          Contact:{" "}
+          <a href={`mailto:${r.reporterContact}`} className="break-all text-fg underline">
+            {r.reporterContact}
+          </a>{" "}
+          (deleted once the report is resolved)
         </p>
       ) : null}
     </li>
@@ -149,7 +170,7 @@ function ResolvedRow({ d }: { d: ReportDetail }) {
         items={[
           <span key="r" className="inline-flex items-center gap-1">
             reported by{" "}
-            {d.reporter ? <AdminUserChip user={d.reporter} showRep={false} /> : "a deleted user"}
+            {d.reporter ? <AdminUserChip user={d.reporter} showRep={false} /> : anonymousLabel(r)}
           </span>,
           <TimeAgo key="c" date={r.createdAt} />,
           <span key="v" className="inline-flex items-center gap-1">

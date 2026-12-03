@@ -212,4 +212,4 @@ Change settings with `traces config`, for example `traces config add deny "Acme 
 - **Truncation is not redaction.** Tool output longer than 64 KB is cut, but the first 64 KB is kept and redacted like everything else. Tool arguments, such as the content of a large file write, are not truncated.
 - **Published copies can't be recalled.** Once someone downloads or exports a published trace, deleting it on traces.host doesn't delete their copy.
 
-If you find a leak in a published trace, yours or anyone else's, use **Report** on the trace and choose "Secret leak" or "PII leak". Leak reports from the trace's owner or established users hide the trace immediately while moderators review it.
+If you find a leak in a published trace, yours or anyone else's, use **Report** on the trace and choose "Secret leak" or "PII leak". You don't need an account to report. Leak reports from the trace's owner or established users hide the trace immediately while moderators review it; other leak reports go to the top of the moderators' queue.

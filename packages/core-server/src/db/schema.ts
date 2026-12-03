@@ -289,6 +289,7 @@ export const traceVotes = pgTable(
 
 // ---------------------------------------------------------------- collections
 export type CollectionMemberRole = "contributor";
+export type CollectionMemberStatus = "invited" | "active";
 
 /**
  * Repo-style collections: addressed as `/c/<owner username>/<name>`. `name` is unique per owner
@@ -364,13 +365,22 @@ export const collectionMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").$type<CollectionMemberRole>().notNull().default("contributor"),
+    /**
+     * `invited` until the user accepts (docs/plans/BETA_READINESS_PLAN.md W4); only `active`
+     * members are contributors. The default keeps rows added before invitations active.
+     */
+    status: text("status").$type<CollectionMemberStatus>().notNull().default("active"),
     addedBy: text("added_by").references(() => users.id, { onDelete: "set null" }),
+    /** When the invitation was sent (or, for rows from before invitations, the member added). */
     createdAt: createdAt(),
+    /** When the user accepted the invitation; null while invited and for pre-invitation rows. */
+    acceptedAt: ts("accepted_at"),
   },
   (t) => [
     primaryKey({ columns: [t.collectionId, t.userId] }),
     index("collection_members_user_idx").on(t.userId),
     check("collection_members_role_ck", sql`${t.role} in ('contributor')`),
+    check("collection_members_status_ck", sql`${t.status} in ('invited', 'active')`),
   ],
 );
 
@@ -502,6 +512,17 @@ export const reports = pgTable(
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
     resolvedAt: ts("resolved_at"),
     resolutionNote: text("resolution_note"),
+    /**
+     * Anonymous reports only: the email address the reporter left, if any. Cleanup deletes it once
+     * the report is resolved, or after `limits.anonymousReportContactRetentionDays`.
+     */
+    reporterContact: text("reporter_contact"),
+    /**
+     * Anonymous reports only: HMAC-SHA256 of the reporter's IP address under a key derived from
+     * SECRETS_ENCRYPTION_KEY (never the address itself). Groups repeat reports from one
+     * connection; cleanup deletes it with the contact.
+     */
+    reporterIpHash: text("reporter_ip_hash"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -599,6 +620,28 @@ export const uploads = pgTable(
       sql`${t.status} in ('pending', 'processing', 'processed', 'failed', 'expired')`,
     ),
   ],
+);
+
+/**
+ * Blob deletions still owed (docs/plans/BETA_READINESS_PLAN.md §C4). A row is written in the
+ * transaction that makes the blob unreachable and removed once the bucket confirms the delete;
+ * failed deletes are retried by cleanup with backoff (services/blob-outbox.ts).
+ */
+export const pendingBlobDeletes = pgTable(
+  "pending_blob_deletes",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    /** An object key, or a key prefix (every object under it) when `isPrefix`. */
+    key: text("key").notNull(),
+    isPrefix: boolean("is_prefix").notNull().default(false),
+    /** Why the blob became unreachable (for logs and debugging). */
+    reason: text("reason").notNull(),
+    createdAt: createdAt(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    lastError: text("last_error"),
+  },
+  (t) => [index("pending_blob_deletes_next_attempt_idx").on(t.nextAttemptAt)],
 );
 
 /** Token buckets (PLAN §15). */
@@ -927,6 +970,11 @@ export const inferenceUsage = pgTable(
      * (an interrupted or failed stream; BETA_READINESS_PLAN.md G2).
      */
     estimated: boolean("estimated").notNull().default(false),
+    /**
+     * The gateway's id for the request, so a retried write records it once
+     * (docs/plans/BETA_READINESS_PLAN.md G5). Null on rows written before it existed.
+     */
+    requestId: text("request_id"),
     status: text("status").$type<InferenceUsageStatus>().notNull(),
     httpStatus: integer("http_status"),
     durationMs: integer("duration_ms"),
@@ -935,6 +983,9 @@ export const inferenceUsage = pgTable(
   (t) => [
     index("inference_usage_created_idx").on(t.createdAt),
     index("inference_usage_user_created_idx").on(t.userId, t.createdAt),
+    uniqueIndex("inference_usage_request_id_uq")
+      .on(t.requestId)
+      .where(sql`${t.requestId} is not null`),
     check("inference_usage_status_ck", sql`${t.status} in ('ok', 'error', 'aborted')`),
     check(
       "inference_usage_credit_ck",
@@ -1139,6 +1190,7 @@ export type CollectionMemberRow = typeof collectionMembers.$inferSelect;
 export type ExportRow = typeof exportsTable.$inferSelect;
 export type ReportRow = typeof reports.$inferSelect;
 export type UploadRow = typeof uploads.$inferSelect;
+export type PendingBlobDeleteRow = typeof pendingBlobDeletes.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
 export type DeviceRequestRow = typeof cliDeviceRequests.$inferSelect;
 export type InferenceSettingsRow = typeof inferenceSettings.$inferSelect;

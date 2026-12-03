@@ -29,7 +29,7 @@ traces.host stops serving versions that are too old. When that happens, Traces C
 3. Traces Code shows a link and a code. Open the link, sign in to traces.host with GitHub, check the code and approve. The code is valid for 15 minutes.
 4. Pick a model and ask for what you want done. Traces Code reads your code, runs commands and edits files, like OpenCode.
 
-Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and doesn't expire. You can revoke it at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
+Approving creates an API key named "Traces Code (…)" on your account. It's stored in Traces Code's own credential store on your computer and expires after a period traces.host sets (currently 90 days); after that, run `/connect` again to sign in. You can revoke it sooner at any time at [Settings → CLI & API tokens](/settings/tokens). On a machine without a browser, choose **traces.host API key** instead and paste a key you created on that page.
 
 ### Using it next to OpenCode
 
@@ -51,11 +51,11 @@ Inference is free, within two usage windows that keep things fair for everyone:
 - a **5-hour** window, and
 - a **weekly** window.
 
-Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have credit. There's also a limit on how many requests can run at once.
+Usage is measured in US dollars of model cost, at the prices traces.host sets for each model. A window starts with your first request after the previous window ended. When you reach a window's limit, requests are refused until it resets, unless you have enough credit (see [Spending and expiry](#spending-and-expiry)). Requests still running count toward a window at the most they could cost until they finish, and a request is refused when the most it could cost doesn't fit in what is left of the window. There's also a limit on how many requests can run at once.
 
 New accounts can have lower window limits. traces.host may treat an account as new when its GitHub account is younger than an age traces.host sets, or when it doesn't know the GitHub account's age. `/traces` and Settings → Usage show the limits that apply to you.
 
-traces.host also caps how much free inference everyone together can use in an hour or a day. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
+traces.host also caps how much free inference everyone together can use in an hour or a day, counting requests still running at the most they could cost. If that cap is reached, free inference pauses for everyone, credit included, until enough of the window has passed.
 
 A request counts the tokens the provider reports. If it ends before the provider reports them (you stop it mid-answer, the connection drops, or the provider fails partway), traces.host counts an estimate instead: about one token per four characters of the request (images count a fixed amount) and one per three bytes of the answer you received. Reported counts are used wherever the provider sent them. A request that never reached a provider isn't counted.
 
@@ -104,6 +104,7 @@ Credit is tied to your account, so sign in to the `traces` CLI with the **same t
 ### Spending and expiry
 
 - Credit is used before your usage windows, soonest-expiring first. A request paid entirely from credit doesn't count toward your windows.
+- To start a request after a window's limit is reached, your credit has to cover the most that request could cost (its prompt plus its maximum output, at the model's prices), on top of any requests still running. A smaller balance is still used, but only while the window has room.
 - Credit expires **30 days** after it's granted.
 - Credit has no cash value, can't be transferred, and is lost if you delete your account.
 
