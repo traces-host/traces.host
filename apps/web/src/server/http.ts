@@ -181,10 +181,14 @@ export function parseQuery<S extends z.ZodType>(
   return r.data;
 }
 
-/** Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. */
-export function clientIp(req: Request): string {
+/**
+ * Client IP from X-Forwarded-For, counting TRUSTED_PROXY_HOPS entries from the right. Takes a
+ * request, or the request headers in a server-rendered page (`await headers()` from next).
+ */
+export function clientIp(source: Request | Headers): string {
+  const headers = source instanceof Request ? source.headers : source;
   const hops = webEnv().TRUSTED_PROXY_HOPS;
-  const xff = req.headers.get("x-forwarded-for");
+  const xff = headers.get("x-forwarded-for");
   if (xff && hops > 0) {
     const parts = xff
       .split(",")
@@ -193,7 +197,7 @@ export function clientIp(req: Request): string {
     const ip = parts[Math.max(0, parts.length - hops)];
     if (ip) return ip;
   }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  return headers.get("x-real-ip")?.trim() || "unknown";
 }
 
 /**
@@ -239,12 +243,13 @@ export const localIpBuckets = new LocalTokenBuckets(10_000);
 
 /**
  * Like `limitByIp`, for hot anonymous reads: an in-process LRU token bucket instead of a
- * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2).
+ * Postgres write per request. Per replica (docs/plans/BETA_READINESS_PLAN.md W2). Pages that
+ * search pass their request headers (see `page-limits.ts`), sharing the API's buckets.
  */
-export function limitByIpLocal(req: Request, action: LocalIpAction, cost = 1): void {
+export function limitByIpLocal(source: Request | Headers, action: LocalIpAction, cost = 1): void {
   const spec: BucketSpec | null = IP_RATE_LIMITS[action];
   if (!spec || cost <= 0) return;
-  const r = localIpBuckets.consume(`${action}:${clientIp(req)}`, cost, spec);
+  const r = localIpBuckets.consume(`${action}:${clientIp(source)}`, cost, spec);
   if (!r.allowed) throw rateLimited(r.retryAfterMs);
 }
 
