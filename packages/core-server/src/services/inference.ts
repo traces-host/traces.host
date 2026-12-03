@@ -354,6 +354,12 @@ export interface RecordUsageInput extends TokenCounts {
   durationMs: number | null;
   /** When the request started; windows opened by this request start here. */
   startedAt: Date;
+  /**
+   * The gateway's id for the request. A second write with the same id records nothing and
+   * returns the first one's result, so a retried write never charges twice
+   * (docs/plans/BETA_READINESS_PLAN.md G5).
+   */
+  requestId?: string;
 }
 
 export interface GlobalSpendTotals {
@@ -465,9 +471,21 @@ export function createInferenceRuntimeService(
    * window that has elapsed (or never started) restarts at `startedAt` with the charged amount;
    * requests fully paid from credit (or free) never open a window.
    */
-  async function recordUsage(input: RecordUsageInput): Promise<{ creditMicros: number }> {
+  async function recordUsage(
+    input: RecordUsageInput,
+  ): Promise<{ creditMicros: number; duplicate: boolean }> {
     const cost = Math.max(0, Math.round(input.costMicros));
+    const requestId = input.requestId || null;
     return db.transaction(async (tx) => {
+      if (requestId) {
+        // A retry of a write that did commit (the connection failed after COMMIT). Two writes
+        // racing past this check both insert; the unique index fails one, which rolls back.
+        const [seen] = await tx
+          .select({ creditMicros: inferenceUsage.creditMicros })
+          .from(inferenceUsage)
+          .where(eq(inferenceUsage.requestId, requestId));
+        if (seen) return { creditMicros: Number(seen.creditMicros), duplicate: true };
+      }
       const now = clock.now();
       const credit = await spendCredit(tx, input.userId, cost, now);
       const charged = cost - credit;
@@ -484,6 +502,7 @@ export function createInferenceRuntimeService(
         costMicros: cost,
         creditMicros: credit,
         estimated: input.estimated === true,
+        requestId,
         status: input.status,
         httpStatus: input.httpStatus,
         durationMs: input.durationMs === null ? null : clampInt(input.durationMs),
@@ -537,7 +556,7 @@ export function createInferenceRuntimeService(
             });
         }
       }
-      return { creditMicros: credit };
+      return { creditMicros: credit, duplicate: false };
     });
   }
 

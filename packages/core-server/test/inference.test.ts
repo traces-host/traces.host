@@ -507,6 +507,42 @@ describe("runtime service", () => {
       startedAt,
     });
 
+  it("records a request id once, however often the write is retried (G5)", async () => {
+    await t.services.creditAdmin.grant(admin, user.id, { usd: 0.0003 });
+    const write = (requestId: string) =>
+      t.services.inference.recordUsage({
+        userId: user.id,
+        modelId: "m",
+        providerId: null,
+        keyId: null,
+        sessionKey: "s".repeat(64),
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costMicros: 1000,
+        status: "ok",
+        httpStatus: 200,
+        durationMs: 10,
+        startedAt: t.clock.now(),
+        requestId,
+      });
+    expect(await write("req-a")).toEqual({ creditMicros: 300, duplicate: false });
+    expect(await write("req-a")).toEqual({ creditMicros: 300, duplicate: true });
+    expect(await write("req-b")).toEqual({ creditMicros: 0, duplicate: false });
+    const rows = await t.db.select().from(schema.inferenceUsage);
+    expect(rows.map((r) => r.requestId).sort()).toEqual(["req-a", "req-b"]);
+    const st = await t.services.inference.userState(user.id);
+    // 1000 − 300 from credit, plus 1000: charged once per request.
+    expect(st!.windows["5h"].spentMicros).toBe(1700);
+    const [totals] = await t.db.select().from(schema.inferenceSessionTotals);
+    expect(totals).toMatchObject({ requestCount: 2, inputTokens: 20, outputTokens: 10 });
+    // Rows without an id (older gateways) are never deduplicated.
+    await record(1, t.clock.now());
+    await record(1, t.clock.now());
+    expect(await t.db.select().from(schema.inferenceUsage)).toHaveLength(4);
+  });
+
   it("opens windows on first spend, accumulates, and restarts after expiry", async () => {
     await record(0, t.clock.now());
     let st = await t.services.inference.userState(user.id);

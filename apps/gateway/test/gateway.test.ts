@@ -1,6 +1,7 @@
 import type { UsageResponse } from "@traces-host/agent-protocol";
 import { schema } from "@traces-host/core-server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GatewayRuntime } from "../src/gateway.js";
 import {
   anthropicMessageStart,
   anthropicSse,
@@ -1816,6 +1817,94 @@ describe("estimated billing", () => {
       inputTokens: 100,
       outputTokens: 10,
     });
+  });
+});
+
+describe("usage write failures (G5)", () => {
+  /** A runtime whose usage writes follow `plan`: "fail", "commit-then-fail" or "ok" (default). */
+  function flaky(plan: Array<"fail" | "commit-then-fail" | "ok">) {
+    return (base: GatewayRuntime): GatewayRuntime => ({
+      ...base,
+      async recordUsage(input) {
+        const step = plan.shift() ?? "ok";
+        if (step === "fail") throw new Error("database unavailable");
+        const out = await base.recordUsage(input);
+        if (step === "commit-then-fail") throw new Error("connection lost after commit");
+        return out;
+      },
+    });
+  }
+  const fast = { usageRetryDelaysMs: [1, 1, 1] };
+
+  async function spent() {
+    const windows = await h.t.db.select().from(schema.inferenceUsageWindows);
+    return windows.find((w) => w.kind === "5h")?.spentMicros ?? 0;
+  }
+
+  it("retries a failed write and charges a write that did commit only once", async () => {
+    await h.close();
+    h = await createHarness(fast, { runtime: flaky(["commit-then-fail", "fail", "ok"]) });
+    await seedAnthropic(1);
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    const rows = await h.usageRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await spent()).toBe(USAGE_COST);
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("spools a row whose retries all failed and writes it later", async () => {
+    await h.close();
+    h = await createHarness(fast, { runtime: flaky(["fail", "fail", "fail", "fail", "fail"]) });
+    await seedAnthropic(1);
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    expect(await h.usageRows()).toHaveLength(0);
+    // The slot is free again; the row waits in memory.
+    expect(h.gw.activeRequests()).toBe(0);
+    await h.gw.flushUsageSpool(); // fifth failure: still down
+    expect(await h.usageRows()).toHaveLength(0);
+    await h.gw.flushUsageSpool();
+    expect(await h.usageRows()).toHaveLength(1);
+    expect(await spent()).toBe(USAGE_COST);
+    await h.gw.flushUsageSpool();
+    expect(await h.usageRows()).toHaveLength(1);
+  });
+
+  it("pauses inference while too many rows are spooled", async () => {
+    await h.close();
+    const plan: Array<"fail" | "ok"> = Array(8).fill("fail");
+    h = await createHarness({ ...fast, usageSpoolFailClosedAt: 1 }, { runtime: flaky(plan) });
+    await seedAnthropic(1);
+    okAnthropic();
+    for (let i = 0; i < 2; i++) {
+      await (await h.infer(inferBody())).text();
+      await h.gw.idle();
+    }
+    const paused = await h.infer(inferBody());
+    expect(paused.status).toBe(503);
+    expect((await errorBody(paused)).tc.code).toBe("inference_disabled");
+    expect(h.upstream.calls).toHaveLength(2);
+    await h.gw.flushUsageSpool();
+    expect(await h.usageRows()).toHaveLength(2);
+    expect((await h.infer(inferBody())).status).toBe(200);
+  });
+
+  it("drops rows past the spool's size and writes the rest at shutdown", async () => {
+    await h.close();
+    const plan: Array<"fail" | "ok"> = Array(8).fill("fail");
+    h = await createHarness({ ...fast, usageSpoolMax: 1 }, { runtime: flaky(plan) });
+    await seedAnthropic(1);
+    okAnthropic();
+    for (let i = 0; i < 2; i++) {
+      await (await h.infer(inferBody())).text();
+      await h.gw.idle();
+    }
+    await h.gw.close();
+    expect(await h.usageRows()).toHaveLength(1);
   });
 });
 

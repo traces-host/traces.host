@@ -970,6 +970,11 @@ export const inferenceUsage = pgTable(
      * (an interrupted or failed stream; BETA_READINESS_PLAN.md G2).
      */
     estimated: boolean("estimated").notNull().default(false),
+    /**
+     * The gateway's id for the request, so a retried write records it once
+     * (docs/plans/BETA_READINESS_PLAN.md G5). Null on rows written before it existed.
+     */
+    requestId: text("request_id"),
     status: text("status").$type<InferenceUsageStatus>().notNull(),
     httpStatus: integer("http_status"),
     durationMs: integer("duration_ms"),
@@ -978,6 +983,9 @@ export const inferenceUsage = pgTable(
   (t) => [
     index("inference_usage_created_idx").on(t.createdAt),
     index("inference_usage_user_created_idx").on(t.userId, t.createdAt),
+    uniqueIndex("inference_usage_request_id_uq")
+      .on(t.requestId)
+      .where(sql`${t.requestId} is not null`),
     check("inference_usage_status_ck", sql`${t.status} in ('ok', 'error', 'aborted')`),
     check(
       "inference_usage_credit_ck",

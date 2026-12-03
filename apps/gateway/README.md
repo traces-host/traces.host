@@ -36,7 +36,10 @@ Everything else is a bare 404 with no CORS headers.
    attempts, all before the first byte. The agent never sees the upstream model id: it is
    rewritten in `message_start`, and upstream error messages are scrubbed.
 4. Stream to the client while reading usage from the stream; on completion, error or client
-   abort, record one `inference_usage` row and charge both windows. Timeouts: 120 s for upstream
+   abort, record one `inference_usage` row and charge both windows. The row carries a request id
+   (written once, however often it's retried); a failed write is retried after 0.5, 2 and 8 s,
+   then kept in an in-memory spool (10k rows) written every 5 s and at shutdown. Past 1,000
+   spooled rows the gateway pauses inference (`inference_disabled`) until they're written. Timeouts: 120 s for upstream
    headers, 5 min of silence between chunks. The upstream is always asked to stream: for a
    client `stream:false` request the gateway reads the same stream to the end and answers with
    the assembled `message` JSON (`src/translate/assemble.ts`), so aborts and timeouts bill the
