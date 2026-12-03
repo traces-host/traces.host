@@ -1,6 +1,7 @@
 import {
   BulkAddItemsResponse,
   CollectionDetail,
+  CollectionInvitationsResponse,
   CollectionSearchResponse,
   CollectionSummary,
   CreateUploadResponse,
@@ -22,6 +23,11 @@ import {
 import { GET as resolveCollection } from "@/app/api/v1/collections/resolve/route";
 import { POST as createCollection, GET as listCollections } from "@/app/api/v1/collections/route";
 import { GET as searchCollections } from "@/app/api/v1/collections/search/route";
+import {
+  POST as acceptInvitation,
+  DELETE as declineInvitation,
+} from "@/app/api/v1/me/invitations/[id]/route";
+import { GET as myInvitations } from "@/app/api/v1/me/invitations/route";
 import { GET as myTraces } from "@/app/api/v1/me/traces/route";
 import { POST as createUpload } from "@/app/api/v1/uploads/route";
 import { call, createUser, seedTrace, setup, teardown, userAndSignIn } from "../helpers";
@@ -99,6 +105,28 @@ describe("repo-style collections API", () => {
     expect(detail.stats?.publishedCount).toBe(0);
   });
 
+  it("lets invitees decline, and keeps pending invitees out of the public member list", async () => {
+    await createUser(t, "helper");
+    await userAndSignIn(t, "owner");
+    const c = await create({ title: "Team set" });
+    await call(addMember, "/x", {
+      method: "POST",
+      params: { id: c.id },
+      body: { username: "helper" },
+    });
+    signOut();
+    expect((await call(listMembers, "/x", { params: { id: c.id } })).body.items).toEqual([]);
+    expect((await call(myInvitations, "/api/v1/me/invitations")).status).toBe(401);
+    signInAs("clerk_helper");
+    expect(
+      (await call(declineInvitation, "/x", { method: "DELETE", params: { id: c.id } })).status,
+    ).toBe(204);
+    expect((await call(myInvitations, "/api/v1/me/invitations")).body.items).toEqual([]);
+    expect(
+      (await call(acceptInvitation, "/x", { method: "POST", params: { id: c.id } })).status,
+    ).toBe(404);
+  });
+
   it("manages contributors, likes and bulk adds", async () => {
     const helper = await createUser(t, "helper");
     const fan = await createUser(t, "fan");
@@ -113,11 +141,26 @@ describe("repo-style collections API", () => {
       body: { username: "helper" },
     });
     expect(added.status).toBe(201);
-    expect(added.body.user.username).toBe("helper");
+    expect(added.body).toMatchObject({ user: { username: "helper" }, status: "invited" });
     const members = await call(listMembers, "/api/v1/collections/x/members", {
       params: { id: c.id },
     });
-    expect(members.body.items.map((m: { user: { id: string } }) => m.user.id)).toEqual([helper.id]);
+    // The owner sees the pending invitation.
+    expect(members.body.items.map((m: { status: string }) => m.status)).toEqual(["invited"]);
+
+    // The invitee accepts it from their invitation list.
+    signInAs("clerk_helper");
+    const invites = CollectionInvitationsResponse.parse(
+      (await call(myInvitations, "/api/v1/me/invitations")).body,
+    );
+    expect(invites.items.map((i) => [i.collection.id, i.invitedBy?.username])).toEqual([
+      [c.id, "owner"],
+    ]);
+    const accepted = await call(acceptInvitation, "/x", { method: "POST", params: { id: c.id } });
+    expect(accepted.status).toBe(200);
+    expect(CollectionSummary.parse(accepted.body).role).toBe("contributor");
+    expect((await call(myInvitations, "/api/v1/me/invitations")).body.items).toEqual([]);
+    signInAs("clerk_owner");
 
     const ownBulk = await call(bulkAdd, "/api/v1/collections/x/items/bulk", {
       method: "POST",

@@ -52,7 +52,8 @@ export function requireAcceptedTerms(u: UserRow): void {
 
 /**
  * Expires cached exports that contain any of the given traces (deleted, re-revised, quarantined,
- * removed). Returns blob keys to delete after the transaction commits.
+ * removed). Returns their blob keys, for the caller to queue in the same transaction
+ * (`enqueueBlobDeletes`, services/blob-outbox.ts).
  */
 export async function invalidateExportsForTraces(
   tx: Executor,
@@ -134,19 +135,6 @@ export async function readCanonical(
   const parsed = parseTrace(JSON.parse(data.toString("utf8")));
   if (!parsed.ok) throw new Error(`stored trace failed validation: ${parsed.issues[0]}`);
   return parsed.trace;
-}
-
-/** Best-effort blob deletion after a commit; failures are logged (cleanup retries what it can find). */
-export async function deleteBlobsQuietly(
-  ctx: Pick<ServiceContext, "blobs" | "logger">,
-  keys: string[],
-): Promise<void> {
-  if (keys.length === 0) return;
-  try {
-    await ctx.blobs.deleteMany([...new Set(keys)]);
-  } catch (err) {
-    ctx.logger?.error({ err, count: keys.length }, "blob deletion failed");
-  }
 }
 
 export async function writeAudit(

@@ -136,6 +136,71 @@ export class UserStateCache {
   }
 }
 
+/**
+ * A short-lived per-key answer (the `/tc/1/usage` response, G4). Concurrent callers share one
+ * load; a failed load isn't cached. Bounded by `max` entries, least recently used first out.
+ */
+export class TtlCache<V> {
+  #lru: LruCache<string, { promise: Promise<V>; expiresAt: number }>;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly ttlMs: number,
+    max = 10_000,
+  ) {
+    this.#lru = new LruCache(max);
+  }
+
+  get(key: string, load: () => Promise<V>): Promise<V> {
+    const now = this.clock.now().getTime();
+    const hit = this.#lru.get(key);
+    if (hit && now < hit.expiresAt) return hit.promise;
+    const entry = { promise: load(), expiresAt: now + this.ttlMs };
+    this.#lru.set(key, entry);
+    entry.promise.catch(() => {
+      if (this.#lru.get(key) === entry) this.#lru.delete(key);
+    });
+    return entry.promise;
+  }
+
+  invalidate(key: string): void {
+    this.#lru.delete(key);
+  }
+}
+
+/**
+ * Per-user token bucket for inference requests (G4): `perMinute` tokens, refilled evenly over a
+ * minute. Per replica, like the concurrency cap. Users idle long enough to be full again are
+ * forgotten first when the table is full.
+ */
+export class RequestRateLimiter {
+  #buckets: LruCache<string, { tokens: number; at: number }>;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly perMinute: () => number | null,
+    max = 50_000,
+  ) {
+    this.#buckets = new LruCache(max);
+  }
+
+  /** Takes one token: 0 when admitted, else how many ms until the next token. */
+  take(userId: string): number {
+    const limit = this.perMinute();
+    if (limit === null) return 0;
+    const now = this.clock.now().getTime();
+    const ratePerMs = limit / 60_000;
+    const b = this.#buckets.get(userId) ?? { tokens: limit, at: now };
+    const tokens = Math.min(limit, b.tokens + Math.max(0, now - b.at) * ratePerMs);
+    if (tokens >= 1) {
+      this.#buckets.set(userId, { tokens: tokens - 1, at: now });
+      return 0;
+    }
+    this.#buckets.set(userId, { tokens, at: now });
+    return Math.ceil((1 - tokens) / ratePerMs);
+  }
+}
+
 /** Decrypted provider keys, in memory only. Keyed by id + sealed value, so a rotation re-opens. */
 export class KeyCache {
   #plain = new Map<string, { sealed: string; plain: string }>();

@@ -8,3 +8,7 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
   - "@tailwindcss/oxide"
+overrides:
+  # drizzle-kit's @esbuild-kit loader pins esbuild 0.18, below the fix for GHSA-67mh-4wv8-2f99
+  # (esbuild's dev server). drizzle-kit only transforms the schema with it.
+  "@esbuild-kit/core-utils>esbuild": "^0.25.12"

@@ -12,15 +12,10 @@ import {
 } from "../db/schema.js";
 import { JOB_NAMES } from "../queue/jobs.js";
 import { blobKeys } from "../storage/blob-store.js";
-import { gzipJson, sha256Hex } from "../util/gzip.js";
+import { encodeJsonGz } from "../util/gzip.js";
+import { discardBlobs } from "./blob-outbox.js";
 import { nextRevisionNumber } from "./revisions.js";
-import {
-  deleteBlobsQuietly,
-  readCanonical,
-  requireAdmin,
-  type Viewer,
-  writeAudit,
-} from "./shared.js";
+import { readCanonical, requireAdmin, type Viewer, writeAudit } from "./shared.js";
 
 /** Statuses whose stored blob is current and may be re-estimated. */
 const ELIGIBLE: TraceStatusValue[] = ["draft", "published", "quarantined"];
@@ -80,7 +75,7 @@ export function createPricingService(ctx: ServiceContext) {
 
     // Numbered above a pending revision too; that one is re-estimated here once it is published.
     const revision = await nextRevisionNumber(db, t);
-    const { gz, json, jsonBytes } = gzipJson(priced.trace);
+    const { gz, sha256: contentSha256, jsonBytes } = await encodeJsonGz(priced.trace);
     // Unique key: an upload or edit racing for the same revision number never overwrites or
     // deletes this blob (and vice versa).
     const blobKey = blobKeys.traceRevision(t.id, revision, `pricing-${randomUUID().slice(0, 8)}`);
@@ -113,7 +108,6 @@ export function createPricingService(ctx: ServiceContext) {
           .where(and(eq(uploads.traceId, t.id), eq(uploads.status, "processing")))
           .limit(1);
         if (inflight) return false;
-        const contentSha256 = sha256Hex(json);
         await tx
           .update(traces)
           .set({
@@ -148,7 +142,7 @@ export function createPricingService(ctx: ServiceContext) {
         return true;
       });
     } finally {
-      if (!written) await deleteBlobsQuietly(ctx, [blobKey]);
+      if (!written) await discardBlobs(ctx, [blobKey], "write_discarded");
     }
     return written ? "rewritten" : "skipped";
   }

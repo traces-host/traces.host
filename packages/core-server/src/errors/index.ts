@@ -13,6 +13,16 @@ export {
   scrubErrorText,
 } from "../logger.js";
 export {
+  EXIT_FLUSH_TIMEOUT_MS,
+  type ExitOptions,
+  exitAfterFlush,
+  flushWithin,
+  installProcessErrorHandlers,
+  type ProcessErrorHandlerOptions,
+  type ProcessErrorHandlers,
+  type ProcessEvents,
+} from "./process.js";
+export {
   buildEvent,
   cleanPath,
   cleanTags,

@@ -13,5 +13,6 @@ Nothing here is published on the site; only the pages listed in `apps/web/src/li
 | [AGENT_PLAN.md](AGENT_PLAN.md) | Traces Code (the OpenCode fork), the inference gateway, usage limits and credit |
 | [SDK_PLAN.md](SDK_PLAN.md) | `@traces-host/sdk`, `traces rpc`, and uploading/publishing from Traces Code |
 | [BETA_READINESS_PLAN.md](BETA_READINESS_PLAN.md) | Fixes from the 2026-12-02 production audit, phased for the beta |
+| [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md) | Follow-up audit after Phase 1: new leak paths, inference billing gaps, private contact, release and version gates |
 
 New plans go in this directory.

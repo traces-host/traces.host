@@ -196,6 +196,8 @@ export interface CallOptions {
   /** Mutates headers after signing (tamper tests). */
   tamper?: (h: Record<string, string>) => void;
   signal?: AbortSignal;
+  /** Sent instead of `body` (which is still what gets signed), e.g. a body that never ends. */
+  bodyStream?: ReadableStream<Uint8Array>;
 }
 
 export async function createHarness(config: Partial<GatewayConfig> = {}): Promise<Harness> {
@@ -237,8 +239,9 @@ export async function createHarness(config: Partial<GatewayConfig> = {}): Promis
       new Request(`http://gateway.test${path}`, {
         method,
         headers,
-        body: method === "GET" ? undefined : body,
-      }),
+        body: method === "GET" ? undefined : (o.bodyStream ?? body),
+        ...(o.bodyStream ? { duplex: "half" } : {}),
+      } as RequestInit),
       { signal: o.signal },
     );
   }

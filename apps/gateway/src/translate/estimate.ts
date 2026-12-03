@@ -109,17 +109,6 @@ export class OutputMeter {
     else if (d.type === "thinking_delta") this.add(d.thinking);
     else if (d.type === "input_json_delta") this.add(d.partial_json);
   }
-
-  /** Adds the content of a complete (non-streaming) Anthropic `message` body. */
-  observeContent(content: unknown): void {
-    if (!Array.isArray(content)) return;
-    for (const b of content as Record<string, unknown>[]) {
-      if (!b || typeof b !== "object") continue;
-      if (b.type === "text") this.add(b.text);
-      else if (b.type === "thinking") this.add(b.thinking);
-      else if (b.type === "tool_use") this.add(JSON.stringify(b.input ?? {}));
-    }
-  }
 }
 
 export interface SettleInput {
