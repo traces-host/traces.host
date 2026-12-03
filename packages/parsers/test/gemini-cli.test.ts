@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GEMINI_TOOL_KINDS, geminiUsage, replayGemini } from "../src/adapters/gemini-cli.js";
 import { type ParseResult, parseSession, type SessionRef, summarizeSession } from "../src/index.js";
@@ -105,6 +107,33 @@ describe("gemini-cli adapter", () => {
     expectValid(r.trace);
     expect(r.trace.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(r.trace.models).toEqual(["gemini-2.5-pro"]);
+  });
+
+  it("lists the workspace's other directories as extra roots", async () => {
+    expect(result.extraRoots).toEqual([]);
+    const staged = await stageFixture("gemini-cli", "gemini-home/.gemini");
+    const file = join(
+      staged.root,
+      "tmp",
+      "a1b2c3",
+      "chats",
+      "session-2026-11-20T11-00-5e550000.jsonl",
+    );
+    const lines = (await readFile(file, "utf8")).split("\n");
+    const header = JSON.parse(lines[0]!) as Record<string, unknown>;
+    header.directories = ["/workspace/gem", "/Users/x/clientco/api/", "/srv/shared", 7];
+    lines[0] = JSON.stringify(header);
+    await writeFile(file, lines.join("\n"));
+    const ref = (
+      await discover({
+        home: staged.tmp,
+        env: { GEMINI_CLI_HOME: `${staged.tmp}/gemini-home` },
+        agents: ["gemini-cli"],
+      })
+    ).find((r) => r.sessionId === MAIN)!;
+    const r = await parseSession(ref);
+    expect(r.projectRoot).toBe("/workspace/gem");
+    expect(r.extraRoots).toEqual(["/Users/x/clientco/api", "/srv/shared"]);
   });
 
   it("summarizes", async () => {

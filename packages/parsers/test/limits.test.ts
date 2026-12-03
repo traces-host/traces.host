@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -99,6 +99,40 @@ describe("session size limit", () => {
       const err = await parseSession(ref).catch((e: unknown) => e);
       expect(err, ref.agent).toBeInstanceOf(SessionTooLargeError);
     }
+  });
+
+  it("claude-code caps subagent transcripts and persisted tool outputs too", async () => {
+    const SID = "11111111-1111-4111-8111-111111111111";
+    const stage = async () => {
+      const { tmp, root } = await stageFixture("claude-code", "claude");
+      const refs = await discover({
+        home: tmp,
+        env: { CLAUDE_CONFIG_DIR: root },
+        agents: ["claude-code"],
+      });
+      const ref = refs.find((r) => r.sessionId === SID)!;
+      return { ref, dir: join(root, "projects", "-workspace-demo", SID) };
+    };
+    const limit = 20_000; // the main transcript is about 14 KB
+    // A subagent transcript above the limit fails the parse with the same clear error.
+    const sub = await stage();
+    await appendFile(join(sub.dir, "subagents", "agent-abc123.jsonl"), `\n${" ".repeat(limit)}\n`);
+    expect((await parseSession(sub.ref)).trace.subagents).toHaveLength(1);
+    limitTo(limit);
+    const err = await parseSession(sub.ref).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SessionTooLargeError);
+    expect((err as SessionTooLargeError).path).toContain("agent-abc123.jsonl");
+    vi.unstubAllEnvs();
+    // A persisted tool output above the limit keeps the preview from the transcript.
+    const out = await stage();
+    await writeFile(join(out.dir, "tool-results", "toolu_3.txt"), "z".repeat(limit + 1));
+    expect(JSON.stringify((await parseSession(out.ref)).trace)).toContain("z".repeat(limit));
+    limitTo(limit);
+    const r = await parseSession(out.ref);
+    expectValid(r.trace);
+    expect(JSON.stringify(r.trace)).not.toContain("zzzz");
+    expect(JSON.stringify(r.trace)).toContain("persisted-output");
+    expect(r.warnings.some((w) => w.startsWith("tool-result-file-too-large"))).toBe(true);
   });
 
   it("codex reads a compressed rollout up to the limit and warns", async () => {

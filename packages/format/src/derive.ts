@@ -201,8 +201,30 @@ export function collectTools(messages: Message[], subagents: Subagent[]): ToolIn
   return [...seen.entries()].map(([name, kind]) => ({ name, kind }));
 }
 
+/** Longest derived title (`deriveTitle`). */
+export const DERIVED_TITLE_MAX = 120;
+/** Longest title a trace can carry (schema limit). */
+export const TITLE_MAX = 300;
+
+const TOKEN_CHAR_RE = /[\p{L}\p{N}_+/=.@%:-]/u;
+
+/**
+ * Cuts `text` to at most `max` characters, ending in "…", at a word boundary: a token (a
+ * secret, an email) is kept whole or dropped, never cut in half, so redaction sees every kept
+ * token in full (docs/plans/PRODUCTION_READINESS_PLAN.md §R19). Only a token longer than half
+ * of `max` is cut where it stands.
+ */
+export function truncateTitle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max - 1);
+  let cut = head.length;
+  while (cut > 0 && TOKEN_CHAR_RE.test(head[cut - 1]!) && TOKEN_CHAR_RE.test(text[cut]!)) cut--;
+  if (cut < max / 2) cut = head.length;
+  return `${head.slice(0, cut).trimEnd()}…`;
+}
+
 /** First line of the first user text message, trimmed to a title. */
-export function deriveTitle(messages: Message[], max = 120): string {
+export function deriveTitle(messages: Message[], max = DERIVED_TITLE_MAX): string {
   for (const m of messages) {
     if (m.role !== "user") continue;
     for (const p of m.content) {
@@ -211,7 +233,7 @@ export function deriveTitle(messages: Message[], max = 120): string {
         .split("\n")
         .map((l) => l.trim())
         .find((l) => l.length > 0);
-      if (line) return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+      if (line) return truncateTitle(line, max);
     }
   }
   return "Untitled trace";
@@ -240,7 +262,7 @@ export function buildTrace(input: BuildTraceInput): Trace {
   return {
     schema: SCHEMA_ID,
     id: null,
-    title: (input.title?.trim() || deriveTitle(input.messages)).slice(0, 300),
+    title: truncateTitle(input.title?.trim() || deriveTitle(input.messages), TITLE_MAX),
     source: {
       agent: input.agent,
       agent_version: input.agentVersion,
