@@ -344,7 +344,7 @@ describe("catalog and usage", () => {
 });
 
 describe("anthropic passthrough", () => {
-  it("streams bytes unchanged, records usage and charges both windows", async () => {
+  it("streams events unchanged but for the public model id, records usage and charges both windows", async () => {
     const { provider, keys } = await seedAnthropic(1);
     okAnthropic();
     const sess = await session("ses_1");
@@ -366,7 +366,10 @@ describe("anthropic passthrough", () => {
     expect(res.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
     expect(res.headers.get("request-id")).toBeNull();
     expect(res.headers.get("anthropic-ratelimit-requests-remaining")).toBeNull();
-    expect(await res.text()).toBe(anthropicSse());
+    // The upstream model id never reaches the agent (PRODUCTION_READINESS_PLAN.md G18).
+    expect(await res.text()).toBe(
+      anthropicSse().replace('"model":"claude-up"', '"model":"claude-x"'),
+    );
     await h.gw.idle();
 
     expect(h.upstream.calls).toHaveLength(1);
@@ -427,7 +430,7 @@ describe("anthropic passthrough", () => {
       id: "msg_upstream",
       type: "message",
       role: "assistant",
-      model: "claude-up",
+      model: "claude-x",
       content: [{ type: "text", text: "Hello there" }],
       stop_reason: "end_turn",
       stop_sequence: null,
@@ -689,6 +692,36 @@ describe("admission checks", () => {
     h.gw.invalidateSnapshot();
     expect((await h.infer(inferBody())).status).toBe(404);
     expect(h.upstream.calls).toHaveLength(0);
+  });
+
+  it("treats an enabled model without prices as unavailable (G16)", async () => {
+    // A row priced at 0 before the admin service refused it (claude-x is the only model).
+    await h.t.db.update(schema.inferenceModels).set({ priceOutput: 0 });
+    h.gw.invalidateSnapshot();
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(404);
+    expect((await errorBody(res)).tc.code).toBe("model_not_found");
+    const catalog = (await (await h.call("/tc/1/catalog")).json()) as { models: unknown[] };
+    expect(catalog.models).toEqual([]);
+    expect(h.upstream.calls).toHaveLength(0);
+  });
+
+  it("treats inference enabled without its limits as switched off (G17)", async () => {
+    // A settings row enabled before `updateSettings` required the limits.
+    for (const set of [
+      { defaultLimitWeekMicros: null },
+      { globalLimitHourMicros: null, globalLimitDayMicros: null },
+    ]) {
+      await h.t.db.update(schema.inferenceSettings).set(set);
+      h.gw.invalidateSnapshot();
+      const res = await h.infer(inferBody());
+      expect(res.status).toBe(503);
+      expect((await errorBody(res)).tc.code).toBe("inference_disabled");
+      await h.t.services.inferenceAdmin.updateSettings(h.admin, ENABLED);
+    }
+    expect(h.upstream.calls).toHaveLength(0);
+    h.gw.invalidateSnapshot();
+    expect((await h.infer(inferBody())).status).toBe(200);
   });
 
   it("rejects requests while inference is switched off", async () => {
@@ -1035,6 +1068,63 @@ describe("routing, stickiness and failover", () => {
     // The invalid key is skipped from now on, even before the snapshot reloads.
     await (await h.infer(inferBody(), { session: await session("ses_other") })).text();
     expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey]);
+  });
+
+  it("marks a key invalid on a 403 permission error, but only benches it on any other 403 (G15)", async () => {
+    const { keys } = await seedAnthropic(2);
+    const [k0, k1] = [keys[0]!, keys[1]!];
+    let forbidden = {
+      type: "error",
+      error: { type: "invalid_request_error", message: "Output blocked by content filtering" },
+    };
+    h.upstream.handler = (c) =>
+      c.headers["x-api-key"] === k0.apiKey
+        ? new Response(JSON.stringify(forbidden), { status: 403 })
+        : streamResponse([anthropicSse()], { signal: c.signal });
+    const res = await h.infer(inferBody(), { session: await session("ses_403") });
+    expect(res.status).toBe(200);
+    await res.text();
+    await h.gw.idle();
+    expect(h.upstream.keysUsed()).toEqual([k0.apiKey, k1.apiKey]);
+    const status = async () =>
+      (await h.t.db.select().from(schema.inferenceProviderKeys)).find((k) => k.id === k0.id)!
+        .status;
+    // A request-level refusal: the key stays active and is back after a short cooldown.
+    expect(await status()).toBe("active");
+    h.t.clock.advance(11_000);
+    forbidden = {
+      type: "error",
+      error: { type: "permission_error", message: "Your API key does not have permission" },
+    };
+    // Round-robin: the next new session goes to k1, the one after to k0 again.
+    for (const s of ["ses_403b", "ses_403c"]) {
+      await (await h.infer(inferBody(), { session: await session(s) })).text();
+    }
+    await h.gw.idle();
+    expect(h.upstream.keysUsed().slice(2)).toEqual([k1.apiKey, k0.apiKey, k1.apiKey]);
+    expect(await status()).toBe("invalid");
+  });
+
+  it("returns a 404 that isn't about the model to the agent without benching the route (G15)", async () => {
+    await seedAnthropic(2, "Primary", "https://primary.test/v1");
+    h.upstream.handler = () =>
+      new Response(
+        JSON.stringify({
+          type: "error",
+          error: { type: "not_found_error", message: "File file_011 not found at primary.test" },
+        }),
+        { status: 404 },
+      );
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(404);
+    const body = await errorBody(res);
+    expect(body.tc.code).toBe("bad_request");
+    expect(body.error.message).toBe("File file_011 not found at [host]");
+    expect(h.upstream.calls).toHaveLength(1);
+    // The route is still in rotation for the next request.
+    okAnthropic();
+    expect((await h.infer(inferBody())).status).toBe(200);
+    expect(h.upstream.calls).toHaveLength(2);
   });
 
   it("fails over from a 5xx provider to the next route and pins there", async () => {

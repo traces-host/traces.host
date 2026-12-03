@@ -4,7 +4,7 @@
  * instead of the gateway buffering the stream.
  */
 import type { TokenCounts } from "@traces-host/core-server";
-import { type AnthropicEvent, encodeEvents, SseParser } from "./sse.js";
+import { type AnthropicEvent, encodeEvents, type SseEvent, SseParser } from "./sse.js";
 import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
 import { OutputMeter } from "./translate/estimate.js";
 import { ChatStreamTranslator } from "./translate/response.js";
@@ -38,21 +38,71 @@ function errorEvent(message: string): Uint8Array[] {
   ]);
 }
 
-/** Anthropic upstream: bytes pass through unchanged; usage is read from a parsed copy. */
-export function passthroughTransform(): StreamTransform {
+export interface UpstreamIdentity {
+  /** The public model id the agent asked for. */
+  model: string;
+  /** Scrubs an upstream error message (`sanitizeUpstreamMessage` for the route). */
+  scrub: (message: string) => string;
+}
+
+const encoder = new TextEncoder();
+
+function encodeSse(ev: SseEvent, data: string): string {
+  const lines = data.split("\n").map((l) => `data: ${l}\n`);
+  return `${ev.event === null ? "" : `event: ${ev.event}\n`}${lines.join("")}\n`;
+}
+
+/**
+ * One upstream event as sent to the agent: unchanged, except that `message_start` names the
+ * public model instead of the upstream one and an `error` message is scrubbed
+ * (PRODUCTION_READINESS_PLAN.md G18). Events that don't parse pass through as they came.
+ */
+function rewriteAnthropicEvent(ev: SseEvent, id: UpstreamIdentity): string {
+  let data: Record<string, unknown> | null = null;
+  if (ev.event === "message_start" || ev.event === "error") {
+    try {
+      const parsed = JSON.parse(ev.data);
+      data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      data = null;
+    }
+  }
+  const message = data?.message;
+  if (data && message && typeof message === "object" && "model" in message) {
+    return encodeSse(ev, JSON.stringify({ ...data, message: { ...message, model: id.model } }));
+  }
+  const error = data?.error as { message?: unknown } | undefined;
+  if (data && error && typeof error === "object" && typeof error.message === "string") {
+    return encodeSse(
+      ev,
+      JSON.stringify({ ...data, error: { ...error, message: id.scrub(error.message) } }),
+    );
+  }
+  return encodeSse(ev, ev.data);
+}
+
+/**
+ * Anthropic upstream: events pass through (re-framed one by one) while usage is read from them;
+ * the upstream model id and error messages are rewritten (`rewriteAnthropicEvent`).
+ */
+export function passthroughTransform(id: UpstreamIdentity): StreamTransform {
   const parser = new SseParser();
   const usage = new AnthropicUsageObserver();
   let failed = false;
+  const forward = (events: SseEvent[]): Uint8Array[] => {
+    if (events.length === 0) return [];
+    for (const ev of events) usage.observe(ev);
+    return [encoder.encode(events.map((ev) => rewriteAnthropicEvent(ev, id)).join(""))];
+  };
   return {
     chunk(bytes) {
-      for (const ev of parser.push(bytes)) usage.observe(ev);
-      return [bytes];
+      return forward(parser.push(bytes));
     },
     end() {
-      for (const ev of parser.end()) usage.observe(ev);
-      if (usage.completed || usage.errored) return [];
+      const out = forward(parser.end());
+      if (usage.completed || usage.errored) return out;
       failed = true;
-      return errorEvent("Upstream stream ended early");
+      return [...out, ...errorEvent("Upstream stream ended early")];
     },
     fail(message) {
       failed = true;
@@ -74,7 +124,7 @@ export function passthroughTransform(): StreamTransform {
 }
 
 /** Chat Completions upstream: SSE chunks are translated into Anthropic events. */
-export function chatTransform(opts: { messageId: string; model: string }): StreamTransform {
+export function chatTransform(opts: { messageId: string } & UpstreamIdentity): StreamTransform {
   const parser = new SseParser();
   const tr = new ChatStreamTranslator(opts);
   const meter = new OutputMeter();

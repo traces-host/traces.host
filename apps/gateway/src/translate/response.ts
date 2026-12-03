@@ -87,6 +87,7 @@ type OpenBlock =
 export class ChatStreamTranslator {
   readonly #messageId: string;
   readonly #model: string;
+  readonly #scrub: (message: string) => string;
   #started = false;
   #finished = false;
   #nextIndex = 0;
@@ -98,9 +99,14 @@ export class ChatStreamTranslator {
   #tokens: TokenCounts = { ...ZERO_TOKENS };
   #error: string | null = null;
 
-  constructor(opts: { messageId: string; model: string }) {
+  /**
+   * `scrub` cleans an upstream error message before it reaches the agent (the route's
+   * `sanitizeUpstreamMessage`; PRODUCTION_READINESS_PLAN.md G18).
+   */
+  constructor(opts: { messageId: string; model: string; scrub?: (message: string) => string }) {
     this.#messageId = opts.messageId;
     this.#model = opts.model;
+    this.#scrub = opts.scrub ?? ((m) => m);
   }
 
   /** Usage reported so far (zero until the upstream's usage chunk). */
@@ -122,7 +128,7 @@ export class ChatStreamTranslator {
     const out: AnthropicEvent[] = [];
     this.#start(out);
     if (chunk.error) {
-      this.#error = chunk.error.message || "Upstream error";
+      this.#error = this.#scrub(chunk.error.message || "Upstream error");
       return out;
     }
     if (chunk.usage) this.#tokens = chatUsageToTokens(chunk.usage);

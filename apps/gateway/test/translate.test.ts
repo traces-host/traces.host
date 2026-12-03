@@ -23,7 +23,12 @@ import {
   mapFinishReason,
 } from "../src/translate/response.js";
 import type { AnthropicRequest, ChatChunk } from "../src/translate/types.js";
-import { filterAnthropicBeta, sanitizeUpstreamMessage } from "../src/upstream.js";
+import {
+  filterAnthropicBeta,
+  isAuthError,
+  isUnknownModel,
+  sanitizeUpstreamMessage,
+} from "../src/upstream.js";
 
 const ANTHROPIC_BETA_ALLOWLIST = schema.DEFAULT_ANTHROPIC_BETA_ALLOWLIST;
 
@@ -701,6 +706,8 @@ describe("usage mapping", () => {
 
 describe("non-streaming replies assembled from the stream (G14)", () => {
   const enc = new TextEncoder();
+  /** No rewriting: the public id equals the upstream one and errors pass unchanged. */
+  const unscrubbed = (model: string) => ({ model, scrub: (m: string) => m });
 
   /** Runs upstream SSE text through a stream transform and assembles what the client would get. */
   function assembleFrom(transform: StreamTransform, upstream: string, size = 29) {
@@ -724,7 +731,7 @@ describe("non-streaming replies assembled from the stream (G14)", () => {
 
   it("matches the removed non-stream path for Chat thinking, text and tool use", () => {
     const { assembler, body, transform } = assembleFrom(
-      chatTransform({ messageId: "msg_x", model: "public" }),
+      chatTransform({ messageId: "msg_x", ...unscrubbed("public") }),
       chatStream([
         { id: "chatcmpl-9", choices: [{ index: 0, delta: { role: "assistant", content: "" } }] },
         { choices: [{ index: 0, delta: { reasoning_content: "Need the " } }] },
@@ -815,7 +822,7 @@ describe("non-streaming replies assembled from the stream (G14)", () => {
 
   it("matches the removed non-stream path for a text-only Chat reply", () => {
     const { body } = assembleFrom(
-      chatTransform({ messageId: "msg_t", model: "open-x" }),
+      chatTransform({ messageId: "msg_t", ...unscrubbed("open-x") }),
       chatStream([
         { choices: [{ index: 0, delta: { role: "assistant", content: "Hi" } }] },
         { choices: [{ index: 0, delta: { content: "!" }, finish_reason: "stop" }] },
@@ -932,7 +939,10 @@ describe("non-streaming replies assembled from the stream (G14)", () => {
       }),
       sse("message_stop", { type: "message_stop" }),
     ].join("");
-    const { assembler, body, transform } = assembleFrom(passthroughTransform(), stream);
+    const { assembler, body, transform } = assembleFrom(
+      passthroughTransform(unscrubbed("claude-up")),
+      stream,
+    );
     expect(assembler.completed).toBe(true);
     expect(body).toEqual(message);
     expect(transform.tokens).toEqual({
@@ -977,13 +987,13 @@ describe("non-streaming replies assembled from the stream (G14)", () => {
 
   it("reports the error that ended the stream and is never complete without message_stop", () => {
     const failed = assembleFrom(
-      chatTransform({ messageId: "msg_e", model: "m" }),
+      chatTransform({ messageId: "msg_e", ...unscrubbed("m") }),
       `data: ${JSON.stringify({ choices: [{ delta: { content: "par" } }] })}\n\ndata: ${JSON.stringify({ error: { message: "overloaded" } })}\n\n`,
     );
     expect(failed.assembler.completed).toBe(false);
     expect(failed.assembler.error).toEqual({ type: "api_error", message: "overloaded" });
     const cut = assembleFrom(
-      passthroughTransform(),
+      passthroughTransform(unscrubbed("m")),
       sse("message_start", { type: "message_start", message: { id: "m", content: [] } }),
     );
     expect(cut.assembler.completed).toBe(false);
@@ -1445,5 +1455,102 @@ describe("upstream error messages", () => {
     const long = sanitizeUpstreamMessage("x".repeat(2000), route, provider);
     expect(long).toHaveLength(500);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("403 and 404 bodies (G15)", () => {
+  const e = (type: string | null, message: string | null, code: string | null = null) => ({
+    type,
+    code,
+    message,
+  });
+  const route = { upstreamModel: "claude-up-2" };
+
+  it("treats a 403 as a key problem only for authentication or permission errors", () => {
+    expect(isAuthError(e("authentication_error", "invalid x-api-key"))).toBe(true);
+    expect(isAuthError(e("permission_error", "no access"))).toBe(true);
+    expect(isAuthError(e("invalid_request_error", "Incorrect API key", "invalid_api_key"))).toBe(
+      true,
+    );
+    expect(isAuthError(e("invalid_request_error", "blocked by moderation"))).toBe(false);
+    expect(isAuthError(e(null, null))).toBe(false);
+    expect(isAuthError(null)).toBe(false);
+  });
+
+  it("benches a route on 404 only when the body says the model is unknown", () => {
+    expect(isUnknownModel(e("not_found_error", "model: claude-up-2"), route)).toBe(true);
+    expect(
+      isUnknownModel(
+        e("invalid_request_error", "The model `x` does not exist", "model_not_found"),
+        route,
+      ),
+    ).toBe(true);
+    expect(isUnknownModel(e(null, "Unknown model requested"), route)).toBe(true);
+    expect(isUnknownModel(e(null, "The requested model is not available"), route)).toBe(true);
+    expect(isUnknownModel(e("not_found_error", "File file_011 not found"), route)).toBe(false);
+    expect(isUnknownModel(e(null, "Not Found"), route)).toBe(false);
+    expect(isUnknownModel(null, route)).toBe(false);
+  });
+});
+
+describe("upstream details in streams (G18)", () => {
+  const route = { modelId: "claude-x", upstreamModel: "claude-up" };
+  const provider = { baseUrl: "https://api.anth.test/v1" };
+  const identity = {
+    model: "claude-x",
+    scrub: (m: string) => sanitizeUpstreamMessage(m, route, provider),
+  };
+  const dec = new TextDecoder();
+  const enc = new TextEncoder();
+  const run = (t: StreamTransform, text: string) =>
+    [...t.chunk(enc.encode(text)), ...t.end()].map((b) => dec.decode(b)).join("");
+
+  it("scrubs an OpenAI-compatible mid-stream error", () => {
+    const out = run(
+      chatTransform({ messageId: "msg_1", ...identity }),
+      `data: ${JSON.stringify({ error: { message: "claude-up overloaded at api.anth.test, request_id: req_0123456789" } })}\n\n`,
+    );
+    expect(out).toContain('"message":"claude-x overloaded at [host], request_id: [id]"');
+    expect(out).not.toContain("claude-up");
+  });
+
+  it("names the public model in an Anthropic message_start and scrubs error events", () => {
+    const start = `event: message_start\ndata: ${JSON.stringify({
+      type: "message_start",
+      message: { id: "msg_1", model: "claude-up", content: [], usage: { input_tokens: 3 } },
+    })}\n\n`;
+    const delta = `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"claude-up"}}\n\n`;
+    const error = `event: error\ndata: ${JSON.stringify({
+      type: "error",
+      error: { type: "overloaded_error", message: "claude-up is overloaded (req_0123456789)" },
+    })}\n\n`;
+    const t = passthroughTransform(identity);
+    const out = run(t, `${start}: keepalive\n\n${delta}${error}`);
+    expect(out).toBe(
+      [
+        `event: message_start\ndata: ${JSON.stringify({
+          type: "message_start",
+          message: { id: "msg_1", model: "claude-x", content: [], usage: { input_tokens: 3 } },
+        })}\n\n`,
+        // Model output is never rewritten, only upstream metadata.
+        delta,
+        `event: error\ndata: ${JSON.stringify({
+          type: "error",
+          error: { type: "overloaded_error", message: "claude-x is overloaded ([id])" },
+        })}\n\n`,
+      ].join(""),
+    );
+    expect(t.tokens.inputTokens).toBe(3);
+    expect(t.completed).toBe(false);
+  });
+
+  it("re-frames multi-line and unparseable events without changing their data", () => {
+    const out = run(
+      passthroughTransform(identity),
+      "event: x\ndata: a\ndata: b\n\ndata: {oops\n\n",
+    );
+    expect(out).toBe(
+      'event: x\ndata: a\ndata: b\n\ndata: {oops\n\nevent: error\ndata: {"type":"error","error":{"type":"api_error","message":"Upstream stream ended early"}}\n\n',
+    );
   });
 });
