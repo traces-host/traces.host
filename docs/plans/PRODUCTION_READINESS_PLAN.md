@@ -261,7 +261,7 @@ same files and can go in parallel.
 4. **I16** (after `t3/harden-backup-apply` merges).
 5. **C:** C4 (migration), C5, C13 + C14, I11.
 6. **G:** G14; G15 + G16 + G17 + G18; G4; G5 (migration); G7 — only if inference will be on.
-7. After the owner publishes CLI 0.4.0: **I17** (#88), then a Traces Code release PR when the owner asks.
+7. After the owner publishes CLI 0.4.0: **I17** (#88), then the Traces Code 0.2.0 release (#90).
 
 Migrations (W8, W4, C4, G5) are additive and merge one at a time, rebased so the journal stays in
 order (AGENTS.md §6).
@@ -284,7 +284,7 @@ idempotence flake #59 fixes; rerun the job, or rebase once #59 is in.
 | 6 | #67 blob outbox (migration) | |
 | 7 | #72 → #73 → #74 → #79 reports, contact, invitations (migrations) | Rebase/regenerate after #67 |
 | 8 | #69 → #76 → #81 → #84 → #86 redaction, then **#87 CLI 0.4.0 release** | #86 fixes the independent review's findings. Merging #87 starts the `release` workflow, which waits for the owner's approval; npm trusted publishing must be set up first |
-| 9 | After npm `latest` = 0.4.0: **#88** minimum versions (draft until then), then `node scripts/railway-apply.mjs` | Traces Code refuses CLIs below 0.4.0 from its next release; a Traces Code release PR is prepared when the owner asks for one |
+| 9 | After npm `latest` = 0.4.0: **#88** minimum versions (draft until then), then `node scripts/railway-apply.mjs` | Then **#90 Traces Code 0.2.0** (stacked on #88; release workflow waits for approval). `MIN_AGENT_VERSION` stays: 0.1.1 is safe against CLI 0.4.0 |
 | 10 | #70 → #77 → #78 → #80 → #82 → #85 gateway (migration) | #85 fixes the independent review's findings. Before switching inference on; rebase/regenerate migration after step 7 |
 
 ## Decisions
