@@ -1,11 +1,16 @@
 // Railway infrastructure for traces.host: one file for every environment (staging, production).
 //
-//   railway config plan --environment staging    # preview, changes nothing
-//   railway config apply --environment staging   # create/update to match this file
+//   node scripts/railway-apply.mjs --environment staging --dry-run   # plan and guard only
+//   node scripts/railway-apply.mjs --environment staging             # apply the pinned plan
+//
+// Apply only through scripts/railway-apply.mjs (AGENTS.md §9), never a bare
+// `railway config apply`: it plans from a clean `origin/main`, refuses risky changes (a bucket,
+// database or volume created or destroyed) unless each is named with `--allow`, and applies
+// exactly the plan it checked.
 //
 // This file owns the whole environment: a resource left out of it is deleted on apply.
 // Secrets and per-environment values are preserve()d — set them once with
-// `railway variable set` and they stay on Railway, out of source. See docs/DEPLOY.md.
+// `railway variable set --stdin` and they stay on Railway, out of source. See docs/DEPLOY.md.
 import {
   bucket,
   defineRailway,
