@@ -107,6 +107,26 @@ async function seedOpenAI() {
   return provider;
 }
 
+/** A runtime whose usage writes follow `plan`: "fail", "commit-then-fail" or "ok" (default). */
+function flaky(plan: Array<"fail" | "commit-then-fail" | "ok">) {
+  return (base: GatewayRuntime): GatewayRuntime => ({
+    ...base,
+    async recordUsage(input) {
+      const step = plan.shift() ?? "ok";
+      if (step === "fail") throw new Error("database unavailable");
+      const out = await base.recordUsage(input);
+      if (step === "commit-then-fail") throw new Error("connection lost after commit");
+      return out;
+    },
+  });
+}
+
+/**
+ * What admitting `inferBody()` on claude-x reserves (BETA_READINESS_PLAN.md G7): its estimated
+ * input ("secret prompt text", 18 characters ÷ 4 → 5 tokens) at $3 plus 1024 output tokens at $15.
+ */
+const RESERVATION = 5 * 3 + 1024 * 15;
+
 const inferBody = (extra: Record<string, unknown> = {}) => ({
   model: "claude-x",
   max_tokens: 1024,
@@ -1038,32 +1058,41 @@ describe("credit", () => {
     expect(refused.status).toBe(429);
     expect((await errorBody(refused)).tc.code).toBe("limit_reached");
 
-    // 15 000 of credit covers one request and part of the next.
-    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.015 });
+    // 30 000 of credit; a request's worst case (its reservation, G7) is 5 × 3 + 1024 × 15.
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.03 });
     h.t.clock.advance(31_000); // the refused request left the 30 s user state cached
-    const paid = await h.infer(inferBody());
-    expect(paid.status).toBe(200);
-    await paid.text();
-    await h.gw.idle();
-    expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: USAGE_COST });
+    for (let i = 0; i < 2; i++) {
+      // 30 000, then 19 500 left: each covers RESERVATION (15 375), so the spent window doesn't
+      // apply.
+      const paid = await h.infer(inferBody());
+      expect(paid.status).toBe(200);
+      await paid.text();
+      await h.gw.idle();
+      expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: USAGE_COST });
+    }
     expect(await windowSpend()).toEqual([
       ["5h", USAGE_COST],
       ["week", USAGE_COST],
     ]);
 
-    const partly = await h.infer(inferBody()); // 4 500 credit left: still admitted
-    expect(partly.status).toBe(200);
-    await partly.text();
+    // 9 000 left can't cover a request's worst case, so the spent window refuses it: a crumb of
+    // credit no longer skips the window check (BETA_READINESS_PLAN.md G7).
+    const out = await h.infer(inferBody());
+    expect(out.status).toBe(429);
+    expect((await errorBody(out)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+  });
+
+  it("takes what credit can't cover from the window when the window has room", async () => {
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.0045 });
+    const res = await h.infer(inferBody());
+    expect(res.status).toBe(200);
+    await res.text();
     await h.gw.idle();
     expect(await lastRow()).toMatchObject({ costMicros: USAGE_COST, creditMicros: 4500 });
     expect(await windowSpend()).toEqual([
-      ["5h", USAGE_COST + 6000],
-      ["week", USAGE_COST + 6000],
+      ["5h", USAGE_COST - 4500],
+      ["week", USAGE_COST - 4500],
     ]);
-
-    const out = await h.infer(inferBody()); // credit used up, window spent
-    expect(out.status).toBe(429);
-    expect((await errorBody(out)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
   });
 
   it("still refuses blocked users who have credit", async () => {
@@ -1821,19 +1850,6 @@ describe("estimated billing", () => {
 });
 
 describe("usage write failures (G5)", () => {
-  /** A runtime whose usage writes follow `plan`: "fail", "commit-then-fail" or "ok" (default). */
-  function flaky(plan: Array<"fail" | "commit-then-fail" | "ok">) {
-    return (base: GatewayRuntime): GatewayRuntime => ({
-      ...base,
-      async recordUsage(input) {
-        const step = plan.shift() ?? "ok";
-        if (step === "fail") throw new Error("database unavailable");
-        const out = await base.recordUsage(input);
-        if (step === "commit-then-fail") throw new Error("connection lost after commit");
-        return out;
-      },
-    });
-  }
   const fast = { usageRetryDelaysMs: [1, 1, 1] };
 
   async function spent() {
@@ -1905,6 +1921,99 @@ describe("usage write failures (G5)", () => {
     }
     await h.gw.close();
     expect(await h.usageRows()).toHaveLength(1);
+  });
+});
+
+describe("reservations (G7)", () => {
+  /** Upstream streams that stay open until `finish()` completes them all. */
+  function heldUpstream() {
+    const pending: Array<() => void> = [];
+    h.upstream.handler = (c) => {
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(enc.encode(anthropicMessageStart()));
+          pending.push(() => {
+            controller.enqueue(enc.encode(anthropicSse().slice(anthropicMessageStart().length)));
+            controller.close();
+          });
+          c.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    };
+    return () => {
+      for (const f of pending.splice(0)) f();
+    };
+  }
+
+  it("counts in-flight requests at their worst case against the window", async () => {
+    await seedAnthropic(1);
+    // Room for one request's reservation, not two.
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.015 });
+    expect(RESERVATION).toBeGreaterThan(15_000);
+    const finish = heldUpstream();
+    const first = await h.infer(inferBody());
+    expect(first.status).toBe(200);
+    const reading = first.text();
+
+    const second = await h.infer(inferBody());
+    expect(second.status).toBe(429);
+    expect((await errorBody(second)).tc).toMatchObject({ code: "limit_reached", window: "5h" });
+    expect(h.upstream.calls).toHaveLength(1);
+
+    // Once the first is recorded (10 500 of 15 000 spent) its reservation is released.
+    finish();
+    await reading;
+    await h.gw.idle();
+    okAnthropic();
+    const third = await h.infer(inferBody());
+    expect(third.status).toBe(200);
+    await third.text();
+  });
+
+  it("lets credit skip the windows only while it covers every reservation", async () => {
+    await seedAnthropic(1);
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    okAnthropic();
+    await (await h.infer(inferBody())).text(); // the 5h window is spent
+    await h.gw.idle();
+    // Enough for one reservation, not two.
+    await h.t.services.creditAdmin.grant(h.admin, h.user.id, { usd: 0.02 });
+    h.t.clock.advance(31_000);
+    const finish = heldUpstream();
+    const first = await h.infer(inferBody());
+    expect(first.status).toBe(200);
+    const reading = first.text();
+    const second = await h.infer(inferBody());
+    expect(second.status).toBe(429);
+    expect((await errorBody(second)).tc.code).toBe("limit_reached");
+    finish();
+    await reading;
+    await h.gw.idle();
+  });
+
+  it("counts spooled usage the database hasn't seen", async () => {
+    await h.close();
+    h = await createHarness(
+      { usageRetryDelaysMs: [1] },
+      { runtime: flaky(["fail", "fail", "fail"]) },
+    );
+    await seedAnthropic(1);
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { defaultLimit5hUsd: 0.01 });
+    okAnthropic();
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    expect(await h.usageRows()).toHaveLength(0);
+    // The database shows nothing spent, but the spooled 10 500 fills the 10 000 window.
+    const refused = await h.infer(inferBody());
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc.code).toBe("limit_reached");
+    await h.gw.flushUsageSpool(); // third failure
+    await h.gw.flushUsageSpool();
+    expect(await h.usageRows()).toHaveLength(1);
+    h.t.clock.advance(31_000);
+    expect((await h.infer(inferBody())).status).toBe(429);
   });
 });
 
