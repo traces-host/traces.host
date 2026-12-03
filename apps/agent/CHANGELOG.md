@@ -5,6 +5,8 @@ moves it into a dated version section (see [AGENTS.md](../../AGENTS.md#5-version
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-03
+
 - `/traces upload` and `/traces publish` need traces CLI 0.4.0 or newer and ask you to update an older one
   (`npm install -g @traces-host/cli@latest`). Older CLIs could publish without the name detector.
 - Published from GitHub Actions with npm provenance (trusted publishing), so npm shows which commit and
