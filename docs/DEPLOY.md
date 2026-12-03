@@ -274,6 +274,9 @@ an admin turns it on.
       Lower priority wins; weight splits traffic within a priority tier.
    4. **Settings:** set the default 5-hour and weekly limits and the per-user concurrency cap,
       then switch **Enabled** on. Changes reach the gateway within about 15 seconds.
+   5. **Request rate (optional):** `GATEWAY_USER_REQUESTS_PER_MINUTE` on the gateway service
+      caps how many inference requests one user may start per minute (per replica). Unset means
+      no limit. Set it with `railway variable set … --stdin --service gateway`.
 
 4. **Check it:** `curl https://<gateway domain>/healthz` returns `{"ok":true}`. Every other path
    answers a bare 404 unless the request carries a valid agent token and signature, so a browser

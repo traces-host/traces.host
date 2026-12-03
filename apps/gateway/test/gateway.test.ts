@@ -341,6 +341,38 @@ describe("catalog and usage", () => {
       credit: { balanceUsd: 0, debtUsd: 0, nextExpiry: null },
     });
   });
+
+  it("caches the usage answer for 15 s and drops it when the user records usage (G4)", async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+    const spent = async () =>
+      ((await (await h.call("/tc/1/usage")).json()) as UsageResponse).windows[0]!.spentUsd;
+    expect(await spent()).toBe(0);
+    // Spend recorded elsewhere (another replica) shows once the cache expires.
+    await h.t.services.inference.recordUsage({
+      userId: h.user.id,
+      modelId: "claude-x",
+      providerId: null,
+      keyId: null,
+      sessionKey: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMicros: 1_000_000,
+      status: "ok",
+      httpStatus: 200,
+      durationMs: 1,
+      startedAt: h.t.clock.now(),
+    });
+    expect(await spent()).toBe(0);
+    h.t.clock.advance(15_001);
+    expect(await spent()).toBe(1);
+    // This replica's own request drops the cached answer at once.
+    await (await h.infer(inferBody())).text();
+    await h.gw.idle();
+    expect(await spent()).toBe(1 + USAGE_COST / 1e6);
+  });
 });
 
 describe("anthropic passthrough", () => {
@@ -880,6 +912,107 @@ describe("admission checks", () => {
     await h.gw.idle();
     okAnthropic();
     expect((await h.infer(inferBody())).status).toBe(200);
+  });
+});
+
+describe("admission order (G4)", () => {
+  /** A request body that sends nothing until `end()`, and records whether it was read. */
+  function slowBody() {
+    let pulled = false;
+    let close: () => void = () => {};
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          close = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(inferBody())));
+            controller.close();
+          };
+        },
+        pull() {
+          pulled = true;
+        },
+      },
+      // Pulled only when the gateway reads.
+      { highWaterMark: 0 },
+    );
+    return { stream, wasRead: () => pulled, end: () => close() };
+  }
+
+  it("refuses a request over the concurrency cap before reading its body", async () => {
+    await seedAnthropic(1);
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { maxConcurrentRequests: 1 });
+    okAnthropic();
+    const first = slowBody();
+    const firstRes = h.infer(inferBody(), { bodyStream: first.stream });
+    // The first request holds the user's only slot while its body trickles in.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.gw.activeRequests()).toBe(1);
+
+    const second = slowBody();
+    const refused = await h.infer(inferBody(), { bodyStream: second.stream });
+    expect(refused.status).toBe(429);
+    expect((await errorBody(refused)).tc.code).toBe("too_many_concurrent");
+    expect(second.wasRead()).toBe(false);
+
+    first.end();
+    const res = await firstRes;
+    expect(res.status).toBe(200);
+    await res.text();
+    await h.gw.idle();
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("gives the body a deadline and frees the slot when it fails", async () => {
+    await h.close();
+    h = await createHarness({ bodyTimeoutMs: 20 });
+    await seedAnthropic(1);
+    await h.t.services.inferenceAdmin.updateSettings(h.admin, { maxConcurrentRequests: 1 });
+    okAnthropic();
+    const res = await h.infer(inferBody(), { bodyStream: slowBody().stream });
+    expect(res.status).toBe(408);
+    expect((await errorBody(res)).tc.code).toBe("bad_request");
+    expect(h.gw.activeRequests()).toBe(0);
+    // A bad signature after the body also frees the slot.
+    const bad = await h.infer(inferBody(), {
+      tamper: (hd) => {
+        hd["x-tc-sig"] = `${hd["x-tc-sig"]!.slice(0, -2)}AA`;
+      },
+    });
+    expect(bad.status).toBe(401);
+    expect(h.gw.activeRequests()).toBe(0);
+    expect((await h.infer(inferBody())).status).toBe(200);
+    expect(h.upstream.calls).toHaveLength(1);
+  });
+
+  it("limits each user's request rate when the owner sets one", async () => {
+    await h.close();
+    h = await createHarness({ userRequestsPerMinute: 2 });
+    await seedAnthropic(1);
+    okAnthropic();
+    for (let i = 0; i < 2; i++) await (await h.infer(inferBody())).text();
+    const limited = await h.infer(inferBody());
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("30");
+    const body = await errorBody(limited);
+    expect(body.tc.code).toBe("too_many_concurrent");
+    expect(body.error.type).toBe("rate_limit_error");
+    expect(h.upstream.calls).toHaveLength(2);
+    // One token comes back every 30 s.
+    h.t.clock.advance(30_000);
+    expect((await h.infer(inferBody())).status).toBe(200);
+    expect((await h.infer(inferBody())).status).toBe(429);
+    // Other users have their own bucket; catalog and usage aren't counted.
+    expect((await h.call("/tc/1/catalog")).status).toBe(200);
+  });
+
+  it("has no request rate limit by default", async () => {
+    await seedAnthropic(1);
+    okAnthropic();
+    for (let i = 0; i < 5; i++) {
+      const res = await h.infer(inferBody());
+      expect(res.status).toBe(200);
+      await res.text();
+    }
   });
 });
 

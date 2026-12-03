@@ -49,8 +49,9 @@ async function main(): Promise<void> {
   gateway.start();
 
   const server = createServer(createNodeListener(gateway.handle, log));
-  // Streams can be silent for a while (long thinking); the gateway enforces its own idle limits.
-  server.requestTimeout = 0;
+  // Bounds receiving the whole request (headers and body), not the response: long streams are
+  // unaffected, and the gateway gives the body itself 60 s (PRODUCTION_READINESS_PLAN.md G4).
+  server.requestTimeout = 120_000;
   server.keepAliveTimeout = 65_000;
   server.listen(env.port, "::", () => {
     log.info({ port: env.port, minAgentVersion: env.gateway.minAgentVersion }, "gateway started");
