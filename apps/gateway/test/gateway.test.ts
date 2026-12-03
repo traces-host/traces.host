@@ -412,27 +412,60 @@ describe("anthropic passthrough", () => {
     expect(h.gw.activeRequests()).toBe(0);
   });
 
-  it("passes non-streaming responses through and records their usage", async () => {
+  it("streams from the upstream for a non-streaming request and answers with the assembled message", async () => {
     await seedAnthropic(1);
-    const message = {
-      id: "msg_1",
-      type: "message",
-      role: "assistant",
-      content: [{ type: "text", text: "hi" }],
-      stop_reason: "end_turn",
-      usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 0 },
-    };
-    h.upstream.handler = () =>
-      new Response(JSON.stringify(message), {
-        headers: { "content-type": "application/json", server: "upstream-proxy" },
+    h.upstream.handler = (c) =>
+      streamResponse(pieces(anthropicSse()), {
+        signal: c.signal,
+        headers: { server: "upstream-proxy" },
       });
     const res = await h.infer(inferBody({ stream: false }));
     expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/json");
     expect(res.headers.get("server")).toBeNull();
-    expect(await res.json()).toEqual(message);
+    expect(await res.json()).toEqual({
+      id: "msg_upstream",
+      type: "message",
+      role: "assistant",
+      model: "claude-up",
+      content: [{ type: "text", text: "Hello there" }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: {
+        input_tokens: USAGE.input,
+        cache_creation_input_tokens: USAGE.cacheWrite,
+        cache_read_input_tokens: USAGE.cacheRead,
+        output_tokens: USAGE.output,
+      },
+    });
+    // The upstream is always asked to stream (PRODUCTION_READINESS_PLAN.md G14).
+    expect(h.upstream.calls[0]!.body.stream).toBe(true);
     await h.gw.idle();
     const [row] = await h.usageRows();
-    expect(row).toMatchObject({ inputTokens: 10, outputTokens: 4, status: "ok", costMicros: 90 });
+    expect(row).toMatchObject({
+      inputTokens: USAGE.input,
+      outputTokens: USAGE.output,
+      status: "ok",
+      estimated: false,
+      costMicros: USAGE_COST,
+    });
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("answers a non-streaming request whose upstream stalls with upstream_error and bills it", async () => {
+    await h.close();
+    h = await createHarness({ upstreamIdleTimeoutMs: 30 });
+    await seedAnthropic(1);
+    h.upstream.handler = (c) =>
+      streamResponse([anthropicMessageStart()], { signal: c.signal, hang: true });
+    const res = await h.infer(inferBody({ stream: false }));
+    expect(res.status).toBe(502);
+    const body = await errorBody(res);
+    expect(body.tc.code).toBe("upstream_error");
+    expect(body.error.message).toBe("Upstream timed out");
+    await h.gw.idle();
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+    expect((await h.usageRows())[0]).toMatchObject({ status: "error", inputTokens: USAGE.input });
   });
 
   it("returns non-retryable upstream 4xx errors without failing over", async () => {
@@ -595,16 +628,21 @@ describe("openai translation", () => {
     });
   });
 
-  it("translates non-streaming completions", async () => {
+  it("translates non-streaming requests by streaming from the upstream", async () => {
     await seedOpenAI();
-    h.upstream.handler = () =>
-      new Response(
-        JSON.stringify({
-          id: "chatcmpl-2",
-          choices: [{ message: { role: "assistant", content: "Hi!" }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 7, completion_tokens: 3 },
-        }),
-        { headers: { "content-type": "application/json" } },
+    h.upstream.handler = (c) =>
+      streamResponse(
+        pieces(
+          chatSse([
+            {
+              id: "chatcmpl-2",
+              choices: [{ index: 0, delta: { role: "assistant", content: "Hi" } }],
+            },
+            { choices: [{ index: 0, delta: { content: "!" }, finish_reason: "stop" }] },
+            { choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } },
+          ]),
+        ),
+        { signal: c.signal },
       );
     const res = await h.infer({
       model: "open-x",
@@ -626,8 +664,8 @@ describe("openai translation", () => {
         cache_creation_input_tokens: 0,
       },
     });
-    expect(h.upstream.calls[0]!.body.stream).toBe(false);
-    expect(h.upstream.calls[0]!.body.stream_options).toBeUndefined();
+    expect(h.upstream.calls[0]!.body.stream).toBe(true);
+    expect(h.upstream.calls[0]!.body.stream_options).toEqual({ include_usage: true });
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       inputTokens: 7,
@@ -1123,6 +1161,42 @@ describe("routing, stickiness and failover", () => {
     expect(h.upstream.calls).toHaveLength(1);
   });
 
+  it("serves a slow non-streaming answer once its headers arrived, and fails over when they don't", async () => {
+    await h.close();
+    h = await createHarness({ upstreamHeadersTimeoutMs: 20 });
+    const { keys } = await seedAnthropic(2);
+    // Key 0 never answers. Key 1 sends headers at once and takes longer than the headers
+    // timeout to generate, as a streamed upstream does for a long non-stream request.
+    h.upstream.handler = (c) => {
+      if (c.headers["x-api-key"] === keys[0]!.apiKey) {
+        return new Promise<Response>((_, reject) =>
+          c.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+        );
+      }
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(enc.encode(anthropicMessageStart()));
+          await new Promise((r) => setTimeout(r, 60));
+          controller.enqueue(enc.encode(anthropicSse().slice(anthropicMessageStart().length)));
+          controller.close();
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    };
+    const res = await h.infer(inferBody({ stream: false }), { session: await session("ses_ns") });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { content: unknown[] }).content).toEqual([
+      { type: "text", text: "Hello there" },
+    ]);
+    expect(h.upstream.keysUsed()).toEqual([keys[0]!.apiKey, keys[1]!.apiKey]);
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+    await h.gw.idle();
+    const rows = await h.usageRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ keyId: keys[1]!.id, status: "ok", costMicros: USAGE_COST });
+  });
+
   it("fails over when upstream headers don't arrive in time", async () => {
     await h.close();
     h = await createHarness({ upstreamHeadersTimeoutMs: 20 });
@@ -1218,18 +1292,72 @@ describe("client abort", () => {
     expect(h.gw.activeRequests()).toBe(0);
   });
 
-  it("records `aborted` when the client leaves before upstream headers", async () => {
+  // Never billed: the request may not have reached the provider (BETA_READINESS_PLAN.md decision
+  // 2). Non-streaming requests stream from the upstream too (G14), so their headers arrive when
+  // generation starts and this window no longer covers a whole answer.
+  for (const stream of [true, false]) {
+    it(`records \`aborted\` at $0 when the client leaves before upstream headers (stream: ${stream})`, async () => {
+      await seedAnthropic(1);
+      const client = new AbortController();
+      h.upstream.handler = (c) =>
+        new Promise<Response>((_, reject) => {
+          c.signal.addEventListener("abort", () => reject(new Error("aborted")));
+          client.abort();
+        });
+      const res = await h.infer(inferBody({ stream }), { signal: client.signal });
+      expect(res.status).toBe(499);
+      expect(h.upstream.calls[0]!.body.stream).toBe(true);
+      await h.gw.idle();
+      expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+      expect(h.gw.activeRequests()).toBe(0);
+    });
+  }
+
+  it("bills an Anthropic non-streaming request the client left mid-generation", async () => {
     await seedAnthropic(1);
     const client = new AbortController();
-    h.upstream.handler = (c) =>
-      new Promise<Response>((_, reject) => {
-        c.signal.addEventListener("abort", () => reject(new Error("aborted")));
-        client.abort();
-      });
-    const res = await h.infer(inferBody(), { signal: client.signal });
+    const enc = new TextEncoder();
+    h.upstream.handler = (c) => {
+      const parts = [
+        anthropicMessageStart(),
+        sseEvent("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        sseEvent("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "z".repeat(150) },
+        }),
+      ];
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            const next = parts.shift();
+            if (next) return controller.enqueue(enc.encode(next));
+            // Everything so far was relayed (and metered); now the client goes away.
+            c.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+            client.abort();
+          },
+        },
+        // Pull only when the relay asks, so the abort comes after the relay used each chunk.
+        { highWaterMark: 0 },
+      );
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    };
+    const res = await h.infer(inferBody({ stream: false }), { signal: client.signal });
     expect(res.status).toBe(499);
     await h.gw.idle();
-    expect((await h.usageRows())[0]).toMatchObject({ status: "aborted", costMicros: 0 });
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "aborted",
+      estimated: true,
+      inputTokens: USAGE.input,
+      outputTokens: 50,
+      costMicros: USAGE.input * 3 + 50 * 15 + USAGE.cacheRead * 0.3 + USAGE.cacheWrite * 3.75,
+    });
+    expect(h.gw.activeRequests()).toBe(0);
   });
 });
 
@@ -1376,18 +1504,23 @@ describe("estimated billing", () => {
     });
   });
 
-  it("estimates a non-streaming OpenAI-compatible completion without usage", async () => {
+  it("estimates a non-streaming OpenAI-compatible request whose stream reports no usage", async () => {
     await seedOpenAI();
-    h.upstream.handler = () =>
-      new Response(
-        JSON.stringify({
-          choices: [
-            { message: { role: "assistant", content: "abcdefghi" }, finish_reason: "stop" },
-          ],
-        }),
-        { headers: { "content-type": "application/json" } },
+    h.upstream.handler = (c) =>
+      streamResponse(
+        [
+          chatSse([
+            { choices: [{ index: 0, delta: { content: "abcdefghi" } }] },
+            { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+          ]),
+        ],
+        { signal: c.signal },
       );
-    await (await h.infer(openBody({ stream: false }))).json();
+    const body = (await (await h.infer(openBody({ stream: false }))).json()) as {
+      content: unknown[];
+      usage: Record<string, number>;
+    };
+    expect(body.content).toEqual([{ type: "text", text: "abcdefghi" }]);
     await h.gw.idle();
     expect((await h.usageRows())[0]).toMatchObject({
       status: "ok",
@@ -1398,27 +1531,67 @@ describe("estimated billing", () => {
     });
   });
 
-  it("bills the estimated input of a non-streaming response the client walked away from", async () => {
+  it("bills the estimate of a non-streaming request the client walked away from, not $0", async () => {
     await seedOpenAI();
     const client = new AbortController();
     h.upstream.handler = (c) => {
-      const res = streamResponse(["{"], {
-        signal: c.signal,
-        hang: true,
-        contentType: "application/json",
-      });
-      queueMicrotask(() => client.abort());
-      return res;
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (pulls++ === 0) {
+              controller.enqueue(
+                enc.encode(
+                  chatChunk({ choices: [{ index: 0, delta: { content: "a".repeat(30) } }] }),
+                ),
+              );
+              return;
+            }
+            // The first chunk was relayed (and metered); now the client goes away.
+            c.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+            client.abort();
+          },
+        },
+        // Pull only when the relay asks, so the abort comes after the relay used each chunk.
+        { highWaterMark: 0 },
+      );
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
     };
     const res = await h.infer(openBody({ stream: false }), { signal: client.signal });
     expect(res.status).toBe(499);
     await h.gw.idle();
+    expect(h.upstream.calls[0]!.signal.aborted).toBe(true);
     expect((await h.usageRows())[0]).toMatchObject({
       status: "aborted",
       estimated: true,
       inputTokens: 100,
-      outputTokens: 0,
-      costMicros: 100,
+      outputTokens: 10,
+      costMicros: 100 * 1 + 10 * 2,
+    });
+    expect(h.gw.activeRequests()).toBe(0);
+  });
+
+  it("answers a non-streaming request that fails mid-stream with the scrubbed error and bills it", async () => {
+    await seedOpenAI();
+    h.upstream.handler = (c) =>
+      streamResponse(
+        [
+          chatChunk({ choices: [{ index: 0, delta: { content: "c".repeat(30) } }] }),
+          chatChunk({ error: { message: "gpt-up is overloaded at oai.test" } }),
+        ],
+        { signal: c.signal },
+      );
+    const res = await h.infer(openBody({ stream: false }));
+    expect(res.status).toBe(502);
+    const body = await errorBody(res);
+    expect(body.tc.code).toBe("upstream_error");
+    expect(body.error.message).toBe("open-x is overloaded at [host]");
+    await h.gw.idle();
+    expect((await h.usageRows())[0]).toMatchObject({
+      status: "error",
+      estimated: true,
+      inputTokens: 100,
+      outputTokens: 10,
     });
   });
 });

@@ -234,27 +234,3 @@ export function relay(o: RelayOptions): ReadableStream<Uint8Array> {
     { highWaterMark: 0 },
   );
 }
-
-/** Reads a whole (non-streaming) upstream body with the same idle timeout. */
-export async function readAll(
-  upstream: ReadableStream<Uint8Array>,
-  idleTimeoutMs: number,
-  maxBytes: number,
-): Promise<Uint8Array> {
-  const reader = upstream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const r = await readWithIdle(reader, idleTimeoutMs);
-      if (r.done) break;
-      size += r.value.byteLength;
-      if (size > maxBytes) throw new Error("upstream response too large");
-      chunks.push(r.value);
-    }
-  } catch (err) {
-    reader.cancel().catch(() => {});
-    throw err;
-  }
-  return Buffer.concat(chunks);
-}
