@@ -7,49 +7,60 @@
  * Logs carry ids, model, provider, key id, status, durations and token counts only.
  */
 import { randomUUID } from "node:crypto";
-import { GATEWAY_PATHS } from "@traces-host/agent-protocol";
+import { GATEWAY_PATHS, type UsageResponse } from "@traces-host/agent-protocol";
 import {
   buildCatalog,
   type Clock,
   costMicros,
   type InferenceRuntimeService,
   type InferenceSnapshot,
+  inferenceBlocker,
+  isPriced,
   type Logger,
+  type RecordUsageInput,
   schema,
   type TokenCounts,
   WINDOW_KINDS,
 } from "@traces-host/core-server";
-import { type AuthOk, authenticate } from "./auth.js";
+import { type AuthHeaders, type AuthOk, authHeaders, verifyBody } from "./auth.js";
 import {
   AffinityStore,
   Cooldowns,
   GlobalSpend,
+  isPermanentWriteError,
   KeyCache,
   KeyTouches,
+  RequestRateLimiter,
+  Reservations,
   SnapshotCache,
+  TtlCache,
+  UsageSpool,
   UserStateCache,
 } from "./caches.js";
 import type { GatewayConfig } from "./config.js";
-import { errorResponse, json, jsonBytes, notFound, sse } from "./http.js";
+import { errorResponse, json, notFound, sse } from "./http.js";
 import {
   chatTransform,
   passthroughTransform,
-  readAll,
   relay,
   type StreamTransform,
   type UsageStatus,
 } from "./relay.js";
 import { createAttemptPlanner, routeCooldownKey, type Target } from "./routing.js";
-import { AnthropicUsageObserver } from "./translate/anthropic-usage.js";
-import { estimateInputTokens, OutputMeter, settleUsage } from "./translate/estimate.js";
+import { SseParser } from "./sse.js";
+import { MessageAssembler } from "./translate/assemble.js";
+import { estimateInputTokens, settleUsage } from "./translate/estimate.js";
 import { sanitizeAnthropicRequest } from "./translate/request.js";
-import { chatCompletionToAnthropic, ZERO_TOKENS } from "./translate/response.js";
-import type { AnthropicRequest, ChatCompletion } from "./translate/types.js";
+import { ZERO_TOKENS } from "./translate/response.js";
+import type { AnthropicRequest } from "./translate/types.js";
 import {
   buildUpstreamRequest,
   callUpstream,
   discard,
   filterAnthropicBeta,
+  isAuthError,
+  isUnknownModel,
+  readUpstreamError,
   retryAfterMs,
   sanitizeUpstreamMessage,
   upstreamErrorMessage,
@@ -97,8 +108,15 @@ export interface Gateway {
   activeRequests(): number;
   /** Resolves once background writes (usage, affinity) have settled. */
   idle(): Promise<void>;
-  /** Stops timers, waits for background writes and flushes key stamps. */
-  close(): Promise<void>;
+  /** Writes the spooled usage rows that are due (also runs on a timer after `start()`). */
+  flushUsageSpool(): Promise<void>;
+  /**
+   * Stops timers, cuts usage-write retries short (rows still failing go to the spool), waits for
+   * background writes, makes a last attempt at every spooled row and flushes key stamps. Once
+   * `signal` aborts it stops waiting and logs what is left, so shutdown fits Railway's draining
+   * window.
+   */
+  close(opts?: { signal?: AbortSignal }): Promise<void>;
   /** Forces the next request to reload the runtime snapshot. */
   invalidateSnapshot(): void;
 }
@@ -112,8 +130,11 @@ const COOLDOWN_UNAVAILABLE_MS = 5 * 60_000;
 /** Request-level 4xx statuses another key or provider may well serve (G6); no cooldown. */
 const FAILOVER_STATUSES = new Set([408, 409, 410]);
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
-/** Non-streaming upstream bodies are buffered; anything larger is an upstream bug. */
-const MAX_UPSTREAM_JSON_BYTES = 64 * 1024 * 1024;
+/**
+ * A non-streaming response is assembled in memory from the upstream stream (G14); a stream this
+ * large is an upstream bug, so the exchange is cut off as an upstream failure.
+ */
+const MAX_ASSEMBLED_BYTES = 64 * 1024 * 1024;
 
 type Route = "health" | "catalog" | "usage" | "infer";
 
@@ -153,9 +174,43 @@ export function createGateway(deps: GatewayDeps): Gateway {
   const globalSpend = new GlobalSpend(runtime, clock, config.globalSpendRefreshMs, logger);
   /** Which global caps have been logged as past 80%, so each crossing logs once. */
   const capWarned = { hour: false, day: false };
+  /** Misconfigurations already logged for a snapshot, so each logs once per reload. */
+  const loggedProblems = new WeakMap<InferenceSnapshot, Set<string>>();
   const inflight = new Map<string, number>();
+  const reservations = new Reservations();
+  const rateLimiter = new RequestRateLimiter(clock, () => config.userRequestsPerMinute);
+  const usageCache = new TtlCache<UsageResponse | null>(clock, config.usageCacheTtlMs);
   const background = new Set<Promise<unknown>>();
   let flushTimer: ReturnType<typeof setInterval> | null = null;
+  let spoolTimer: ReturnType<typeof setInterval> | null = null;
+  const spool = new UsageSpool(
+    async (row) => {
+      await runtime.recordUsage(row);
+      userStates.invalidate(row.userId);
+      usageCache.invalidate(row.userId);
+    },
+    clock,
+    logger,
+    config.usageSpoolMax,
+    config.usageSpoolFlushMs,
+  );
+  /** Resolves once `close()` starts: pending usage-write retries stop waiting. */
+  let markClosing!: () => void;
+  const closing = new Promise<void>((resolve) => {
+    markClosing = resolve;
+  });
+  let isClosing = false;
+  /** Whether the spool is past its fail-closed size, so each crossing logs once. */
+  let spoolWarned = false;
+
+  /** Logs a configuration problem at error level once per snapshot. */
+  function logProblemOnce(snap: InferenceSnapshot, key: string, fields: object, msg: string) {
+    const seen = loggedProblems.get(snap) ?? new Set<string>();
+    loggedProblems.set(snap, seen);
+    if (seen.has(key)) return;
+    seen.add(key);
+    logger.error(fields, msg);
+  }
 
   /** Runs a write without delaying the response; `idle()`/`close()` wait for it. */
   function track(p: Promise<unknown>, what: string): void {
@@ -170,22 +225,93 @@ export function createGateway(deps: GatewayDeps): Gateway {
     if (!route) return notFound();
     if (route === "health") return json(200, { ok: true });
     try {
-      const auth = await authenticate(request, url, config, clock.now());
+      const headers = await authHeaders(request, config, clock.now());
+      if (!headers.ok) return headers.response;
+      if (route === "infer")
+        return await admit(request, url, headers, ctx.signal ?? request.signal);
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
       if (!auth.ok) return auth.response;
       if (route === "catalog") return json(200, buildCatalog(await snapshots.get()));
-      if (route === "usage") {
-        const usage = await runtime.usageFor(auth.userId);
-        if (!usage) return errorResponse("blocked", "Inference is not available for this account");
-        return json(200, usage);
-      }
-      return await infer(request, auth, ctx.signal ?? request.signal);
+      // About six queries per call, so answers are cached briefly; recording usage drops them.
+      const usage = await usageCache.get(auth.userId, () => runtime.usageFor(auth.userId));
+      if (!usage) return errorResponse("blocked", "Inference is not available for this account");
+      return json(200, usage);
     } catch (err) {
       logger.error({ err, route }, "gateway request failed");
       return errorResponse("upstream_error", "Internal gateway error", {}, 500);
     }
   }
 
-  async function infer(request: Request, auth: AuthOk, signal: AbortSignal): Promise<Response> {
+  /** A user's place under the concurrency cap (G4). `release` is idempotent. */
+  interface Slot {
+    release(): void;
+    /** Set once a recorded request owns the slot; it is released after its usage write. */
+    kept: boolean;
+  }
+
+  function takeSlot(userId: string, max: number): Slot | null {
+    const n = inflight.get(userId) ?? 0;
+    if (n >= max) return null;
+    inflight.set(userId, n + 1);
+    let held = true;
+    return {
+      kept: false,
+      release() {
+        if (!held) return;
+        held = false;
+        const left = (inflight.get(userId) ?? 1) - 1;
+        if (left <= 0) inflight.delete(userId);
+        else inflight.set(userId, left);
+      },
+    };
+  }
+
+  /**
+   * Admission before the body is read (PRODUCTION_READINESS_PLAN.md G4): the per-user request
+   * rate, then a concurrency slot, so a user can't make the gateway read many large bodies at
+   * once. The body then has `bodyTimeoutMs` to arrive. The slot is released on any failure
+   * before dispatch.
+   */
+  async function admit(
+    request: Request,
+    url: URL,
+    headers: AuthHeaders,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const waitMs = rateLimiter.take(headers.userId);
+    if (waitMs > 0) {
+      const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+      const res = errorResponse(
+        "too_many_concurrent",
+        `Too many requests. Try again in ${seconds} s.`,
+      );
+      res.headers.set("retry-after", String(seconds));
+      return res;
+    }
+    const snap = await snapshots.get();
+    const slot = takeSlot(headers.userId, snap.settings.maxConcurrentRequests);
+    if (!slot) {
+      return errorResponse(
+        "too_many_concurrent",
+        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
+      );
+    }
+    try {
+      const auth = await verifyBody(request, url, config, headers, () => clock.now());
+      if (!auth.ok) return auth.response;
+      return await infer(request, auth, signal, snap, slot);
+    } finally {
+      if (!slot.kept) slot.release();
+    }
+  }
+
+  async function infer(
+    request: Request,
+    auth: AuthOk,
+    signal: AbortSignal,
+    snap: InferenceSnapshot,
+    slot: Slot,
+  ): Promise<Response> {
     const startedAt = clock.now();
     let raw: AnthropicRequest;
     try {
@@ -202,9 +328,17 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("bad_request", "Expected an Anthropic Messages body");
     }
 
-    const snap = await snapshots.get();
     const model = snap.models.get(raw.model);
-    if (!model?.enabled) {
+    // A zero-priced model would make every cap blind (PRODUCTION_READINESS_PLAN.md G16).
+    if (model?.enabled && !isPriced(model)) {
+      logProblemOnce(
+        snap,
+        `unpriced:${model.id}`,
+        { model: model.id },
+        "enabled model has no input, output or cache read price; not serving it",
+      );
+    }
+    if (!model?.enabled || !isPriced(model)) {
       return errorResponse("model_not_found", `Model ${raw.model.slice(0, 64)} is not available`);
     }
     // From here on only the allowlisted body and beta values exist (BETA_READINESS_PLAN.md G1).
@@ -220,32 +354,58 @@ export function createGateway(deps: GatewayDeps): Gateway {
         "dropped anthropic-beta values outside the allowlist",
       );
     }
-    if (!snap.settings.enabled) {
+    // The settings row is not trusted to have passed `updateSettings`' checks: enabled without
+    // both default limits and a global cap counts as switched off (G17).
+    const blocker = inferenceBlocker(snap.settings);
+    if (blocker) {
+      if (blocker !== "disabled") {
+        logProblemOnce(
+          snap,
+          `settings:${blocker}`,
+          { reason: blocker },
+          "inference is enabled without its required limits; treating it as switched off",
+        );
+      }
       return errorResponse("inference_disabled", "Free inference is switched off right now");
     }
-    if (await overGlobalCap(snap.settings)) {
-      return errorResponse("inference_disabled", "Free inference is paused right now");
+    // A request's worst case (G7) counts against the global caps and the user's limits.
+    const reservation = reservationMicros(body, model);
+    const paused = () => errorResponse("inference_disabled", "Free inference is paused right now");
+    if (spoolOverflowing()) return paused();
+    if (hasGlobalCap(snap.settings)) {
+      await globalSpend.get();
+      if (overGlobalCap(snap.settings, reservation)) return paused();
     }
-    const state = await userStates.get(auth.userId, snap.settings);
+    // Re-loaded if one of the user's requests finished during the wait, so its spend is either
+    // in this state or still reserved below (never in neither).
+    const state = await userStates.getCurrent(auth.userId, snap.settings);
     if (!state || state.banned || state.blocked) {
       return errorResponse("blocked", "Inference is not available for this account");
     }
-    if ((inflight.get(auth.userId) ?? 0) >= snap.settings.maxConcurrentRequests) {
-      return errorResponse(
-        "too_many_concurrent",
-        `At most ${snap.settings.maxConcurrentRequests} requests can run at once`,
-      );
-    }
+    // No await from here to `reservations.add`, so two requests can't both pass on the same
+    // headroom. The global caps are checked again: other users' requests were admitted while
+    // this one waited for its state.
+    if (overGlobalCap(snap.settings, reservation)) return paused();
     const nowMs = startedAt.getTime();
-    // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while the user has any, the
-    // windows don't gate the request. Recording takes the cost from credit first.
-    for (const kind of state.creditMicros > 0 ? [] : WINDOW_KINDS) {
+    // Limits are reserved, not just checked (BETA_READINESS_PLAN.md G7): the user's other
+    // admitted requests count at their worst case until their usage is written, and spooled
+    // rows (G5) until they reach the database.
+    const pending = reservations.reserved(auth.userId) + spool.pendingMicros(auth.userId);
+    // Credit is spent before the windows (docs/plans/AGENT_PLAN.md §9): while it covers this
+    // request and everything pending, the windows don't gate it. Recording takes the cost from
+    // credit first.
+    const creditCovers = state.creditMicros > pending + reservation;
+    for (const kind of creditCovers ? [] : WINDOW_KINDS) {
       const limit = state.limits[kind];
       const w = state.windows[kind];
       // The cached state can outlive its window; an elapsed window has nothing spent.
       const live = w.resetsAt !== null && w.resetsAt.getTime() > nowMs;
-      const spent = live ? w.spentMicros : 0;
-      if (limit !== null && spent >= limit) {
+      // Credit pays first, so only what it can't cover lands on the window. This request counts
+      // at its worst case, so it is refused when that doesn't fit in what is left: a nearly
+      // spent window can't admit one more maximal request.
+      const spent =
+        (live ? w.spentMicros : 0) + Math.max(0, pending + reservation - state.creditMicros);
+      if (limit !== null && spent > limit) {
         return errorResponse(
           "limit_reached",
           kind === "5h" ? "5-hour usage limit reached" : "Weekly usage limit reached",
@@ -256,8 +416,16 @@ export function createGateway(deps: GatewayDeps): Gateway {
       }
     }
 
-    inflight.set(auth.userId, (inflight.get(auth.userId) ?? 0) + 1);
-    const done = finisher({ auth, model, startedAt });
+    const unreserve = reservations.add(auth.userId, reservation);
+    slot.kept = true;
+    const done = finisher({
+      auth,
+      model,
+      startedAt,
+      slot,
+      unreserve,
+      requestId: randomUUID(),
+    });
     try {
       return await dispatch({ auth, body, anthropicBeta: beta.value, model, snap, signal, done });
     } catch (err) {
@@ -266,15 +434,24 @@ export function createGateway(deps: GatewayDeps): Gateway {
     }
   }
 
+  function hasGlobalCap(settings: InferenceSnapshot["settings"]): boolean {
+    return settings.globalLimitHourMicros !== null || settings.globalLimitDayMicros !== null;
+  }
+
   /**
-   * Whether recorded spend over the last hour or day has reached its global cap (G3). Logs an
-   * error when a window first passes 80% of its cap; the pause lifts as the window rolls.
+   * Whether spend over the last hour or day, counting every in-flight request at its worst case
+   * (G7) and then this one (`reservation`), would pass its global cap (G3). Synchronous: the
+   * totals come from the last `globalSpend.get()`, which the caller awaits first. Logs an error
+   * when a window first passes 80% of its cap; the pause lifts as the window rolls.
    */
-  async function overGlobalCap(settings: InferenceSnapshot["settings"]): Promise<boolean> {
+  function overGlobalCap(settings: InferenceSnapshot["settings"], reservation: number): boolean {
     const caps = { hour: settings.globalLimitHourMicros, day: settings.globalLimitDayMicros };
     if (caps.hour === null && caps.day === null) return false;
-    const spend = await globalSpend.get();
-    const spent = { hour: spend.hourMicros, day: spend.dayMicros };
+    const spend = globalSpend.peek();
+    // No totals yet means the first read failed, and `get()` threw; refuse rather than guess.
+    if (!spend) return true;
+    const inFlight = reservations.total();
+    const spent = { hour: spend.hourMicros + inFlight, day: spend.dayMicros + inFlight };
     let over = false;
     for (const w of ["hour", "day"] as const) {
       const cap = caps[w];
@@ -282,12 +459,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
       const high = spent[w] >= cap * 0.8;
       if (high && !capWarned[w]) {
         logger.error(
-          { window: w, spentMicros: spent[w], capMicros: cap },
+          { window: w, spentMicros: spent[w], inFlightMicros: inFlight, capMicros: cap },
           "global inference spend passed 80% of its cap",
         );
       }
       capWarned[w] = high;
-      if (spent[w] >= cap) over = true;
+      if (spent[w] + reservation > cap) over = true;
     }
     return over;
   }
@@ -308,7 +485,15 @@ export function createGateway(deps: GatewayDeps): Gateway {
   }
 
   /** Records one admitted request exactly once, then releases its concurrency slot. */
-  function finisher(r: { auth: AuthOk; model: schema.InferenceModelRow; startedAt: Date }) {
+  function finisher(r: {
+    auth: AuthOk;
+    model: schema.InferenceModelRow;
+    startedAt: Date;
+    slot: Slot;
+    /** Releases the request's reservation (G7). */
+    unreserve: () => void;
+    requestId: string;
+  }) {
     let finished = false;
     return (o: Outcome) => {
       if (finished) return;
@@ -344,35 +529,118 @@ export function createGateway(deps: GatewayDeps): Gateway {
         );
       }
       const release = () => {
-        const n = (inflight.get(r.auth.userId) ?? 1) - 1;
-        if (n <= 0) inflight.delete(r.auth.userId);
-        else inflight.set(r.auth.userId, n);
+        // The row is in the database (or the spool, which counts it): the reservation can go.
+        r.unreserve();
+        r.slot.release();
         userStates.invalidate(r.auth.userId);
+        usageCache.invalidate(r.auth.userId);
       };
       track(
-        runtime
-          .recordUsage({
-            userId: r.auth.userId,
-            modelId: r.model.id,
-            providerId: o.target?.provider.id ?? null,
-            keyId: o.target?.key.id ?? null,
-            sessionKey: r.auth.session || null,
-            ...o.tokens,
-            costMicros: cost,
-            estimated: o.estimated ?? false,
-            reported: o.estimated ? o.reported : undefined,
-            status: o.status,
-            httpStatus: o.httpStatus,
-            durationMs,
-            startedAt: r.startedAt,
-          })
-          // Counted locally once the row is written (or the write failed), so the global caps
-          // see it before the next database read.
+        writeUsage({
+          requestId: r.requestId,
+          userId: r.auth.userId,
+          modelId: r.model.id,
+          providerId: o.target?.provider.id ?? null,
+          keyId: o.target?.key.id ?? null,
+          sessionKey: r.auth.session || null,
+          ...o.tokens,
+          costMicros: cost,
+          estimated: o.estimated ?? false,
+          reported: o.estimated ? o.reported : undefined,
+          status: o.status,
+          httpStatus: o.httpStatus,
+          durationMs,
+          startedAt: r.startedAt,
+        })
+          // Counted locally once the row is written (or spooled), so the global caps see it
+          // before the next database read.
           .finally(() => globalSpend.add(cost))
           .finally(release),
         "recording usage",
       );
     };
+  }
+
+  /**
+   * Writes one usage row, retrying after each of `usageRetryDelaysMs`; the request id makes a
+   * retry of a write that did commit a no-op. When every attempt fails the row goes to the spool
+   * (BETA_READINESS_PLAN.md G5); once `close()` has started, the first failure does. A row that
+   * can never be written (e.g. the user was deleted mid-request) is dropped and logged at error
+   * level instead of being retried or spooled. Never throws.
+   */
+  async function writeUsage(row: RecordUsageInput): Promise<void> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= config.usageRetryDelaysMs.length; attempt++) {
+      if (attempt > 0) {
+        if (isClosing) break;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          new Promise((r) => {
+            timer = setTimeout(r, config.usageRetryDelaysMs[attempt - 1]);
+          }),
+          closing,
+        ]);
+        clearTimeout(timer);
+        if (isClosing) break;
+      }
+      try {
+        await runtime.recordUsage(row);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (isPermanentWriteError(err)) {
+          logger.error(
+            {
+              err,
+              userId: row.userId,
+              requestId: row.requestId,
+              costMicros: row.costMicros,
+            },
+            "usage row can never be written; dropped",
+          );
+          return;
+        }
+      }
+    }
+    const kept = spool.add(row);
+    logger.error(
+      {
+        err: lastErr,
+        userId: row.userId,
+        requestId: row.requestId,
+        costMicros: row.costMicros,
+        spooled: spool.size,
+      },
+      kept
+        ? "usage write failed; spooled for later"
+        : "usage write failed and the spool is full; row lost",
+    );
+  }
+
+  /**
+   * A request's worst-case cost (G7): its estimated input at the input price plus its (already
+   * clamped) `max_tokens` at the output price.
+   */
+  function reservationMicros(body: AnthropicRequest, model: schema.InferenceModelRow): number {
+    return costMicros(
+      {
+        inputTokens: estimateInputTokens(body),
+        outputTokens: body.max_tokens ?? model.maxOutputTokens,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      model,
+    );
+  }
+
+  /** Too much unrecorded spend to keep serving: admission can't see it (G5). */
+  function spoolOverflowing(): boolean {
+    const over = spool.size > config.usageSpoolFailClosedAt;
+    if (over && !spoolWarned) {
+      logger.error({ spooled: spool.size }, "usage spool is over its limit; pausing inference");
+    }
+    spoolWarned = over;
+    return over;
   }
 
   async function dispatch(a: {
@@ -385,6 +653,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
     done: (o: Outcome) => void;
   }): Promise<Response> {
     const { auth, body, anthropicBeta, model, snap, signal, done } = a;
+    // Always stream from the upstream, whatever the client asked for: headers then arrive as
+    // soon as generation starts, and an abort or timeout bills what was generated
+    // (docs/plans/PRODUCTION_READINESS_PLAN.md G14). `respond` assembles a non-stream reply.
+    const streamed: AnthropicRequest = { ...body, stream: true };
     const pin = auth.session ? await affinity.get(auth.session, model.id) : null;
     const planner = createAttemptPlanner({
       snapshot: snap,
@@ -421,7 +693,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         route: target.route,
         model,
         apiKey,
-        body,
+        body: streamed,
         anthropicBeta,
       });
       const r = await callUpstream(
@@ -430,7 +702,10 @@ export function createGateway(deps: GatewayDeps): Gateway {
         signal,
         config.upstreamHeadersTimeoutMs,
       );
-      if (r.kind === "aborted") return clientGone(done, last, attempts);
+      if (r.kind === "aborted") {
+        if (!r.dispatched) return clientGone(done, last, attempts);
+        return clientGoneAfterDispatch(a.body, done, target, attempts);
+      }
       if (r.kind === "timeout" || r.kind === "network") {
         logger.warn(
           { ...log, reason: r.kind, err: r.kind === "network" ? r.error : undefined },
@@ -467,7 +742,11 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.warn({ ...log, httpStatus: status }, "upstream rate limited; failing over");
         continue;
       }
-      if (status === 401 || status === 403) {
+      // 403 and 404 can be about the request (moderation, a capability the route lacks), so the
+      // body decides; one user's request must not take a key or route away from everyone
+      // (PRODUCTION_READINESS_PLAN.md G15).
+      const detail = status === 403 || status === 404 ? await readUpstreamError(res) : null;
+      if (status === 401 || (status === 403 && isAuthError(detail))) {
         discard(res);
         logger.warn({ ...log, httpStatus: status }, "upstream rejected key; marking invalid");
         // Local copy too, so this replica stops using it before the next snapshot reload.
@@ -492,7 +771,7 @@ export function createGateway(deps: GatewayDeps): Gateway {
         logger.error({ ...log, httpStatus: status }, "upstream key out of credit; failing over");
         continue;
       }
-      if (status === 404) {
+      if (status === 404 && isUnknownModel(detail)) {
         // The provider doesn't serve this upstream model (retired or misnamed): bench the route.
         discard(res);
         cooldowns.set(routeCooldownKey(model.id, target.provider.id), COOLDOWN_UNAVAILABLE_MS);
@@ -505,10 +784,12 @@ export function createGateway(deps: GatewayDeps): Gateway {
         continue;
       }
 
-      // Any other 4xx is about the request itself (too long, bad parameter): another key or
-      // provider would say the same, so the upstream's message goes back to the agent, scrubbed
-      // of the upstream model name, hosts and request ids.
-      const message = await upstreamErrorMessage(res);
+      // Any other 4xx is about the request itself (too long, bad parameter, a moderation block):
+      // another key or provider would say the same, so the upstream's message goes back to the
+      // agent, scrubbed of the upstream model name, hosts and request ids. Not failing over keeps
+      // a flagged prompt off the other keys (and their accounts), and no cooldown means one
+      // user's requests can't take keys out of service for everyone (G15).
+      const message = detail ? detail.message : await upstreamErrorMessage(res);
       done({ status: "error", httpStatus: status, tokens: ZERO_TOKENS, target, attempts });
       return errorResponse(
         "bad_request",
@@ -533,9 +814,43 @@ export function createGateway(deps: GatewayDeps): Gateway {
       : errorResponse("upstream_error", "The model provider failed. Try again shortly.");
   }
 
+  /**
+   * The client left before this attempt was sent: the request never left the gateway, so it
+   * isn't billed (BETA_READINESS_PLAN.md decision 2).
+   */
   function clientGone(done: (o: Outcome) => void, target: Target | null, attempts: number) {
     done({ status: "aborted", httpStatus: null, tokens: ZERO_TOKENS, target, attempts });
     // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    return new Response(null, { status: 499 });
+  }
+
+  /**
+   * The client left after the upstream request was sent but before its headers arrived. The
+   * prompt was already dispatched and the provider may well bill it, so the estimated input is
+   * billed (as for any request that didn't complete, G2); nothing was generated for the client.
+   */
+  function clientGoneAfterDispatch(
+    body: AnthropicRequest,
+    done: (o: Outcome) => void,
+    target: Target,
+    attempts: number,
+  ) {
+    const { tokens, estimated } = settleUsage({
+      reported: ZERO_TOKENS,
+      ok: false,
+      distrustZeroUsage: true,
+      estimateInput: () => estimateInputTokens(body),
+      meteredOutput: 0,
+    });
+    done({
+      status: "aborted",
+      httpStatus: null,
+      tokens,
+      reported: ZERO_TOKENS,
+      estimated,
+      target,
+      attempts,
+    });
     return new Response(null, { status: 499 });
   }
 
@@ -580,72 +895,77 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return errorResponse("upstream_error", "The model provider sent an empty response");
     }
 
-    if (a.body.stream === true) {
-      const transform: StreamTransform = anthropic
-        ? passthroughTransform()
-        : chatTransform({ messageId: newMessageId(), model: a.model.id });
-      return sse(
-        relay({
-          upstream: upstreamBody,
-          transform,
-          abort: call.abort,
-          clientSignal: a.signal,
-          idleTimeoutMs: config.upstreamIdleTimeoutMs,
-          onDone: (status) => {
-            call.detach();
-            finish(
-              status,
-              res.status,
-              transform.tokens,
-              transform.meteredTokens,
-              transform.anomalies,
-            );
-          },
-        }),
-      );
-    }
-
-    let raw: Uint8Array;
-    try {
-      raw = await readAll(upstreamBody, config.upstreamIdleTimeoutMs, MAX_UPSTREAM_JSON_BYTES);
-    } catch {
-      call.abort.abort();
-      call.detach();
-      if (a.signal.aborted) {
-        finish("aborted", null, ZERO_TOKENS, 0);
-        return new Response(null, { status: 499 });
-      }
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider's response failed");
-    }
-    call.detach();
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(raw));
-    } catch {
-      finish("error", 502, ZERO_TOKENS, 0);
-      return errorResponse("upstream_error", "The model provider sent an invalid response");
-    }
-    if (anthropic) {
-      const usage = new AnthropicUsageObserver();
-      usage.observeMessage(parsed);
-      finish(
-        usage.completed ? "ok" : "error",
-        res.status,
-        usage.tokens,
-        usage.meteredTokens,
-        usage.anomalies,
-      );
-      return jsonBytes(200, raw);
-    }
-    const out = chatCompletionToAnthropic(parsed as ChatCompletion, {
-      messageId: newMessageId(),
+    // The agent sees the public model id and scrubbed upstream errors (G18).
+    const identity = {
       model: a.model.id,
+      scrub: (m: string) => sanitizeUpstreamMessage(m, target.route, target.provider),
+    };
+    const transform: StreamTransform = anthropic
+      ? passthroughTransform(identity)
+      : chatTransform({ messageId: newMessageId(), ...identity });
+    const stream = relay({
+      upstream: upstreamBody,
+      transform,
+      abort: call.abort,
+      clientSignal: a.signal,
+      idleTimeoutMs: config.upstreamIdleTimeoutMs,
+      onDone: (status) => {
+        call.detach();
+        finish(status, res.status, transform.tokens, transform.meteredTokens, transform.anomalies);
+      },
     });
-    const meter = new OutputMeter();
-    meter.observeContent(out.body.content);
-    finish("ok", res.status, out.tokens, meter.tokens);
-    return json(200, out.body);
+    if (a.body.stream === true) return sse(stream);
+    return assemble(stream, a.signal, call.abort);
+  }
+
+  /**
+   * Serves a client `stream:false` request: reads the relayed Anthropic events to the end (the
+   * relay records usage as for any stream) and answers with the assembled `message` body.
+   */
+  async function assemble(
+    stream: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    abortUpstream: AbortController,
+  ): Promise<Response> {
+    const reader = stream.getReader();
+    const parser = new SseParser();
+    const message = new MessageAssembler();
+    // Cancelling the relay records the request as aborted and stops the upstream.
+    const onAbort = () => void reader.cancel().catch(() => {});
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    let size = 0;
+    let tooLarge = false;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        if (tooLarge) continue;
+        size += r.value.byteLength;
+        if (size > MAX_ASSEMBLED_BYTES) {
+          // The relay sees the upstream fail, ends with an error event and records `error`.
+          tooLarge = true;
+          abortUpstream.abort();
+          continue;
+        }
+        for (const ev of parser.push(r.value)) message.observe(ev);
+      }
+      for (const ev of parser.end()) message.observe(ev);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+    // Nobody is listening; the status only matters for the node adapter's bookkeeping.
+    if (signal.aborted) return new Response(null, { status: 499 });
+    if (tooLarge) {
+      return errorResponse("upstream_error", "The model provider's response was too large");
+    }
+    const body = message.body();
+    if (message.completed && body) return json(200, body);
+    // The transforms already scrubbed an upstream message (G18).
+    return errorResponse(
+      "upstream_error",
+      message.error?.message || "The model provider's response failed",
+    );
   }
 
   async function idle(): Promise<void> {
@@ -658,6 +978,8 @@ export function createGateway(deps: GatewayDeps): Gateway {
       if (flushTimer) return;
       flushTimer = setInterval(() => void touches.flush(), config.keyTouchFlushMs);
       flushTimer.unref?.();
+      spoolTimer = setInterval(() => void spool.flush(), config.usageSpoolFlushMs);
+      spoolTimer.unref?.();
     },
     activeRequests() {
       let n = 0;
@@ -665,11 +987,38 @@ export function createGateway(deps: GatewayDeps): Gateway {
       return n;
     },
     idle,
-    async close() {
+    flushUsageSpool: () => spool.flush(),
+    async close(opts = {}) {
       if (flushTimer) clearInterval(flushTimer);
+      if (spoolTimer) clearInterval(spoolTimer);
       flushTimer = null;
-      await idle();
-      await touches.flush();
+      spoolTimer = null;
+      isClosing = true;
+      markClosing();
+      const { signal } = opts;
+      const stopped = signal
+        ? new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          })
+        : null;
+      const bounded = (p: Promise<unknown>) => (stopped ? Promise.race([p, stopped]) : p);
+      await bounded(idle());
+      if (background.size > 0) {
+        logger.error(
+          { writes: background.size },
+          "shutdown deadline reached with usage writes still running",
+        );
+      }
+      await bounded(spool.flush({ force: true, signal }));
+      if (spool.size > 0) {
+        const micros = spool.pending.reduce((n, r) => n + r.costMicros, 0);
+        logger.error(
+          { rows: spool.size, costMicros: micros },
+          "usage rows still unwritten at shutdown; they are lost",
+        );
+      }
+      await bounded(touches.flush());
     },
     invalidateSnapshot() {
       snapshots.invalidate();

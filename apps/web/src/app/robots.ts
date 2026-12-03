@@ -1,7 +1,8 @@
 import type { MetadataRoute } from "next";
+import { publicAppUrl } from "@/server/app-url";
 
 export default function robots(): MetadataRoute.Robots {
-  const appUrl = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = publicAppUrl();
   return {
     rules: [
       {

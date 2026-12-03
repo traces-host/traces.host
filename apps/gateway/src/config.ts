@@ -19,6 +19,15 @@ export interface GatewayConfig {
   /** Agents older than this get 426 `client_outdated`. */
   minAgentVersion: string;
   maxBodyBytes: number;
+  /** Time allowed to receive a request body (PRODUCTION_READINESS_PLAN.md G4). */
+  bodyTimeoutMs: number;
+  /**
+   * Inference requests one user may start per minute (a token bucket that refills evenly; the
+   * burst is one minute's worth). Null means unlimited (G4; the owner sets it).
+   */
+  userRequestsPerMinute: number | null;
+  /** How long a user's `/tc/1/usage` answer is cached (dropped when they record usage). */
+  usageCacheTtlMs: number;
   /** How long a runtime snapshot (models, routes, providers, keys) is served before reloading. */
   snapshotTtlMs: number;
   /** How long a user's limit state is cached (also dropped after each of their requests). */
@@ -36,10 +45,21 @@ export interface GatewayConfig {
   keyTouchFlushMs: number;
   /** How often the global spend totals (hour and day) are re-read from the database. */
   globalSpendRefreshMs: number;
+  /** Waits before each retry of a failed usage write (BETA_READINESS_PLAN.md G5). */
+  usageRetryDelaysMs: readonly number[];
+  /** Usage rows kept in memory after their retries failed; past this, new ones are lost. */
+  usageSpoolMax: number;
+  /** Above this many spooled rows the gateway refuses new requests (`inference_disabled`). */
+  usageSpoolFailClosedAt: number;
+  /** How often spooled usage rows are written again. */
+  usageSpoolFlushMs: number;
 }
 
 export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAgentVersion"> = {
   maxBodyBytes: MAX_INFER_BODY_BYTES,
+  bodyTimeoutMs: 60_000,
+  userRequestsPerMinute: null,
+  usageCacheTtlMs: 15_000,
   snapshotTtlMs: 15_000,
   userStateTtlMs: 30_000,
   upstreamHeadersTimeoutMs: 120_000,
@@ -49,6 +69,10 @@ export const DEFAULT_GATEWAY_CONFIG: Omit<GatewayConfig, "tokenSecret" | "minAge
   affinityTouchIntervalMs: 10 * 60_000,
   keyTouchFlushMs: 60_000,
   globalSpendRefreshMs: 30_000,
+  usageRetryDelaysMs: [500, 2_000, 8_000],
+  usageSpoolMax: 10_000,
+  usageSpoolFailClosedAt: 1_000,
+  usageSpoolFlushMs: 5_000,
 };
 
 export function gatewayConfig(
@@ -98,6 +122,16 @@ export function loadGatewayEnv(env: Record<string, string | undefined> = process
     problems.push("PORT: must be an integer between 1 and 65535");
   }
 
+  // Unset keeps today's behaviour: no per-user request rate limit.
+  const rateRaw = env.GATEWAY_USER_REQUESTS_PER_MINUTE?.trim() || "";
+  const userRequestsPerMinute = rateRaw === "" ? null : Number(rateRaw);
+  if (
+    userRequestsPerMinute !== null &&
+    (!/^\d+$/.test(rateRaw) || userRequestsPerMinute < 1 || userRequestsPerMinute > 100_000)
+  ) {
+    problems.push("GATEWAY_USER_REQUESTS_PER_MINUTE: must be an integer between 1 and 100000");
+  }
+
   const logLevel = env.LOG_LEVEL?.trim() || "info";
   if (!LOG_LEVELS.has(logLevel)) {
     problems.push(`LOG_LEVEL: must be one of ${[...LOG_LEVELS].join(", ")}`);
@@ -113,6 +147,6 @@ export function loadGatewayEnv(env: Record<string, string | undefined> = process
     port,
     logLevel,
     secretBox,
-    gateway: gatewayConfig({ tokenSecret, minAgentVersion }),
+    gateway: gatewayConfig({ tokenSecret, minAgentVersion, userRequestsPerMinute }),
   };
 }

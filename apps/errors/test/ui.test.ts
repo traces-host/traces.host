@@ -264,6 +264,8 @@ describe("configuration", () => {
     expect(env.config).toMatchObject({
       ingestKeys: [],
       alertWebhookUrl: null,
+      alertMaxPerServicePerHour: null,
+      alertMutedServices: [],
       eventRetentionDays: null,
       signIn: null,
       ingestMaxBytes: 256 * 1024,

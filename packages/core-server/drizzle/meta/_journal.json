@@ -78,6 +78,34 @@
       "when": 1796241898723,
       "tag": "0010_gateway_spend_caps",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796262758577,
+      "tag": "0011_blob_delete_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796309137768,
+      "tag": "0012_anonymous_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796309176092,
+      "tag": "0013_collection_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796309230278,
+      "tag": "0014_gateway_usage_request_id",
+      "breakpoints": true
     }
   ]
 }

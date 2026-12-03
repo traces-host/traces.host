@@ -735,7 +735,7 @@ describe("spending", () => {
     const later = await grant(0.005, 20); // 5000
     const sooner = await grant(0.003, 10); // 3000
     const r1 = await serve(alice.userId, "traces-code:s", 10, 10, { cost: 2000 });
-    expect(r1).toEqual({ creditMicros: 2000 });
+    expect(r1).toEqual({ creditMicros: 2000, duplicate: false });
     let ls = await lots(alice.userId);
     expect(Object.fromEntries(ls.map((l) => [l.id, l.remainingMicros]))).toEqual({
       [later]: 5000,
@@ -752,7 +752,7 @@ describe("spending", () => {
 
     // Partial: 2000 from credit, 1500 to both windows.
     const r3 = await serve(alice.userId, "traces-code:s", 10, 10, { cost: 3500 });
-    expect(r3).toEqual({ creditMicros: 2000 });
+    expect(r3).toEqual({ creditMicros: 2000, duplicate: false });
     expect((await windows(alice.userId)).map((w) => [w.kind, w.spentMicros]).sort()).toEqual([
       ["5h", 1500],
       ["week", 1500],

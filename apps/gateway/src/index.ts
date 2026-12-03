@@ -10,6 +10,7 @@ import {
   createLogger,
   dbProfileOptions,
   errorReporterFromEnv,
+  installProcessErrorHandlers,
   safeError,
   serviceConfig,
   systemClock,
@@ -18,12 +19,25 @@ import { loadGatewayEnv } from "./config.js";
 import { createGateway } from "./gateway.js";
 import { createNodeListener } from "./node.js";
 
-/** In-flight streams get this long after SIGTERM (Railway `drainingSeconds` is 75). */
+/**
+ * Railway sends SIGKILL `drainingSeconds` (75) after SIGTERM, so shutdown is budgeted from
+ * SIGTERM: in-flight streams get 60 s, the usage writes and the spool's last flush run until
+ * 68 s, closing the database pool takes at most 5 s more, and at 73 s the process exits whatever
+ * is left (logged first), so the logs and the error report always get out.
+ */
 const DRAIN_TIMEOUT_MS = 60_000;
+const CLOSE_DEADLINE_MS = 68_000;
+const HARD_EXIT_MS = 73_000;
 
 // First, so even a startup failure is reported (docs/plans/BETA_READINESS_PLAN.md I3).
 const reporter = errorReporterFromEnv(process.env, {
   onDrop: (count, reason) => console.warn(`error reports dropped: ${count} (${reason})`),
+});
+// Errors nothing caught: logged scrubbed at fatal (so reported), flushed, then exit 1, as Node
+// would have exited anyway (packages/core-server/src/errors/process.ts).
+installProcessErrorHandlers({
+  logger: createLogger({ name: "gateway", onError: reporter.captureLog }),
+  reporter,
 });
 
 async function main(): Promise<void> {
@@ -49,8 +63,9 @@ async function main(): Promise<void> {
   gateway.start();
 
   const server = createServer(createNodeListener(gateway.handle, log));
-  // Streams can be silent for a while (long thinking); the gateway enforces its own idle limits.
-  server.requestTimeout = 0;
+  // Bounds receiving the whole request (headers and body), not the response: long streams are
+  // unaffected, and the gateway gives the body itself 60 s (PRODUCTION_READINESS_PLAN.md G4).
+  server.requestTimeout = 120_000;
   server.keepAliveTimeout = 65_000;
   server.listen(env.port, "::", () => {
     log.info({ port: env.port, minAgentVersion: env.gateway.minAgentVersion }, "gateway started");
@@ -61,9 +76,14 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     log.info({ signal, active: gateway.activeRequests() }, "shutting down: draining streams");
+    const startedAt = Date.now();
+    setTimeout(() => {
+      log.error("shutdown ran past its budget; exiting now");
+      process.exit(1);
+    }, HARD_EXIT_MS).unref();
     server.close();
     server.closeIdleConnections();
-    const deadline = Date.now() + DRAIN_TIMEOUT_MS;
+    const deadline = startedAt + DRAIN_TIMEOUT_MS;
     while (gateway.activeRequests() > 0 && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 250));
     }
@@ -75,7 +95,9 @@ async function main(): Promise<void> {
     await new Promise((r) => setTimeout(r, 100));
     try {
       // Aborted streams record their usage on the way out; wait for that, then flush key stamps.
-      await gateway.close();
+      await gateway.close({
+        signal: AbortSignal.timeout(Math.max(0, startedAt + CLOSE_DEADLINE_MS - Date.now())),
+      });
       await closeDb();
       await reporter.close();
     } catch (err) {

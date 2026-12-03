@@ -58,8 +58,12 @@ Every variable, with comments: [`.env.example`](.env.example).
 | `ENDPOINT`                                     | no       | S3 endpoint of the bucket                                                                    |
 | `S3_FORCE_PATH_STYLE`                          | no       | default `false`                                                                              |
 | `S3_PRESIGN_CHECKSUM`                          | no       | default `true`; sign `x-amz-checksum-sha256` into upload URLs                                |
-| `APP_URL`                                      | no       | public origin used in dataset cards                                                          |
+| `S3_CONNECTION_TIMEOUT_MS`, `S3_REQUEST_TIMEOUT_MS`, `S3_SOCKET_TIMEOUT_MS`, `S3_MAX_ATTEMPTS` | no | bucket timeouts; defaults 5 s, 60 s, 30 s, 3 attempts |
+| `APP_URL`                                      | on Railway | public origin used in dataset cards; localhost is rejected on Railway                      |
 | `GITHUB_TOKEN`                                 | no       | raises the GitHub API rate limit for `github.refresh`                                        |
-| `WORKER_CONCURRENCY`                           | no       | default `2` (`trace.process` local concurrency)                                              |
+| `WORKER_CONCURRENCY`                           | no       | default `2`; the base for the two below                                                      |
+| `WORKER_PROCESS_CONCURRENCY`                   | no       | `trace.process` jobs at once; default `WORKER_CONCURRENCY`                                   |
+| `WORKER_EXPORT_CONCURRENCY`                    | no       | `export.build` jobs at once; default half of `WORKER_CONCURRENCY`, at least 1                |
+| `MAX_DECOMPRESSED_BYTES`                       | no       | largest decompressed upload accepted; default 200 MiB                                        |
 | `LOG_LEVEL`                                    | no       | default `info`                                                                               |
 | `PORT`                                         | no       | `GET /healthz` port; Railway sets it. Unset: no health listener                              |

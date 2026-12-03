@@ -78,6 +78,56 @@ export function costMicros(t: TokenCounts, p: ModelPrices): number {
 
 export { isNewAccount };
 
+/**
+ * A model can be served only with non-zero input, output and cache-read prices: tokens priced at
+ * 0 cost $0, so no window, credit balance or global cap ever sees them
+ * (docs/plans/PRODUCTION_READINESS_PLAN.md G16). Both upstream formats report cache reads, so a
+ * free cache read would let a long cached prompt run uncapped. Cache writes happen only on
+ * Anthropic-format routes (`routeIsPriced`).
+ */
+export function isPriced(
+  p: Pick<ModelPrices, "priceInput" | "priceOutput" | "priceCacheRead">,
+): boolean {
+  return p.priceInput > 0 && p.priceOutput > 0 && p.priceCacheRead > 0;
+}
+
+/**
+ * Whether a route to `provider` can serve a priced model (G16): an Anthropic-format upstream
+ * writes the prompt cache (the agent's `cache_control` passes through), so the model also needs a
+ * cache-write price there. OpenAI-compatible upstreams report no cache writes.
+ */
+export function routeIsPriced(
+  model: Pick<ModelPrices, "priceCacheWrite">,
+  provider: Pick<InferenceProviderRow, "format">,
+): boolean {
+  return provider.format !== "anthropic" || model.priceCacheWrite > 0;
+}
+
+/**
+ * Why the settings don't allow serving inference, or null when they do: switched off, or switched
+ * on without both default limits and a global cap (G3). `updateSettings` refuses the second case,
+ * but a row enabled before that check existed would skip it, so the gateway asks too (G17).
+ */
+export function inferenceBlocker(
+  s: Pick<
+    InferenceSettingsRow,
+    | "enabled"
+    | "defaultLimit5hMicros"
+    | "defaultLimitWeekMicros"
+    | "globalLimitHourMicros"
+    | "globalLimitDayMicros"
+  >,
+): "disabled" | "missing_default_limits" | "missing_global_cap" | null {
+  if (!s.enabled) return "disabled";
+  if (s.defaultLimit5hMicros === null || s.defaultLimitWeekMicros === null) {
+    return "missing_default_limits";
+  }
+  if (s.globalLimitHourMicros === null && s.globalLimitDayMicros === null) {
+    return "missing_global_cap";
+  }
+  return null;
+}
+
 export interface EffectiveLimits {
   "5h": number | null;
   week: number | null;
@@ -247,15 +297,20 @@ const DEFAULT_SETTINGS = (now: Date): InferenceSettingsRow => ({
   updatedBy: null,
 });
 
-/** The public catalog the agent sees (enabled models that have at least one enabled route). */
+/**
+ * The public catalog the agent sees: enabled, priced models (G16) that have at least one enabled,
+ * priced route to an enabled provider.
+ */
 export function buildCatalog(snap: InferenceSnapshot): Catalog {
   const models = [...snap.models.values()]
     .filter(
       (m) =>
         m.enabled &&
-        (snap.routes.get(m.id) ?? []).some(
-          (r) => r.enabled && snap.providers.get(r.providerId)?.enabled,
-        ),
+        isPriced(m) &&
+        (snap.routes.get(m.id) ?? []).some((r) => {
+          const p = snap.providers.get(r.providerId);
+          return r.enabled && p?.enabled === true && routeIsPriced(m, p);
+        }),
     )
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   const def = models.find((m) => m.isDefault) ?? models[0] ?? null;
@@ -316,6 +371,12 @@ export interface RecordUsageInput extends TokenCounts {
   durationMs: number | null;
   /** When the request started; windows opened by this request start here. */
   startedAt: Date;
+  /**
+   * The gateway's id for the request. A second write with the same id records nothing and
+   * returns the first one's result, so a retried write never charges twice
+   * (docs/plans/BETA_READINESS_PLAN.md G5).
+   */
+  requestId?: string;
 }
 
 export interface GlobalSpendTotals {
@@ -427,9 +488,21 @@ export function createInferenceRuntimeService(
    * window that has elapsed (or never started) restarts at `startedAt` with the charged amount;
    * requests fully paid from credit (or free) never open a window.
    */
-  async function recordUsage(input: RecordUsageInput): Promise<{ creditMicros: number }> {
+  async function recordUsage(
+    input: RecordUsageInput,
+  ): Promise<{ creditMicros: number; duplicate: boolean }> {
     const cost = Math.max(0, Math.round(input.costMicros));
+    const requestId = input.requestId || null;
     return db.transaction(async (tx) => {
+      if (requestId) {
+        // A retry of a write that did commit (the connection failed after COMMIT). Two writes
+        // racing past this check both insert; the unique index fails one, which rolls back.
+        const [seen] = await tx
+          .select({ creditMicros: inferenceUsage.creditMicros })
+          .from(inferenceUsage)
+          .where(eq(inferenceUsage.requestId, requestId));
+        if (seen) return { creditMicros: Number(seen.creditMicros), duplicate: true };
+      }
       const now = clock.now();
       const credit = await spendCredit(tx, input.userId, cost, now);
       const charged = cost - credit;
@@ -446,6 +519,7 @@ export function createInferenceRuntimeService(
         costMicros: cost,
         creditMicros: credit,
         estimated: input.estimated === true,
+        requestId,
         status: input.status,
         httpStatus: input.httpStatus,
         durationMs: input.durationMs === null ? null : clampInt(input.durationMs),
@@ -499,7 +573,7 @@ export function createInferenceRuntimeService(
             });
         }
       }
-      return { creditMicros: credit };
+      return { creditMicros: credit, duplicate: false };
     });
   }
 
@@ -760,12 +834,23 @@ function assertEnableable(
     | "globalLimitDayMicros"
   >,
 ): void {
-  if (!s.enabled) return;
-  if (s.defaultLimit5hMicros === null || s.defaultLimitWeekMicros === null) {
+  const blocker = inferenceBlocker(s);
+  if (blocker === "missing_default_limits") {
     throw badRequest("Set the default 5-hour and weekly limits before enabling inference");
   }
-  if (s.globalLimitHourMicros === null && s.globalLimitDayMicros === null) {
+  if (blocker === "missing_global_cap") {
     throw badRequest("Set an hourly or daily global spend cap before enabling inference");
+  }
+}
+
+/** Refuses an enabled model without input, output and cache-read prices (G16). */
+function assertPricedIfEnabled(
+  m: Pick<InferenceModelRow, "enabled" | "priceInput" | "priceOutput" | "priceCacheRead">,
+): void {
+  if (m.enabled && !isPriced(m)) {
+    throw badRequest(
+      "Set a non-zero input, output and cache read price before enabling this model",
+    );
   }
 }
 
@@ -1180,6 +1265,12 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     if (!MODEL_ID_RE.test(input.id))
       throw badRequest("Model id must be lowercase letters, digits, '.', '_' or '-' (max 64)");
     const values = modelValues(input);
+    assertPricedIfEnabled({
+      enabled: values.enabled ?? false,
+      priceInput: values.priceInput ?? 0,
+      priceOutput: values.priceOutput ?? 0,
+      priceCacheRead: values.priceCacheRead ?? 0,
+    });
     const now = clock.now();
     return db.transaction(async (tx) => {
       const [exists] = await tx
@@ -1207,6 +1298,17 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     const admin = requireAdmin(viewer);
     const values = modelValues(patch);
     return db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          enabled: inferenceModels.enabled,
+          priceInput: inferenceModels.priceInput,
+          priceOutput: inferenceModels.priceOutput,
+          priceCacheRead: inferenceModels.priceCacheRead,
+        })
+        .from(inferenceModels)
+        .where(eq(inferenceModels.id, id));
+      if (!current) throw notFound("Model");
+      assertPricedIfEnabled({ ...current, ...values });
       if (values.isDefault)
         await tx
           .update(inferenceModels)
@@ -1252,15 +1354,31 @@ export function createInferenceAdminService(ctx: Pick<ServiceContext, "db" | "cl
     };
     return db.transaction(async (tx) => {
       const [m] = await tx
-        .select({ id: inferenceModels.id })
+        .select({
+          id: inferenceModels.id,
+          priceInput: inferenceModels.priceInput,
+          priceOutput: inferenceModels.priceOutput,
+          priceCacheRead: inferenceModels.priceCacheRead,
+          priceCacheWrite: inferenceModels.priceCacheWrite,
+        })
         .from(inferenceModels)
         .where(eq(inferenceModels.id, input.modelId));
       if (!m) throw notFound("Model");
+      if (values.enabled && !isPriced(m)) {
+        throw badRequest(
+          "Set the model's input, output and cache read prices before enabling a route to it",
+        );
+      }
       const [p] = await tx
-        .select({ id: inferenceProviders.id })
+        .select({ id: inferenceProviders.id, format: inferenceProviders.format })
         .from(inferenceProviders)
         .where(eq(inferenceProviders.id, input.providerId));
       if (!p) throw notFound("Provider");
+      if (values.enabled && !routeIsPriced(m, p)) {
+        throw badRequest(
+          "Set the model's cache write price before enabling a route to an Anthropic-format provider",
+        );
+      }
       const [row] = await tx
         .insert(inferenceModelRoutes)
         .values(values)

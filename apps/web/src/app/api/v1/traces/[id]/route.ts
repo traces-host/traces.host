@@ -15,7 +15,8 @@ export const GET = route<P>(async (_req, { params }) => {
 export const PATCH = route<P>(async (req, { params }) => {
   const { id } = await params;
   const { viewer } = await requireUser(req);
-  const body = await parseBody(req, UpdateTraceRequest);
+  // Up to 100 redacted strings of 2,000 characters each, at up to 6 bytes per JSON-escaped one.
+  const body = await parseBody(req, UpdateTraceRequest, { maxBytes: 2 * 1024 * 1024 });
   const services = await getServices();
   return json(toTraceDetail(await services.traces.update(id, viewer, body)));
 });
