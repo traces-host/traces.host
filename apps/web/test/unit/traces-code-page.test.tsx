@@ -7,6 +7,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/server/auth", () => ({ getViewer: async () => null }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-clerk-auth-status": "signed-out" }),
+}));
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 

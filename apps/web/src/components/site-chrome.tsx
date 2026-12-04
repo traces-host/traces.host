@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import { buttonClasses } from "@/components/ui/button";
 import { GitHubIcon } from "@/components/ui/icons";
@@ -42,13 +43,23 @@ export function Wordmark({
   );
 }
 
+/**
+ * Request header that clerkMiddleware (src/proxy.ts) adds and Clerk's `auth()` requires. The
+ * proxy matcher skips static-looking paths (`/config.js`, `/backup.zip`), so the 404 pages that
+ * scanners get there render this header without it, and `auth()` would throw.
+ */
+const CLERK_AUTH_STATUS_HEADER = "x-clerk-auth-status";
+
 export async function SiteHeader({ theme }: { theme: ThemeChoice }) {
   let viewer: Awaited<ReturnType<typeof getViewer>> = null;
-  try {
-    viewer = await getViewer();
-  } catch (err) {
-    // Header must render even if the DB is briefly unavailable.
-    reportError(err, { label: "[header] viewer lookup failed" });
+  // Without the proxy there is no Clerk context: show the header signed out.
+  if ((await headers()).has(CLERK_AUTH_STATUS_HEADER)) {
+    try {
+      viewer = await getViewer();
+    } catch (err) {
+      // Header must render even if the DB is briefly unavailable.
+      reportError(err, { label: "[header] viewer lookup failed" });
+    }
   }
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-header backdrop-blur-md">
