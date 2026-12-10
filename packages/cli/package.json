@@ -51,7 +51,7 @@
     "@traces-host/sdk": "workspace:*",
     "@types/react": "19.3.3",
     "ink-testing-library": "4.0.0",
-    "tsdown": "0.23.7"
+    "tsdown": "0.23.8"
   },
   "optionalDependencies": {
     "@huggingface/tokenizers": "0.2.0",

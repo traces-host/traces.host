@@ -11,13 +11,13 @@
     "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
-    "tsdown": "0.23.7"
+    "tsdown": "0.23.8"
   },
   "dependencies": {
     "@traces-host/core-server": "workspace:*",
     "@traces-host/format": "workspace:*",
     "@traces-host/redact": "workspace:*",
-    "pg-boss": "12.40.0",
+    "pg-boss": "12.41.0",
     "pino": "10.4.0"
   }
 }
