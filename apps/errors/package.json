@@ -13,9 +13,9 @@
     "db:migrate": "node scripts/migrate.ts"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite": "0.6.2",
     "drizzle-kit": "0.31.11",
-    "tsdown": "0.23.7"
+    "tsdown": "0.23.8"
   },
   "dependencies": {
     "@traces-host/core-server": "workspace:*",

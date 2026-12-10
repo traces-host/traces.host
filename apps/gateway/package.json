@@ -11,8 +11,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.1",
-    "tsdown": "0.23.7"
+    "@electric-sql/pglite": "0.6.2",
+    "tsdown": "0.23.8"
   },
   "dependencies": {
     "@traces-host/agent-protocol": "workspace:*",

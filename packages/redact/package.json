@@ -21,6 +21,6 @@
   },
   "dependencies": {
     "@traces-host/format": "workspace:*",
-    "libphonenumber-js": "1.13.17"
+    "libphonenumber-js": "1.13.18"
   }
 }
