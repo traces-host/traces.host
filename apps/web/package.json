@@ -16,28 +16,28 @@
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
     "@types/hast": "3.0.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1180.0",
-    "@clerk/nextjs": "7.10.10",
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@clerk/nextjs": "7.15.3",
     "@traces-host/agent-protocol": "workspace:*",
     "@traces-host/api-contract": "workspace:*",
     "@traces-host/core-server": "workspace:*",
     "@traces-host/format": "workspace:*",
     "@traces-host/pricing": "workspace:*",
-    "next": "16.4.6",
-    "pg-boss": "12.40.0",
+    "next": "16.5.3",
+    "pg-boss": "12.43.0",
     "pino": "10.4.0",
-    "postgres": "4.2.0",
+    "postgres": "4.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "server-only": "0.0.1",
-    "shiki": "4.6.0",
+    "shiki": "4.7.0",
     "zod": "4.6.7"
   }
 }
