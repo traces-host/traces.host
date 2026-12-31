@@ -13,7 +13,7 @@
     "update-prices": "tsx scripts/update-prices.ts"
   },
   "devDependencies": {
-    "tsx": "4.23.15"
+    "tsx": "4.23.16"
   },
   "dependencies": {
     "@traces-host/format": "workspace:*"
